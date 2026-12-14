@@ -1,4 +1,20 @@
 import AppKit
+import ServiceManagement
+
+// The Login Items pane is the source of truth, including changes made outside this app.
+struct LoginItem {
+    let status: () -> SMAppService.Status
+    let set: (Bool) throws -> Void
+    let openSettings: () -> Void
+    static let system = LoginItem(
+        status: {
+            guard Bundle.main.bundleURL.pathExtension == "app" else { return .notFound }
+            return SMAppService.mainApp.status
+        },
+        set: { enabled in
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        }, openSettings: { SMAppService.openSystemSettingsLoginItems() })
+}
 
 final class OverlayScroll: NSScrollView {
     override var scrollerStyle: NSScroller.Style {
@@ -58,15 +74,19 @@ final class SettingsWindow: NSWindowController {
         labels: ["菜单栏", "来源", "刷新"], trackingMode: .selectOne, target: nil, action: nil)
     private var scroll = OverlayScroll(), offsets = [Int: CGFloat](), page = 0
     private var searching = false
+    private let login: LoginItem
+    private weak var loginToggle: Toggle?
+    private weak var loginApproval: TapButton?
     private let width: CGFloat = 506, height: CGFloat = 468
     init(
         prefs: Preferences, snapshot: Snapshot, apply: @escaping (Preferences) -> Void,
-        discover: @escaping () -> Void
+        discover: @escaping () -> Void, login: LoginItem = .system
     ) {
         self.prefs = prefs
         self.snapshot = snapshot
         self.apply = apply
         self.discover = discover
+        self.login = login
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 506, height: 468),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -79,6 +99,40 @@ final class SettingsWindow: NSWindowController {
         tabs.action = #selector(switchTab)
         for i in 0...2 { tabs.setWidth(92, forSegment: i) }
         render(0)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(readLoginStatus),
+            name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+    @objc private func readLoginStatus() {
+        guard let loginToggle else { return }
+        let status = login.status()
+        loginToggle.state = status == .enabled ? .on : .off
+        loginApproval?.isHidden = status != .requiresApproval
+    }
+    private func changeLogin(_ enabled: Bool) {
+        defer { readLoginStatus() }
+        do {
+            if enabled && login.status() == .requiresApproval {
+                login.openSettings()
+                return
+            }
+            try login.set(enabled)
+            if login.status() == .requiresApproval { login.openSettings() }
+        } catch {
+            if login.status() == .requiresApproval {
+                login.openSettings()
+                return
+            }
+            guard let window, window.isVisible else { return }
+            let alert = NSAlert()
+            alert.messageText = "无法更改开机启动"
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "好的")
+            alert.addButton(withTitle: "打开登录项")
+            alert.beginSheetModal(for: window) { [weak self] result in
+                if result == .alertSecondButtonReturn { self?.login.openSettings() }
+            }
+        }
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc private func switchTab() { render(tabs.selectedSegment) }
@@ -114,7 +168,6 @@ final class SettingsWindow: NSWindowController {
             }
             reload.isEnabled = !searching
             root.button(376, 57, 110, "添加来源…", "plus", blue: true) { [weak self] in self?.edit(nil) }
-            root.text("勾选供应商后会追加到显示列表。暂停来源会保留选择。", 22, 89, 462, 12, .regular, .secondaryLabelColor)
             for s in prefs.sources {
                 if y > 0 { list.line(y, 12) }
                 y += 12
@@ -162,7 +215,6 @@ final class SettingsWindow: NSWindowController {
             }
         case 2:
             root.text("自动刷新", 22, 64, 250, 15, .semibold)
-            root.text("定时同步 Magpie 的已有读数，账号时间以实际上报为准。", 22, 89, 462, 12, .regular, .secondaryLabelColor)
             list.text("同步间隔", 18, 18, 218, 13, .medium)
             list.addSubview(
                 Choice(
@@ -174,11 +226,10 @@ final class SettingsWindow: NSWindowController {
                 self?.change { $0.active = v }
             }
             active.isEnabled = prefs.minutes > 0
-            let hint = prefs.minutes > 0 ? "开启后，超过 \(prefs.minutes*2) 分钟未更新的账号会向供应商查询用量。" : "已关闭定时请求，仍可从弹窗手动刷新。"
-            list.text(hint, 18, 91, 435, 12, .regular, .secondaryLabelColor)
-            y = 130
+            active.toolTip = "超过 \(prefs.minutes * 2) 分钟未更新时向供应商查询用量"
+            y = 103
             list.text("已选供应商", 18, y, 216, 13, .semibold)
-            list.text("最早读数", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
+            list.text("读数时间", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
             y += 28
             for k in prefs.selected {
                 let g = snapshot.group(k)
@@ -199,17 +250,26 @@ final class SettingsWindow: NSWindowController {
                 ) { [weak self] i in
                     self?.change { $0.perspective = Perspective.allCases[i] }
                 })
-            _ = Toggle(root, 20, 94, 180, "显示额度百分比", prefs.numbers) { [weak self] v in
+            _ = Toggle(root, 20, 94, 157, "显示额度百分比", prefs.numbers) { [weak self] v in
                 self?.change { $0.numbers = v }
             }
-            _ = Toggle(root, 204, 94, 200, "显示账号邮箱", prefs.showEmail) { [weak self] v in
+            _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
                 self?.change { $0.showEmail = v }
             }
             let im = NSImageView(frame: NSRect(x: 315, y: 60, width: 170, height: 30))
             im.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
             im.contentTintColor = .labelColor
             root.addSubview(im)
-            root.text("拖动左侧手柄或点击箭头排序。前三项在菜单栏显示。", 22, 126, 462, 12, .regular, .secondaryLabelColor)
+            let launch = Toggle(root, 362, 94, 120, "开机启动", false) { [weak self] enabled in
+                self?.changeLogin(enabled)
+            }
+            launch.toolTip = "登录 Mac 时自动打开 Magpie Quota"
+            loginToggle = launch
+            loginApproval = root.button(344, 120, 138, "在登录项中允许", blue: true) { [weak self] in
+                self?.login.openSettings()
+            }
+            readLoginStatus()
+            root.text("显示顺序", 22, 127, 250, 13, .medium)
             for (i, k) in prefs.order.enumerated() {
                 let g = snapshot.group(k)
                 let name = brand(g.provider)
@@ -261,7 +321,7 @@ final class SettingsWindow: NSWindowController {
         }
         list.frame.size.height = y
         scroll = OverlayScroll(
-            frame: NSRect(x: 18, y: index == 0 ? 155 : 119, width: 470, height: min(y, index == 0 ? 252 : 288)))
+            frame: NSRect(x: 18, y: index == 0 ? 155 : 98, width: 470, height: min(y, index == 0 ? 252 : 309)))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -272,8 +332,6 @@ final class SettingsWindow: NSWindowController {
         scroll.reflectScrolledClipView(scroll.contentView)
         if index == 0 {
             root.button(12, 424, 167, "选择来源和供应商…", "plus", blue: true) { [weak self] in self?.render(1) }
-        } else {
-            root.text("更改会自动保存", 22, 431, 270, 12, .regular, .secondaryLabelColor)
         }
         let done = NSButton(title: "完成", target: self, action: #selector(doneEditing))
         done.frame = NSRect(x: 398, y: 420, width: 93, height: 33)

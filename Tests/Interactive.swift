@@ -53,6 +53,43 @@ import QuartzCore
             print("popover did not open")
             exit(1)
         }
+        // Exercise both activation paths. An accessory can remain inactive while its popover is visible.
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        RunLoop.main.run(until: Date() + 0.06)
+        verify(board.popup == nil && !pop.isShown, "losing app focus dismisses the popover")
+        button.performClick(nil)
+        RunLoop.main.run(until: Date() + 0.06)
+        verify(board.popup === pop && pop.isShown, "click restores the closed panel")
+        let workspace = NSWorkspace.shared.notificationCenter
+        if let other = NSWorkspace.shared.runningApplications.first(where: {
+            $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        }) {
+            workspace.post(
+                name: NSWorkspace.didActivateApplicationNotification, object: NSWorkspace.shared,
+                userInfo: [NSWorkspace.applicationUserInfoKey: other])
+            verify(board.popup == nil, "other foreground app closes even if status item never became key")
+            button.performClick(nil)
+        }
+        workspace.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+        verify(board.popup == nil, "space switch closes overview")
+        button.performClick(nil)
+        button.performClick(nil)
+        verify(board.popup == nil, "second menu click closes")
+        button.performClick(nil)
+        RunLoop.main.run(until: Date() + 0.06)
+        verify(board.popup === pop && pop.isShown, "panel reusable after repeated focus changes")
+        let esc = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: panel.view.window!.windowNumber,
+            context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false,
+            keyCode: 53)!
+        NSApp.sendEvent(esc)
+        RunLoop.main.run(until: Date() + 0.05)
+        verify(board.popup == nil, "escape dismisses the active popover")
+        button.performClick(nil)
+        RunLoop.main.run(until: Date() + 0.06)
+        verify(board.popup === pop && pop.isShown, "reopen after escape")
+        print("PASS dismiss on focus loss, app switch, Space, repeated click and escape")
         let root = panel.view
         func checkPlacement() {
             guard let frame = root.window?.frame else {
@@ -105,6 +142,20 @@ import QuartzCore
         verify(row.hovering, "hover covers right end of progress bar")
         move(refresh.convert(NSPoint(x: 14, y: 14), to: row))
         verify(!row.hovering, "refresh excluded from hover")
+        func hover(_ b: TapButton) {
+            let point = b.convert(NSPoint(x: b.bounds.midX, y: b.bounds.midY), to: nil)
+            let event = NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: b.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+            b.mouseMoved(with: event)
+            verify(b.hovering, "button hover")
+            b.mouseExited(with: event)
+            verify(!b.hovering, "button hover clears")
+        }
+        hover(refresh as! TapButton)
+        for title in ["全部刷新", "设置"] {
+            hover(all(root).compactMap { $0 as? TapButton }.first { $0.title == title }!)
+        }
         verify(
             !all(root).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
             "no help or back")
@@ -122,15 +173,22 @@ import QuartzCore
             verify(rows.count == board.data.group(key).accounts.count, "all accounts visible in the list")
             for row in rows {
                 let bars = meters.filter { row.frame.contains($0.frame) }
-                verify(bars.count == 1, "one meter per account on first expansion")
-                verify(!row.excluded!.frame.intersects(bars[0].frame), "account meter clear of refresh")
+                let account = board.data.group(key).accounts.first {
+                    row.toolTip?.hasPrefix($0.alias + " · ") == true
+                }!
+                let keys = ["5h", "7d", "fable/7d"].filter { account.windows[$0] != nil }
+                verify(bars.compactMap(\.windowKey) == keys, "one meter per reported allowance")
+                verify(
+                    bars.allSatisfy { !row.excluded!.frame.intersects($0.frame) }, "account meter clear of refresh"
+                )
                 if rows.count <= 7 && (root.window?.screen?.visibleFrame.height ?? 0) > 850 {
                     verify(
                         visible.contains(row.frame), "fit up to seven accounts without scrolling on this display")
-                    let bar = bars[0]
-                    let hit = root.hitTest(
-                        bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: root.superview))
-                    verify(hit === row, "clicking the meter toggles its own row")
+                    for bar in bars {
+                        let hit = root.hitTest(
+                            bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: root.superview))
+                        verify(hit === row, "clicking the meter toggles its own row")
+                    }
                     let reload = row.excluded!
                     let target = root.hitTest(reload.convert(NSPoint(x: 14, y: 14), to: root.superview))
                     verify(target === reload, "individual refresh remains clickable")
@@ -195,8 +253,12 @@ import QuartzCore
         next.minutes = 15
         board.configure(next)
         board.showPanel()
-        let menu = all(board.popup!.contentViewController!.view).compactMap { $0 as? Choice }.first!
-        verify(menu.titleOfSelectedItem == intervalName(15), "no reuse after settings change")
+        verify(
+            board.popup?.contentViewController !== panel && board.prefs.minutes == 15,
+            "no reuse after settings change")
+        verify(
+            !all(board.popup!.contentViewController!.view).contains { $0 is Choice }, "no interval picker in popup"
+        )
         board.popup?.close()
         board.configure(prefs)
         let n = Int(CommandLine.arguments.dropFirst().first ?? "1") ?? 1

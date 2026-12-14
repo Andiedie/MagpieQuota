@@ -44,10 +44,24 @@ import AppKit
                     let fields = contents.compactMap { $0 as? NSTextField }
                     let text = fields.map(\.stringValue)
                     let meters = contents.compactMap { $0 as? Meter }
-                    let one = Group(id: k, accounts: [a]).pool(t, name)
-                    guard meters.count == 1, meters[0].used == one.used, meters[0].tick == one.tick,
-                        text.contains(prefs.perspective.pace(one))
-                    else { throw ReadError("Personal progress mismatch") }
+                    let periods = ["5h", "7d", "fable/7d"].filter { a.windows[$0] != nil }
+                    guard meters.compactMap(\.windowKey) == periods else {
+                        throw ReadError("Window list mismatch")
+                    }
+                    for (meter, id) in zip(meters, periods) {
+                        let window = a.windows[id]!.current(t)
+                        let one = Pool([window], now: t)
+                        let cap = window.cap.flatMap { $0 > 0 && $0 < 100 ? $0 : nil }
+                        let tick = cap.map { limit in one.tick.map { $0 * limit / 100 } } ?? one.tick
+                        let fill = cap == nil ? one.used : window.used.flatMap { $0 >= 0 ? min(100, $0) : nil }
+                        guard meter.used == fill, meter.tick == tick, meter.cap == cap,
+                            text.contains(prefs.perspective.pace(one)),
+                            meter.frame.maxX <= row.frame.maxX
+                        else { throw ReadError("Personal progress mismatch") }
+                        if let deadline = window.reset, !text.contains(relativeTime(deadline, now: t)) {
+                            throw ReadError("Reset time mismatch")
+                        }
+                    }
                     verified += 1
                     if item.provider == "codex" {
                         let balance = a.credits.map { amount($0) + " Credits" } ?? a.balance ?? "Credits 未知"
@@ -56,14 +70,18 @@ import AppKit
                             throw ReadError("Missing per-account credits or cards")
                         }
                         if let expiry = a.tickets(t).compactMap({ $0 }).min(),
-                            !text.contains(shortDate(expiry, now: t) + " 到期")
+                            !text.contains(relativeTime(expiry, now: t) + "到期")
                         {
                             throw ReadError("Card expiry mismatch")
                         }
                         wallets += 1
                     }
                 }
-                print("PASS account meters", item.provider, name, verified, "wallet rows", wallets)
+                print(
+                    "PASS account meters", item.provider, name, verified, "wallet rows", wallets,
+                    "5h", accounts.filter { $0.windows["5h"] != nil }.count,
+                    "capped windows", accounts.flatMap { $0.windows.values }.filter { ($0.cap ?? 100) < 100 }.count
+                )
             }
             var hidden = prefs
             hidden.showEmail = false

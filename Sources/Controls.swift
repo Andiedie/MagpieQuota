@@ -21,7 +21,6 @@ enum Action: Equatable {
     case toggle(Disclosure)
     case settings
     case refresh(Scope)
-    case interval(Int)
     case quit
 }
 let intervals = [0, 1, 2, 5, 10, 15, 30, 60]
@@ -53,28 +52,14 @@ class TapButton: NSButton {
         self.action = #selector(performTap)
         tapped = action
         focusRingType = .exterior
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                owner: self, userInfo: nil))
     }
-    override func draw(_ dirtyRect: NSRect) {
-        if isHighlighted { pill(bounds, NSColor.labelColor.withAlphaComponent(0.08)) }
-        super.draw(dirtyRect)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-}
-// One overlay covers the complete logical row. A refresh button, when present,
-// is placed above it and keeps its own target, tracking and accessibility label.
-final class RowButton: TapButton {
-    private var area: NSTrackingArea?
     private(set) var hovering = false
-    var radius: CGFloat = 10
+    var radius: CGFloat = 7
     weak var excluded: NSButton?
-    func trackHover() {
-        if let area { removeTrackingArea(area) }
-        let a = NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
-            owner: self, userInfo: nil)
-        addTrackingArea(a)
-        area = a
-    }
     private func setHover(_ show: Bool) {
         guard show != hovering else { return }
         hovering = show
@@ -82,7 +67,9 @@ final class RowButton: TapButton {
     }
     private func moved(_ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        setHover(visibleRect.contains(p) && !(excluded?.frame.contains(convert(p, to: superview)) ?? false))
+        setHover(
+            isEnabled && visibleRect.contains(p) && !(excluded?.frame.contains(convert(p, to: superview)) ?? false)
+        )
     }
     override func mouseEntered(with e: NSEvent) { moved(e) }
     override func mouseMoved(with e: NSEvent) { moved(e) }
@@ -91,6 +78,33 @@ final class RowButton: TapButton {
         super.viewDidMoveToWindow()
         setHover(false)
     }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if isEnabled && (isHighlighted || hovering) {
+            NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.145 : 0.078).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        }
+        guard let icon = image, !title.isEmpty, let font else {
+            super.draw(dirtyRect)
+            return
+        }
+        let tint = isEnabled ? (contentTintColor ?? .labelColor) : .disabledControlTextColor
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: tint]
+        let size = (title as NSString).size(withAttributes: attrs)
+        let symbol = icon.withSymbolConfiguration(.init(paletteColors: [tint])) ?? icon
+        let origin = floor((bounds.width - size.width - symbol.size.width - 4) / 2)
+        let rect = NSRect(
+            x: origin, y: round(bounds.midY - symbol.size.height / 2), width: symbol.size.width,
+            height: symbol.size.height)
+        symbol.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        (title as NSString).draw(
+            at: NSPoint(x: rect.maxX + 4, y: round(bounds.midY - size.height / 2)), withAttributes: attrs)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+// One overlay covers the complete logical row. A refresh button, when present,
+// is placed above it and keeps its own target, tracking and accessibility label.
+final class RowButton: TapButton {
     override func draw(_ dirtyRect: NSRect) {
         guard isEnabled && (isHighlighted || hovering) else { return }
         NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.094 : 0.048).setFill()
@@ -107,7 +121,7 @@ extension NSView {
         let b = RowButton(rect, help: hint, action: block)
         b.excluded = refresh
         addSubview(b)
-        b.trackHover()
+        b.radius = 10
         if let refresh { addSubview(refresh, positioned: .above, relativeTo: b) }
         return b
     }
@@ -141,7 +155,17 @@ final class Surface: NSView {
     }
 }
 final class Meter: NSView {
-    var used: Double?, tick: Double?
+    var used: Double?, tick: Double?, cap: Double?
+    var windowKey: String?
+    private func mark(_ fraction: Double, on track: NSRect, width: CGFloat, inset: CGFloat, color: NSColor) {
+        let half = width / 2
+        let x = ((track.minX + track.width * fraction / 100) * 2).rounded() / 2
+        let rect = NSRect(
+            x: min(max(0, x - half), bounds.width - width), y: inset, width: width,
+            height: bounds.height - 2 * inset)
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: half, yRadius: half).fill()
+    }
     override func draw(_ dirtyRect: NSRect) {
         let r = bounds.insetBy(dx: 1, dy: 4)
         let dark = NSColor.labelColor
@@ -151,16 +175,20 @@ final class Meter: NSView {
                 NSRect(x: r.minX, y: r.minY, width: r.width * used / 100, height: r.height),
                 dark.withAlphaComponent(0.74))
             if let tick {
-                let x = ((r.minX + r.width * tick / 100) * 2).rounded() / 2
-                pill(NSRect(x: x - 1.5, y: 0, width: 3, height: bounds.height), .windowBackgroundColor)
-                pill(
-                    NSRect(x: x - 0.75, y: 0.5, width: 1.5, height: bounds.height - 1),
-                    dark.withAlphaComponent(0.85))
+                mark(tick, on: r, width: 3, inset: 0, color: .windowBackgroundColor)
+                mark(tick, on: r, width: 1.5, inset: 0.5, color: dark.withAlphaComponent(0.73))
             }
         } else {
             for x in stride(from: r.minX, to: r.maxX - 5, by: 9) {
                 pill(NSRect(x: x, y: r.midY - 1, width: 5, height: 2), .tertiaryLabelColor)
             }
+        }
+        if let cap {
+            let violet =
+                effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(srgbRed: 0.66, green: 0.59, blue: 1, alpha: 1)
+                : NSColor(srgbRed: 0.32, green: 0.24, blue: 1, alpha: 1)
+            mark(cap, on: r, width: 3, inset: 0, color: violet)
         }
     }
 }
@@ -216,15 +244,25 @@ extension NSView {
     }
     func track(
         _ pool: Pool, _ y: CGFloat, _ h: CGFloat = 8, _ pad: CGFloat = 18, trailing: CGFloat? = nil,
-        mode: Perspective = .remaining
+        mode: Perspective = .remaining, accountWindow: String? = nil
     ) {
         let bar = Meter(
             frame: NSRect(x: pad - 1, y: y, width: bounds.width - pad - (trailing ?? pad) + 2, height: h + 8))
         bar.used = pool.used
         bar.tick = pool.tick
+        bar.windowKey = accountWindow
+        // Account tracks span the original allowance. The percentage and pace remain relative to the cap.
+        if accountWindow != nil, let row = pool.rows.first, let cap = row.cap, cap > 0, cap < 100 {
+            bar.cap = cap
+            bar.used = row.used.flatMap { $0 >= 0 ? min(100, $0) : nil }
+            bar.tick = pool.tick.map { $0 * cap / 100 }
+        }
         bar.setAccessibilityElement(true)
         bar.setAccessibilityRole(.image)
-        bar.setAccessibilityLabel("\(mode.label) \(percent(mode.value(pool.remaining)))，配速 \(mode.pace(pool))")
+        let limit = bar.cap.map { "，上限 " + percent($0, precise: true) } ?? ""
+        bar.setAccessibilityLabel(
+            (accountWindow.map { $0 + " " } ?? "")
+                + "\(mode.label) \(percent(mode.value(pool.remaining)))，配速 \(mode.pace(pool))" + limit)
         addSubview(bar)
     }
     func pillBack(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {

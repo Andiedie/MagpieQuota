@@ -24,6 +24,9 @@ import AppKit
                 var window: JSON = ["name": "7 days", "used": row.1[j], "resetsAt": expiry]
                 if i == 2 { window["pool"] = "Gemini" }
                 var windows = [window]
+                if i == 1 && j == 0 {
+                    windows.append(["name": "5 hours", "used": 26, "resetsAt": date("14T16:05")])
+                }
                 if i == 1 { windows.append(["name": "7 days · Fable", "used": row.2[j], "resetsAt": expiry]) }
                 var card: JSON = [
                     "provider": source.path(g.provider), "plan": row.0, "user": "quota+\(i)-\(j)@example.com",
@@ -34,7 +37,9 @@ import AppKit
                     let tickets = j == 0 ? ["15T09:00", "28T18:00"] : ["21T12:00"]
                     card["resets"] = ["count": tickets.count, "each": tickets.map { ["until": date($0)] }] as JSON
                 }
-                g.accounts.append(Account.parse(card, source: source.id, meta: ["enabled": true], rules: [:])!)
+                var meta: JSON = ["enabled": true]
+                if i == 1 && j == 0 { meta["windows"] = ["5 hours": 80, "7 days · fable": 90] }
+                g.accounts.append(Account.parse(card, source: source.id, meta: meta, rules: [:])!)
             }
             snap.groups[k] = g
         }
@@ -66,13 +71,26 @@ import AppKit
             ("example-unflattened", []), ("pressed", []), ("inline", [.detail(key, "7d")]),
             ("nested", [.detail(key, "7d"), .account(key, "7d", id)]), ("wallet", [.wallet(key)]),
             ("used", [.detail(key, "7d")]),
+            ("windows", [.detail(prefs.order[1], "7d")]),
+            ("windows-dark", [.detail(prefs.order[1], "7d")]),
         ]
         for (name, open) in states {
+            app.appearance = NSAppearance(named: name.hasSuffix("-dark") ? .darkAqua : .aqua)
             let panel = QuotaPanel { _ in }
             var p = prefs
             if name == "used" { p.perspective = .used }
             panel.display(p, snap, expanded: open, working: nil, message: nil, now: now)
             try save(panel.view, name, pressed: name == "pressed")
+        }
+        app.appearance = NSAppearance(named: .aqua)
+        let editor = SettingsWindow(
+            prefs: prefs, snapshot: snap, apply: { _ in }, discover: {},
+            login: LoginItem(status: { .notRegistered }, set: { _ in }, openSettings: {}))
+        for tab in 0...2 {
+            editor.render(tab)
+            let surface = editor.window!.contentView!
+            editor.window!.contentView = nil
+            try save(surface, "settings-\(tab)")
         }
         let strip = Surface(frame: NSRect(x: 0, y: 0, width: 350, height: 112))
         strip.bg = .windowBackgroundColor

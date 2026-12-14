@@ -21,13 +21,15 @@ import AppKit
             var value = age(g.oldest, now: now)
             for pool in pools {
                 value += "|" + pool.pace + "|" + percent(pool.remaining) + "|" + (pool.estimated ? "≈" : "")
-                if let event = pool.events.first { value += shortDate(event.at, now: now) }
+                if let t = pool.events.first?.at ?? pool.rows.compactMap(\.reset).min() {
+                    value += relativeTime(t, now: now) + shortDate(t, now: now)
+                }
             }
             if g.provider == "codex" {
                 let wallet = g.wallet(now)
                 value += wallet.countText
                 if let t = wallet.cards.first?.1 {
-                    value += shortDate(t, now: now) + (t.timeIntervalSince(now) < 86400 ? "!" : "")
+                    value += relativeTime(t, now: now) + (t.timeIntervalSince(now) < 86400 ? "!" : "")
                 }
             }
             return value
@@ -41,7 +43,7 @@ import AppKit
         if let button = item.button {
             button.target = self
             button.action = #selector(tapped)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
             button.imagePosition = .imageOnly
             button.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(
@@ -60,28 +62,6 @@ import AppKit
         NotificationCenter.default.addObserver(
             self, selector: #selector(clockChanged), name: NSNotification.Name.NSSystemTimeZoneDidChange,
             object: nil)
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.popup?.isShown == true else { return event }
-            if event.keyCode == 53 {
-                self.popup?.performClose(nil)
-                return nil
-            }
-            if event.modifierFlags.contains(.command) {
-                switch event.charactersIgnoringModifiers?.lowercased() {
-                case ",":
-                    self.handle(.settings)
-                    return nil
-                case "r":
-                    self.handle(.refresh(event.modifierFlags.contains(.shift) ? .all : self.currentScope))
-                    return nil
-                case "q":
-                    self.handle(.quit)
-                    return nil
-                default: break
-                }
-            }
-            return event
-        }
         persist(includePreferences: true)
         paint()
         scheduleSync()
@@ -104,8 +84,9 @@ import AppKit
         expanded.last?.scope ?? .all
     }
     @objc private func sleep() {
-        reusable = nil
         sleeping = true
+        popup?.close()
+        reusable = nil
         timer?.invalidate()
         timer = nil
     }
@@ -185,7 +166,7 @@ import AppKit
         Tray(prefs: prefs, data: data, now: Date()).tooltip
     }
     @objc private func tapped() {
-        if NSApp.currentEvent?.type == .rightMouseUp
+        if NSApp.currentEvent?.type == .rightMouseDown
             || NSApp.currentEvent?.modifierFlags.contains(.control) == true
         {
             contextMenu()
@@ -226,9 +207,70 @@ import AppKit
             popup = pop
             refreshPanel()
         }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard pop.isShown, let window = pop.contentViewController?.view.window else { return }
+        window.makeKey()
+        button.highlight(true)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.popup?.isShown == true else { return event }
+            if event.keyCode == 53 {
+                self.popup?.performClose(nil)
+                return nil
+            }
+            if event.modifierFlags.contains(.command) {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case ",":
+                    self.handle(.settings)
+                    return nil
+                case "r":
+                    self.handle(.refresh(event.modifierFlags.contains(.shift) ? .all : self.currentScope))
+                    return nil
+                case "q":
+                    self.handle(.quit)
+                    return nil
+                default: break
+                }
+            }
+            return event
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dismissPanel),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dismissPanel),
+            name: NSWindow.didResignKeyNotification, object: window)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(
+            self, selector: #selector(dismissPanel), name: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil)
+        workspace.addObserver(
+            self, selector: #selector(frontAppChanged(_:)), name: NSWorkspace.didActivateApplicationNotification,
+            object: nil)
         keepPanelVisible()
         schedule()
+    }
+    // A menu extra can show without ever owning the key window, so a resign event alone is insufficient.
+    @objc private func frontAppChanged(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+            app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        else { return }
+        dismissPanel()
+    }
+    @objc private func dismissPanel() { popup?.performClose(nil) }
+    func popoverWillClose(_ notification: Notification) {
+        guard notification.object as? NSPopover === popup else { return }
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        item.button?.highlight(false)
+        NotificationCenter.default.removeObserver(
+            self, name: NSApplication.didResignActiveNotification, object: NSApp)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.removeObserver(self, name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        workspace.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
     }
     func popoverDidClose(_ notification: Notification) {
         if notification.object as? NSPopover === popup {
@@ -279,7 +321,7 @@ import AppKit
         let menu = NSMenu()
         let rows: [(String, Selector, String)] = [
             ("额度概览", #selector(openOverview), ""), ("全部刷新", #selector(refreshAll), "r"),
-            ("设置…", #selector(settings), ","), ("退出 Magpie Quota", #selector(quit), "q"),
+            ("设置", #selector(settings), ","), ("退出 Magpie Quota", #selector(quit), "q"),
         ]
         for (index, r) in rows.enumerated() {
             if index == 3 { menu.addItem(.separator()) }
@@ -322,10 +364,6 @@ import AppKit
             }
             refreshPanel()
             schedule()
-        case .interval(let m):
-            var new = prefs
-            new.minutes = m
-            configure(new)
         case .refresh(let scope): request(scope)
         case .settings: settings()
         case .quit: quit()

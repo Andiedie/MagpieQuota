@@ -20,9 +20,11 @@ func age(_ date: Date?, now: Date = Date()) -> String {
     if m < 1440 { return "\(m/60) 小时前" }
     return "\(m/1440) 天前"
 }
-func countdown(_ time: Date, now: Date = Date()) -> String {
-    let m = max(0, Int(time.timeIntervalSince(now) / 60))
-    if m < 1 { return "不足 1 分钟" }
-    if m >= 1440 { return "\(m/1440) 天 \(m%1440/60) 小时" }
-    return (m >= 60 ? "\(m/60) 小时 " : "") + "\(m%60) 分钟"
+func relativeTime(_ time: Date, now: Date) -> String {
+    let seconds = time.timeIntervalSince(now)
+    if seconds <= 0 { return "现在" }
+    if seconds < 60 { return "即将" }
+    if seconds < 3600 { return "\(Int(seconds / 60))分钟后" }
+    if seconds < 86400 { return "\(Int(seconds / 3600))小时后" }
+    return "\(Int(seconds / 86400))天后"
 }

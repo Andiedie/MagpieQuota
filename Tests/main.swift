@@ -202,9 +202,12 @@ MainActor.assumeIsolated {
     dashboard.paint(at: now + 0.1)
     check(dashboard.paintCount == firstPaint && firstPaint == 1, "no redraw on unchanged tray")
     check(dashboard.item.button?.image?.isTemplate == true, "live status item")
-    dashboard.handle(.interval(0))
+    var changed = prefs
+    changed.minutes = 0
+    dashboard.configure(changed)
     check(dashboard.nextSync == nil, "off disables timer sync")
-    dashboard.handle(.interval(10))
+    changed.minutes = 10
+    dashboard.configure(changed)
     check((dashboard.nextSync?.timeIntervalSinceNow ?? 0) > 590, "reschedule after interval change")
     let parent = Disclosure.detail(shown.id, "7d")
     let child = Disclosure.account(shown.id, "7d", uiSample.id)
@@ -407,7 +410,7 @@ let namedGroup = Group(id: shown.id, accounts: [longNameSample])
 panel.display(
     prefs, Snapshot(groups: [shown.id: namedGroup]), expanded: [.detail(shown.id, "7d")], working: nil,
     message: nil, now: now)
-let countdownText = countdown(namedGroup.pool(now).events.first!.at, now: now) + "后"
+let countdownText = relativeTime(namedGroup.pool(now).events.first!.at, now: now)
 let countdownField = views(panel.view).compactMap { $0 as? NSTextField }.first {
     $0.stringValue.contains(countdownText)
 }
@@ -436,7 +439,9 @@ func testAccountMeters(_ settings: Preferences) {
         check(bars.count == 1, "each collapsed account has its own progress bar after expanding provider")
         let pool = Pool([a.windows["7d"]!], now: now)
         check(
-            bars[0].used == pool.used && bars[0].tick == pool.tick,
+            bars[0].used == a.windows["7d"]!.used
+                && bars[0].tick == pool.tick.map({ $0 * a.windows["7d"]!.cap! / 100 })
+                && bars[0].cap == (a.id == individual.id ? 80 : nil),
             "account cap and reset determine its bar and marker")
         check(
             rowText(button).contains(settings.perspective.pace(pool)),
@@ -462,10 +467,10 @@ let perAccountRow = rowFor(perAccount.alias)
 check(rowText(perAccountRow).contains("12345.67 Credits"), "show individual Credits directly in the account row")
 check(rowText(perAccountRow).contains("重置卡 2 张"), "show unexpired reset count on that same account")
 check(
-    rowText(perAccountRow).contains(shortDate(now + 3 * h, now: now) + " 到期"),
+    rowText(perAccountRow).contains("3小时后到期"),
     "earliest valid card expiry, independent of source order")
 check(
-    rowItems(perAccountRow, NSTextField.self).first { $0.stringValue.hasSuffix(" 到期") }?.textColor
+    rowItems(perAccountRow, NSTextField.self).first { $0.stringValue.hasSuffix("到期") }?.textColor
         == .systemOrange, "urgent card highlighted on its own account")
 check(!labelText().contains("套餐"), "no nested click required for credits or cards")
 panel.display(
@@ -479,6 +484,138 @@ panel.display(
     message: nil, now: now)
 let noneText = rowText(rowFor(expiredCard.alias))
 check(
-    noneText.contains("重置卡 0 张") && !noneText.contains { $0.hasSuffix(" 到期") },
+    noneText.contains("重置卡 0 张") && !noneText.contains { $0.hasSuffix("到期") },
     "expired cards excluded from inline inventory")
+let multiCard: JSON = [
+    "provider": "claude", "user": "demo@example.test", "plan": "max",
+    "windows": [
+        ["name": "5 hours", "used": 24, "resetsAt": "2026-12-14T03:00:00Z"],
+        ["name": "7 days", "used": 40, "resetsAt": "2026-12-16T00:00:00Z"],
+        ["name": "7 days · Fable", "used": 30, "resetsAt": "2026-12-18T00:00:00Z"],
+    ],
+]
+let multiNow = instant("2026-12-14T00:00:00Z")!
+let multi = Account.parse(multiCard, source: "demo", meta: ["all": 80, "windows": ["5 hours": 60]], rules: [:])!
+check(
+    Set(multi.windows.keys) == ["5h", "7d", "fable/7d"],
+    "keep the optional five-hour window alongside both weekly ones")
+let five = multi.windows["5h"]!
+check(five.duration == 5 * h && five.cap == 60 && five.remaining == 60, "independent 5h cap and period")
+check(
+    Pool([five], now: multiNow).tick == 40 && five.current(multiNow + 4 * h).reset == multiNow + 8 * h,
+    "5h pace and rollover")
+check(
+    rangeKey(["name": "5 hours", "pool": "Claude & GPT"], "agy-cli") == nil
+        && rangeKey(["name": "5 hours", "pool": "Gemini"], "agy-cli") == "5h", "isolate Gemini short pool")
+check(
+    rangeKey(["name": "5h"], "codex") == "5h" && rangeKey(["name": "5 hours · Other"], "codex") == nil,
+    "ignore model-specific windows")
+panel.display(prefs, rowSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+let cappedMeter = rowItems(rowFor(individual.alias), Meter.self)[0]
+check(cappedMeter.used == 48 && cappedMeter.tick == 40, "draw spend and time budget on the full allowance scale")
+let multiGroup = Group(id: "demo|claude", accounts: [multi])
+let multiSnap = Snapshot(groups: [multiGroup.id: multiGroup])
+for key in ["7d", "fable/7d"] {
+    panel.display(
+        prefs, multiSnap, expanded: [.detail(multiGroup.id, key)], working: nil, message: nil, now: multiNow)
+    let row = rowFor(multi.alias)
+    let bars = rowItems(row, Meter.self).sorted { $0.frame.minX < $1.frame.minX }
+    check(
+        bars.map(\.windowKey) == ["5h", "7d", "fable/7d"],
+        "show all reported windows on one line from either Claude disclosure")
+    check(
+        Set(bars.map { $0.frame.minY }).count == 1
+            && zip(bars, bars.dropFirst()).allSatisfy { $0.frame.maxX + 8 < $1.frame.minX },
+        "distinct horizontal meters")
+    check(
+        bars.map(\.cap) == [60, 80, 80] && bars.map(\.used) == [24, 40, 30] && bars.first?.tick == 24,
+        "purple cap and individual budget position per window")
+    check(
+        ["5h", "7d", "Fable 7d", "60%", "50%", "62.5%"].allSatisfy(rowText(row).contains),
+        "every bar has a label and precise percentage")
+}
+var pair = multi
+pair.windows.removeValue(forKey: "5h")
+let pairGroup = Group(id: multiGroup.id, accounts: [pair])
+panel.display(
+    prefs, Snapshot(groups: [pairGroup.id: pairGroup]), expanded: [.detail(pairGroup.id, "7d")], working: nil,
+    message: nil, now: multiNow)
+check(
+    rowItems(rowFor(pair.alias), Meter.self).map(\.windowKey) == ["7d", "fable/7d"],
+    "absent 5h never implies empty allowance")
+panel.display(
+    prefs, multiSnap, expanded: [.detail(multiGroup.id, "7d")], working: nil, message: nil, now: multiNow)
+check(
+    ["3小时后", "2天后", "4天后"].allSatisfy(rowText(rowFor(multi.alias)).contains),
+    "short reset time for each account window")
+check(
+    rowFor(multi.alias).toolTip?.contains(shortDate(multiNow + 3 * h, now: multiNow)) == true,
+    "hover provides the precise time")
+check(
+    !labelText().joined().contains("最早读数") && !labelText().joined().contains("按之后"), "suppress permanent captions")
+check(
+    !views(panel.view).contains { $0 is Choice } && !labelText().contains("自动刷新"),
+    "keep automatic sync in settings only")
+check(labelText().contains(where: { $0.hasPrefix("2天后重置") }), "overview uses a short relative reset")
+check(
+    [
+        relativeTime(now + 1, now: now), relativeTime(now + 180, now: now), relativeTime(now + h, now: now),
+        relativeTime(now + 86400, now: now),
+    ] == ["即将", "3分钟后", "1小时后", "1天后"], "relative time boundaries")
+check(
+    views(panel.view).compactMap { $0 as? TapButton }.contains { $0.title == "设置" && $0.image != nil },
+    "compact settings with gear")
+let visibleButtons = views(panel.view).compactMap { $0 as? TapButton }.filter {
+    !($0 is RowButton) && $0.isEnabled
+}
+check(
+    visibleButtons.count > 3
+        && visibleButtons.allSatisfy { button in button.trackingAreas.contains { $0.owner as? NSView === button } },
+    "all refresh and settings actions track hover")
+check(
+    controls(editor).compactMap { $0 as? TapButton }.allSatisfy { button in
+        button.trackingAreas.contains { $0.owner as? NSView === button }
+    }, "settings controls track hover")
+let settingsAction = visibleButtons.first { $0.title == "设置" }!
+settingsAction.performClick(nil)
+check(commands.last == .settings, "settings action still works")
+check(controls(editor).contains { $0.title == "开机启动" }, "offer native login item on the first settings tab")
+var loginEnabled = false
+var prompts = 0
+var needsConsent = false
+let loginTester = SettingsWindow(
+    prefs: prefs, snapshot: uiSnap, apply: { _ in }, discover: {},
+    login: LoginItem(
+        status: { needsConsent ? .requiresApproval : (loginEnabled ? .enabled : .notRegistered) },
+        set: { loginEnabled = $0 }, openSettings: { prompts += 1 }))
+let loginButton = controls(loginTester).first { $0.title == "开机启动" }!
+check(loginButton.state == .off && !loginEnabled, "opening settings never enables login")
+loginButton.performClick(nil)
+check(loginEnabled && loginButton.state == .on, "login toggle registers service")
+loginButton.performClick(nil)
+check(!loginEnabled && loginButton.state == .off, "login toggle unregisters service")
+needsConsent = true
+NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+loginButton.performClick(nil)
+check(!loginEnabled && loginButton.state == .off && prompts == 1, "pending approval opens macOS login settings")
+needsConsent = false
+loginEnabled = true
+NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+check(loginButton.state == .on, "reflect external login item changes")
+let providerHint = views(panel.view).compactMap { $0 as? RowButton }.first {
+    $0.toolTip?.hasPrefix("Claude · 通用") == true
+}?.toolTip
+check(providerHint?.contains("匀速应剩") == true, "preserve the precise expected level on hover")
+let overLimit = Window(id: "over", weight: 1, cap: 80, used: 93, reset: multiNow + 84 * h)
+let trackHost = Surface(frame: NSRect(x: 0, y: 0, width: 160, height: 26))
+trackHost.track(Pool([overLimit], now: multiNow), 0, accountWindow: "7d")
+let overTrack = trackHost.subviews.first as! Meter
+check(
+    overTrack.cap == 80 && overTrack.used == 93 && overTrack.tick == 40,
+    "over-limit fill goes past the violet marker")
+check(overTrack.accessibilityLabel()?.contains("上限 80%") == true, "announce the cap without relying on color")
+check(visibleButtons.allSatisfy { !$0.title.contains("…") }, "no ellipses in overview actions")
+let noShort = Account.parse(
+    multiCard, source: "demo", meta: [:], rules: ["accounts": [multi.id: ["not_applicable": ["5h"]]]])!
+check(noShort.windows["5h"] == nil && noShort.windows.count == 2, "explicitly inapplicable windows are omitted")
 print("PASS \(tests) assertions")

@@ -81,14 +81,18 @@ func rangeKey(_ w: JSON, _ agent: String) -> String? {
     let parts = (w["name"] as? String ?? "").lowercased().components(separatedBy: "·").map {
         $0.trimmingCharacters(in: .whitespaces)
     }
-    let days = ["7d", "7 days", "weekly", "7 day"]
-    guard parts.contains(where: { days.contains($0) }) else { return nil }
-    let tag = (w["pool"] as? String ?? parts.filter { !days.contains($0) }.joined(separator: " · ")).lowercased()
+    let lengths = [
+        "7d": "7d", "7 days": "7d", "weekly": "7d", "7 day": "7d",
+        "5h": "5h", "5 hours": "5h", "5 hour": "5h",
+    ]
+    let periods = parts.compactMap { lengths[$0] }
+    guard periods.count == 1, let period = periods.first else { return nil }
+    let tag = (w["pool"] as? String ?? parts.filter { lengths[$0] == nil }.joined(separator: " · ")).lowercased()
     if family(agent) == "gemini" {
-        return tag == "gemini" || (tag.isEmpty && ["gemini", "gemini-cli"].contains(agent)) ? "7d" : nil
+        return tag == "gemini" || (tag.isEmpty && ["gemini", "gemini-cli"].contains(agent)) ? period : nil
     }
-    if tag == "fable" && agent == "claude" { return "fable/7d" }
-    return tag.isEmpty ? "7d" : nil
+    if tag == "fable" && agent == "claude" && period == "7d" { return "fable/7d" }
+    return tag.isEmpty ? period : nil
 }
 func ceiling(_ w: JSON, _ meta: JSON?) -> Double? {
     guard let meta else { return nil }
@@ -153,7 +157,7 @@ struct Account: Codable {
         var windows = [String: Window]()
         for row in item["windows"] as? [JSON] ?? [] {
             guard let key = rangeKey(row, provider) else { continue }
-            let weightKey = f == "gemini" ? "gemini/7d" : key
+            let weightKey = f == "gemini" ? "gemini/" + key : key
             if row["unlimited"] as? Bool == true || excluded.contains(weightKey) {
                 excluded.append(key)
                 continue
@@ -164,7 +168,8 @@ struct Account: Codable {
                 ? nil : num(row["used"])
             windows[key] = Window(
                 id: id, weight: multiplier(f, plan, weightKey, custom, rules), cap: ceiling(row, meta), used: used,
-                reset: instant(row["resetsAt"]), since: instant(row["notReadSince"]))
+                reset: instant(row["resetsAt"]), since: instant(row["notReadSince"]),
+                duration: key == "5h" ? 5 * 3600 : week)
         }
         if windows["fable/7d"] == nil && ["pro", "team-standard"].contains(plan) { excluded.append("fable/7d") }
         let balance = item["balance"] as? String
