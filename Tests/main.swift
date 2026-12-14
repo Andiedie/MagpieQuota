@@ -789,4 +789,57 @@ policy.active = true
 policy.minutes = 0
 check(!policy.shouldRefresh(read: nil, at: now), "disabled schedule never prompts upstream queries")
 
+// Render the panel over two opposite backdrops. Neither the header nor the scrolling
+// area should pick up the color of a window behind the popover.
+func backdropSamples(_ panel: QuotaPanel, _ color: NSColor, _ appearance: NSAppearance.Name) -> [NSColor] {
+    let view = panel.view
+    let host = Surface(frame: view.bounds)
+    host.bg = color
+    let window = NSWindow(contentRect: view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.appearance = NSAppearance(named: appearance)
+    window.contentView = host
+    host.addSubview(view)
+    host.layoutSubtreeIfNeeded()
+    host.displayIfNeeded()
+    let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+    let samples = [24, 84, Int(host.bounds.height) - 30].map { y -> NSColor in
+        rep.colorAt(x: Int(scale * 7), y: Int(scale * CGFloat(y)))!.usingColorSpace(.sRGB)!
+    }
+    view.removeFromSuperview()
+    window.contentView = nil
+    return samples
+}
+let legibilityPanel = QuotaPanel { _ in }
+for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+    for state: [Disclosure] in [[], [.detail(shown.id, "7d")]] {
+        legibilityPanel.display(prefs, uiSnap, expanded: state, working: nil, message: nil, now: now)
+        let light = backdropSamples(legibilityPanel, .white, appearance)
+        let dark = backdropSamples(legibilityPanel, .black, appearance)
+        check(
+            zip(light, dark).allSatisfy { abs($0.redComponent - $1.redComponent) < 0.01 },
+            "opaque across header, overview and expanded rows")
+        check(
+            light.allSatisfy { appearance == .aqua ? $0.redComponent > 0.85 : $0.redComponent < 0.25 },
+            "background tracks appearance")
+    }
+}
+// Small timestamp labels should still have at least 4.5:1 contrast in each appearance.
+let countdownLabel = views(legibilityPanel.view).compactMap { $0 as? NSTextField }.first {
+    $0.stringValue.contains("后重置")
+}!
+for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
+    NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+        let bg = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!.greenComponent
+        let text = countdownLabel.textColor!.usingColorSpace(.sRGB)!
+        let fg = bg + (text.greenComponent - bg) * text.alphaComponent
+        func luminance(_ level: CGFloat) -> CGFloat {
+            level <= 0.04045 ? level / 12.92 : pow((level + 0.055) / 1.055, 2.4)
+        }
+        let ratio = (luminance(max(bg, fg)) + 0.05) / (luminance(min(bg, fg)) + 0.05)
+        check(ratio >= 4.5, "readable reset time on a solid background")
+    }
+}
 print("PASS \(tests) assertions")

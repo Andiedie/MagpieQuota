@@ -131,6 +131,18 @@ import QuartzCore
         verify(board.popup === pop && pop.isShown, "reopen after escape")
         print("PASS dismiss on focus loss, app switch, Space, repeated click and escape")
         let root = panel.view
+        func checkBackdrop() {
+            guard let bitmap = root.bitmapImageRepForCachingDisplay(in: root.bounds) else {
+                print("FAIL cannot inspect mounted panel")
+                exit(1)
+            }
+            root.cacheDisplay(in: root.bounds, to: bitmap)
+            let inset = Int(7 * CGFloat(bitmap.pixelsWide) / root.bounds.width)
+            for y in [bitmap.pixelsHigh / 2, bitmap.pixelsHigh - 3 * inset] {
+                let coverage = bitmap.colorAt(x: inset, y: y)?.alphaComponent ?? 0
+                verify(coverage > 0.99, "mounted header and scrolling content shield the backdrop")
+            }
+        }
         func checkPlacement() {
             guard let frame = root.window?.frame else {
                 print("window missing")
@@ -141,6 +153,7 @@ import QuartzCore
                 frame.height >= panel.preferredContentSize.height
                     && root.bounds.height == panel.preferredContentSize.height, "window fits current route")
             verify(NSScreen.screens.contains { $0.frame.contains(frame) }, "popover must fit inside one display")
+            checkBackdrop()
         }
         checkPlacement()
         func tap(_ name: String) {

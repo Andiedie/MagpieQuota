@@ -7,13 +7,24 @@ final class QuotaPanel: NSViewController {
     private var pos: CGFloat = 0, expanded = [Disclosure](), work: Scope?, now = Date()
     private var scroller = OverlayScroll(), anchors = [Disclosure: NSRect]()
     private var listEnds = [Disclosure: CGFloat]()
+    // Resolve at draw time so a cached popover can follow a change of appearance.
+    private let detailInk = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return (dark ? NSColor.white : .black).withAlphaComponent(0.65)
+    }
     private var mode: Perspective { prefs.perspective }
     init(send: @escaping (Action) -> Void) {
         self.send = send
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override func loadView() { view = Surface(frame: NSRect(x: 0, y: 0, width: width, height: 330)) }
+    override func loadView() {
+        let surface = Surface(frame: NSRect(x: 0, y: 0, width: width, height: 330))
+        // Keep the popover's native rim, but shield both the header and the clear scroll view.
+        surface.bg = .windowBackgroundColor
+        surface.corner = 12
+        view = surface
+    }
     func display(
         _ prefs: Preferences, _ data: Snapshot, expanded: [Disclosure], working: Scope?, message: String?,
         now: Date = Date()
@@ -35,7 +46,7 @@ final class QuotaPanel: NSViewController {
         pos = 0
         view.text("额度概览", 18, 14, 78, 16, .semibold)
         if let status = message ?? (working == nil ? nil : (working?.manual == true ? "正在刷新…" : "正在同步…")) {
-            view.text(status, 100, 17, 139, 11.5, .regular, .secondaryLabelColor).toolTip = status
+            view.text(status, 100, 17, 139, 11.5, .regular, detailInk).toolTip = status
         }
         let all = view.button(
             242, 10, 96, "全部刷新", working == .all ? "hourglass" : "arrow.clockwise",
@@ -161,7 +172,7 @@ final class QuotaPanel: NSViewController {
                 let info = [source(g)] + (g.hasFable ? [window] : []) + ["\(g.accounts.count) 个账号"]
                 let infoLine = content.text(
                     info.joined(separator: " · "), 66 + nameWidth, pos + 7, 195 - nameWidth, 11.5, .regular,
-                    .secondaryLabelColor)
+                    detailInk)
                 infoLine.toolTip = info.joined(separator: " · ") + " · " + age(g.oldest, now: now)
                 reload = refresh(content, .provider(g.id), 380, pos, "刷新 " + source(g) + " · " + brand(g.provider))
             } else {
@@ -177,7 +188,7 @@ final class QuotaPanel: NSViewController {
             let amountWidth = num.intrinsicContentSize.width
             content.text(
                 mode.label, right - amountWidth - 33, pos + (first ? 8 : 5), 31, 11.5, .regular,
-                .secondaryLabelColor,
+                detailInk,
                 .right)
             pos += first ? 32 : 24
             content.track(p, pos, first ? 8 : 5, mode: mode)
@@ -186,9 +197,9 @@ final class QuotaPanel: NSViewController {
                 pace, 18, pos, 63, 13, .semibold, paceInk(p.surplus),
                 .left, true)
             if first {
-                content.text(age(g.oldest, now: now), 77, pos + 1, 104, 11.5, .regular, .secondaryLabelColor)
+                content.text(age(g.oldest, now: now), 77, pos + 1, 104, 11.5, .regular, detailInk)
             }
-            content.text(next(p), 174, pos, 232, 12, .regular, .secondaryLabelColor, .right, true)
+            content.text(next(p), 174, pos, 232, 12, .regular, detailInk, .right, true)
             pos += 20
             var hint =
                 "\(brand(g.provider)) · " + (g.hasFable ? window + " · " : "")
@@ -223,7 +234,7 @@ final class QuotaPanel: NSViewController {
             let soon = d.timeIntervalSince(now) < 86400
             let date = relativeTime(d, now: now)
             content.text(
-                date + "到期", 274, pos + 9, 107, 12, .medium, soon ? .systemOrange : .secondaryLabelColor, .right)
+                date + "到期", 274, pos + 9, 107, 12, .medium, soon ? .systemOrange : detailInk, .right)
         }
         arrow(row, 387, pos + 11)
         let hint =
@@ -235,7 +246,7 @@ final class QuotaPanel: NSViewController {
     private func heading(_ t: String, _ right: String = "") {
         pos += 14
         content.text(t, 18, pos, 230, 13, .semibold)
-        let title = content.text(right, 135, pos, 271, 12, .medium, .secondaryLabelColor, .right)
+        let title = content.text(right, 135, pos, 271, 12, .medium, detailInk, .right)
         if t == "未来 7 天自然重置" { title.toolTip = "按当前用量估算" }
         pos += 25
     }
@@ -260,12 +271,12 @@ final class QuotaPanel: NSViewController {
         }
         if bank {
             content.text(balance, 242, firstLine, 130, 12, .semibold, .labelColor, .right, true)
-            content.text(ageText, 35, y + 26, 170, 11.5, .regular, a.failed ? .systemOrange : .secondaryLabelColor)
-            content.text("重置卡 " + tickets, 230, y + 26, 176, 11.5, .regular, .secondaryLabelColor, .right)
+            content.text(ageText, 35, y + 26, 170, 11.5, .regular, a.failed ? .systemOrange : detailInk)
+            content.text("重置卡 " + tickets, 230, y + 26, 176, 11.5, .regular, detailInk, .right)
             pos = y + 49
         } else {
             content.text(
-                ageText, 291, firstLine + 1, 81, 11.5, .regular, a.failed ? .systemOrange : .secondaryLabelColor,
+                ageText, 291, firstLine + 1, 81, 11.5, .regular, a.failed ? .systemOrange : detailInk,
                 .right)
             let gap: CGFloat = 16
             let span = (371 + gap) / CGFloat(max(1, columns.count))
@@ -277,10 +288,10 @@ final class QuotaPanel: NSViewController {
                 let value = (pool.estimated ? "≈" : "") + percent(mode.value(pool.remaining), precise: true)
                 let pace = mode.pace(pool)
                 let time = w.reset.map { relativeTime($0, now: now) } ?? "—"
-                content.text(title, left, y + 27, 52, 11.5, .medium, .secondaryLabelColor)
+                content.text(title, left, y + 27, 52, 11.5, .medium, detailInk)
                 content.text(value, right - 59, y + 25, 59, 13, .semibold, .labelColor, .right, true)
                 content.track(pool, y + 43, 5, left, trailing: width - right, mode: mode, accountWindow: id)
-                content.text(time, left, y + 58, 65, 11.5, .regular, .secondaryLabelColor, .left, true)
+                content.text(time, left, y + 58, 65, 11.5, .regular, detailInk, .left, true)
                 content.text(
                     pace, right - 46, y + 58, 46, 11.5, .medium,
                     paceInk(pool.surplus), .right, true)
@@ -288,7 +299,7 @@ final class QuotaPanel: NSViewController {
                 if let cap = w.cap, cap < 100 { hint += " · 上限 " + percent(cap, precise: true) }
                 if let date = w.reset { hint += " · " + shortDate(date, now: now) + " 重置" }
             }
-            if columns.isEmpty { content.text("暂无额度读数", 35, y + 27, 320, 12, .regular, .secondaryLabelColor) }
+            if columns.isEmpty { content.text("暂无额度读数", 35, y + 27, 320, 12, .regular, detailInk) }
             pos = y + (columns.isEmpty ? 49 : 81)
         }
         if g.provider == "codex" && !bank {
@@ -300,14 +311,14 @@ final class QuotaPanel: NSViewController {
                 let expiry = relativeTime(first, now: now) + "到期"
                 content.text(
                     expiry, 275, pos - 1, 131, 11.5, .regular,
-                    first.timeIntervalSince(now) < 86400 ? .systemOrange : .secondaryLabelColor, .right, true)
+                    first.timeIntervalSince(now) < 86400 ? .systemOrange : detailInk, .right, true)
                 hint += " · " + shortDate(first, now: now) + " 到期"
             }
             pos += 21
         }
         if disclosure(row, NSRect(x: 10, y: y + 1, width: width - 20, height: pos - y - 2), hint, reload) {
             func field(_ key: String, _ value: String) {
-                content.text(key, 35, pos, 152, 12, .regular, .secondaryLabelColor)
+                content.text(key, 35, pos, 152, 12, .regular, detailInk)
                 content.text(value, 190, pos, 207, 12, .medium, .labelColor, .right, true)
                 pos += 20
             }
@@ -341,9 +352,9 @@ final class QuotaPanel: NSViewController {
         }
         listEnds[.detail(g.id, key)] = pos
         heading("未来 7 天自然重置", "重置后" + mode.label)
-        content.text("整池变化", 222, pos - 25, 74, 12, .medium, .secondaryLabelColor, .right)
+        content.text("整池变化", 222, pos - 25, 74, 12, .medium, detailInk, .right)
         if p.events.isEmpty {
-            content.text("暂无可以量化的重置", 18, pos, 388, 12, .regular, .secondaryLabelColor)
+            content.text("暂无可以量化的重置", 18, pos, 388, 12, .regular, detailInk)
             pos += 24
         }
         for ev in p.events {
@@ -351,11 +362,11 @@ final class QuotaPanel: NSViewController {
             pos += 8
             content.text(shortDate(ev.at, now: now), 18, pos, 198, 13, .medium, .labelColor, .left, true)
             let names = g.accounts.filter { ev.ids.contains($0.id) }.map(\.alias).joined(separator: "、")
-            let owner = content.text(names, 18, pos + 19, 241, 11.5, .regular, .secondaryLabelColor)
+            let owner = content.text(names, 18, pos + 19, 241, 11.5, .regular, detailInk)
             owner.lineBreakMode = .byTruncatingMiddle
             owner.toolTip = names
             content.text(
-                relativeTime(ev.at, now: now), 264, pos + 19, 142, 11.5, .regular, .secondaryLabelColor, .right,
+                relativeTime(ev.at, now: now), 264, pos + 19, 142, 11.5, .regular, detailInk, .right,
                 true)
             content.text(
                 ev.gain.map(mode.recovery) ?? "—", 222, pos, 74, 13, .medium,
@@ -382,7 +393,7 @@ final class QuotaPanel: NSViewController {
                 soon ? .systemOrange : .labelColor, .right, true)
             if let date = expiry {
                 content.text(
-                    relativeTime(date, now: now), 238, pos + 19, 168, 11.5, .regular, .secondaryLabelColor,
+                    relativeTime(date, now: now), 238, pos + 19, 168, 11.5, .regular, detailInk,
                     .right)
             }
             pos += 41
@@ -396,7 +407,7 @@ final class QuotaPanel: NSViewController {
             }
         }
         if w.partial {
-            content.text("部分账号未返回重置卡数量。", 18, pos + 4, 388, 12, .regular, .secondaryLabelColor)
+            content.text("部分账号未返回重置卡数量。", 18, pos + 4, 388, 12, .regular, detailInk)
             pos += 23
         }
         pos += 10
