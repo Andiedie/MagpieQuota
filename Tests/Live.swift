@@ -1,0 +1,90 @@
+import AppKit
+
+@main struct Live {
+    @MainActor static func main() async throws {
+        let _ = NSApplication.shared
+        let prefs = Preferences.load()
+        let g = Gateway()
+        let out = await g.collect(prefs, previous: Snapshot(), scope: .discover)
+        let snap = out.snapshot
+        print("sources", snap.catalog.count, "issues", snap.errors.count)
+        let t = Date()
+        func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+        let serialized = try JSONEncoder().encode(snap)
+        guard !serialized.contains(64) else { throw ReadError("Unexpected email in cached data") }
+        let panel = QuotaPanel { _ in }
+        for k in prefs.selected {
+            let item = snap.group(k)
+            let pool = item.pool(t)
+            panel.display(prefs, snap, expanded: [.detail(k, "7d")], working: nil, message: nil, now: t)
+            let labels = views(panel.view).compactMap { $0 as? NSTextField }
+            let emails = prefs.showEmail ? item.accounts.compactMap(\.email) : []
+            let displayed = emails.filter { value in labels.contains { $0.stringValue == value } }
+            let truncated = labels.filter {
+                emails.contains($0.stringValue) && ($0.cell?.cellSize.width ?? 0) > $0.bounds.width
+            }
+            print(
+                item.provider, "accounts", item.accounts.count, "emails available", emails.count, "displayed",
+                displayed.count, "truncated", truncated.count)
+            guard displayed.count == emails.count else { throw ReadError("Account label did not render") }
+            // Read the account row only. Provider totals and the separate wallet cannot satisfy these checks.
+            for name in item.hasFable ? ["7d", "fable/7d"] : ["7d"] {
+                panel.display(prefs, snap, expanded: [.detail(k, name)], working: nil, message: nil, now: t)
+                let all = views(panel.view)
+                let buttons = all.compactMap { $0 as? RowButton }
+                let accounts = item.accounts.filter { !$0.excluded.contains(name) }
+                var verified = 0
+                var wallets = 0
+                for a in accounts {
+                    let label = prefs.showEmail ? a.alias : a.shortName
+                    guard let row = buttons.first(where: { $0.toolTip?.hasPrefix(label + " · ") == true }) else {
+                        throw ReadError("Missing account")
+                    }
+                    let contents = row.superview!.subviews.filter { row.frame.contains($0.frame) }
+                    let fields = contents.compactMap { $0 as? NSTextField }
+                    let text = fields.map(\.stringValue)
+                    let meters = contents.compactMap { $0 as? Meter }
+                    let one = Group(id: k, accounts: [a]).pool(t, name)
+                    guard meters.count == 1, meters[0].used == one.used, meters[0].tick == one.tick,
+                        text.contains(prefs.perspective.pace(one))
+                    else { throw ReadError("Personal progress mismatch") }
+                    verified += 1
+                    if item.provider == "codex" {
+                        let balance = a.credits.map { amount($0) + " Credits" } ?? a.balance ?? "Credits 未知"
+                        let count = a.quantity == nil ? "未知" : "\(a.tickets(t).count) 张"
+                        guard text.contains(balance), text.contains("重置卡 " + count) else {
+                            throw ReadError("Missing per-account credits or cards")
+                        }
+                        if let expiry = a.tickets(t).compactMap({ $0 }).min(),
+                            !text.contains(shortDate(expiry, now: t) + " 到期")
+                        {
+                            throw ReadError("Card expiry mismatch")
+                        }
+                        wallets += 1
+                    }
+                }
+                print("PASS account meters", item.provider, name, verified, "wallet rows", wallets)
+            }
+            var hidden = prefs
+            hidden.showEmail = false
+            panel.display(
+                hidden, snap, expanded: [.detail(k, "7d"), .wallet(k)], working: nil, message: nil, now: t)
+            guard
+                !views(panel.view).contains(where: {
+                    ($0.toolTip ?? "").contains("@") || (($0 as? NSTextField)?.stringValue ?? "").contains("@")
+                })
+            else { throw ReadError("Email in private mode") }
+            guard pool.remaining != nil, pool.tick != nil else { throw ReadError("Missing selected pool") }
+        }
+        guard snap.errors.isEmpty else { throw ReadError("Source error") }
+        if CommandLine.arguments.contains("--check-refresh"), let k = prefs.selected.first,
+            let a = snap.group(k).accounts.first
+        {
+            let next = await g.collect(prefs, previous: snap, scope: .account(k, a.id))
+            print("scoped read", next.attempts, next.updated, next.recent, next.failed)
+            guard next.attempts == 1 && next.failed == 0 && next.updated + next.recent == 1 else {
+                throw ReadError("Account refresh failed")
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+# Xcode and local builds
+/build/
+/dist/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+*.zip
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+
+# Machine-specific data and private test exports
+*.log
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.mobileprovision
+*.json
+*.jsonl
+/exports/
+/screenshots/
+/*.png
+/Tests/*.png

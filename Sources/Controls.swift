@@ -1,0 +1,236 @@
+import AppKit
+
+enum Disclosure: Hashable {
+    case detail(String, String)
+    case wallet(String)
+    case account(String, String, String)
+    var parent: Disclosure? {
+        if case .account(let key, let window, _) = self {
+            return window == "wallet" ? .wallet(key) : .detail(key, window)
+        }
+        return nil
+    }
+    var scope: Scope {
+        switch self {
+        case .detail(let k, _), .wallet(let k): return .provider(k)
+        case .account(let k, _, let id): return .account(k, id)
+        }
+    }
+}
+enum Action: Equatable {
+    case toggle(Disclosure)
+    case settings
+    case refresh(Scope)
+    case interval(Int)
+    case quit
+}
+let intervals = [0, 1, 2, 5, 10, 15, 30, 60]
+func intervalName(_ n: Int) -> String { n == 0 ? "关闭" : "\(n) 分钟" }
+class TapButton: NSButton {
+    var tapped: (() -> Void)?
+    @objc func performTap() { tapped?() }
+    init(
+        _ frame: NSRect, title: String = "", icon: String? = nil, help: String? = nil, blue: Bool = false,
+        size: CGFloat = 13, action: @escaping () -> Void
+    ) {
+        super.init(frame: frame)
+        isBordered = false
+        bezelStyle = .regularSquare
+        setButtonType(.momentaryChange)
+        self.title = title
+        self.font = .systemFont(ofSize: size, weight: .medium)
+        contentTintColor = blue ? .controlAccentColor : .secondaryLabelColor
+        if let icon {
+            image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?.withSymbolConfiguration(
+                .init(pointSize: size, weight: .medium))
+            imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+        }
+        if let help {
+            toolTip = help
+            setAccessibilityLabel(help)
+        }
+        self.target = self
+        self.action = #selector(performTap)
+        tapped = action
+        focusRingType = .exterior
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        if isHighlighted { pill(bounds, NSColor.labelColor.withAlphaComponent(0.08)) }
+        super.draw(dirtyRect)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+// One overlay covers the complete logical row. A refresh button, when present,
+// is placed above it and keeps its own target, tracking and accessibility label.
+final class RowButton: TapButton {
+    private var area: NSTrackingArea?
+    private(set) var hovering = false
+    var radius: CGFloat = 10
+    weak var excluded: NSButton?
+    func trackHover() {
+        if let area { removeTrackingArea(area) }
+        let a = NSTrackingArea(
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(a)
+        area = a
+    }
+    private func setHover(_ show: Bool) {
+        guard show != hovering else { return }
+        hovering = show
+        needsDisplay = true
+    }
+    private func moved(_ e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        setHover(visibleRect.contains(p) && !(excluded?.frame.contains(convert(p, to: superview)) ?? false))
+    }
+    override func mouseEntered(with e: NSEvent) { moved(e) }
+    override func mouseMoved(with e: NSEvent) { moved(e) }
+    override func mouseExited(with e: NSEvent) { setHover(false) }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        setHover(false)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard isEnabled && (isHighlighted || hovering) else { return }
+        NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.094 : 0.048).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+}
+extension NSView {
+    @discardableResult func rowAction(
+        _ rect: NSRect, _ hint: String, excluding refresh: NSButton? = nil, _ block: @escaping () -> Void
+    ) -> RowButton {
+        let b = RowButton(rect, help: hint, action: block)
+        b.excluded = refresh
+        addSubview(b)
+        b.trackHover()
+        if let refresh { addSubview(refresh, positioned: .above, relativeTo: b) }
+        return b
+    }
+}
+final class Choice: NSPopUpButton {
+    var pick: ((Int) -> Void)?
+    init(_ frame: NSRect, items: [String], current: Int, help: String, _ change: @escaping (Int) -> Void) {
+        super.init(frame: frame, pullsDown: false)
+        addItems(withTitles: items)
+        selectItem(at: current)
+        font = .systemFont(ofSize: 12)
+        controlSize = .small
+        target = self
+        action = #selector(choose)
+        pick = change
+        toolTip = help
+        setAccessibilityLabel(help)
+    }
+    @objc func choose() { pick?(indexOfSelectedItem) }
+    required init?(coder: NSCoder) { fatalError() }
+}
+final class Surface: NSView {
+    override var isFlipped: Bool { true }
+    var bg: NSColor?
+    var corner: CGFloat = 0
+    override func draw(_ dirtyRect: NSRect) {
+        if let bg {
+            bg.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: corner, yRadius: corner).fill()
+        }
+    }
+}
+final class Meter: NSView {
+    var used: Double?, tick: Double?
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 4)
+        let dark = NSColor.labelColor
+        if let used {
+            pill(r, dark.withAlphaComponent(0.125))
+            pill(
+                NSRect(x: r.minX, y: r.minY, width: r.width * used / 100, height: r.height),
+                dark.withAlphaComponent(0.74))
+            if let tick {
+                let x = ((r.minX + r.width * tick / 100) * 2).rounded() / 2
+                pill(NSRect(x: x - 1.5, y: 0, width: 3, height: bounds.height), .windowBackgroundColor)
+                pill(
+                    NSRect(x: x - 0.75, y: 0.5, width: 1.5, height: bounds.height - 1),
+                    dark.withAlphaComponent(0.85))
+            }
+        } else {
+            for x in stride(from: r.minX, to: r.maxX - 5, by: 9) {
+                pill(NSRect(x: x, y: r.midY - 1, width: 5, height: 2), .tertiaryLabelColor)
+            }
+        }
+    }
+}
+extension NSView {
+    @discardableResult func text(
+        _ value: String, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ size: CGFloat = 13,
+        _ weight: NSFont.Weight = .regular, _ color: NSColor = .labelColor, _ align: NSTextAlignment = .left,
+        _ digits: Bool = false
+    ) -> NSTextField {
+        let label = NSTextField(labelWithString: value)
+        label.font =
+            digits
+            ? .monospacedDigitSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+        label.alignment = align
+        label.textColor = color
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.frame = NSRect(x: x - 2, y: y, width: width + 4, height: ceil(size * 1.48) + 2)
+        if label.intrinsicContentSize.width > width + 4 { label.toolTip = value }
+        addSubview(label)
+        return label
+    }
+    @discardableResult func button(
+        _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ title: String = "", _ icon: String? = nil,
+        _ help: String? = nil, blue: Bool = false, h: CGFloat = 26, size: CGFloat = 13,
+        _ block: @escaping () -> Void
+    ) -> TapButton {
+        let b = TapButton(
+            NSRect(x: x, y: y, width: width, height: h), title: title, icon: icon, help: help, blue: blue,
+            size: size, action: block)
+        addSubview(b)
+        return b
+    }
+    func line(_ y: CGFloat, _ pad: CGFloat = 0) {
+        let sep = Surface(frame: NSRect(x: pad, y: y, width: bounds.width - pad * 2, height: 0.5))
+        sep.bg = .separatorColor
+        addSubview(sep)
+    }
+    func logo(_ p: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat) {
+        if let im = Logos.get(p, color: true) {
+            let v = NSImageView(frame: NSRect(x: x, y: y, width: size, height: size))
+            v.image = im
+            v.imageScaling = .scaleProportionallyUpOrDown
+            if im.isTemplate {
+                v.contentTintColor =
+                    p == "claude" ? NSColor(srgbRed: 0.8, green: 0.37, blue: 0.2, alpha: 1) : .labelColor
+            }
+            v.setAccessibilityElement(false)
+            addSubview(v)
+        } else {
+            text(String(brand(p).prefix(1)), x, y, size, size * 0.8, .semibold, .labelColor, .center)
+        }
+    }
+    func track(
+        _ pool: Pool, _ y: CGFloat, _ h: CGFloat = 8, _ pad: CGFloat = 18, trailing: CGFloat? = nil,
+        mode: Perspective = .remaining
+    ) {
+        let bar = Meter(
+            frame: NSRect(x: pad - 1, y: y, width: bounds.width - pad - (trailing ?? pad) + 2, height: h + 8))
+        bar.used = pool.used
+        bar.tick = pool.tick
+        bar.setAccessibilityElement(true)
+        bar.setAccessibilityRole(.image)
+        bar.setAccessibilityLabel("\(mode.label) \(percent(mode.value(pool.remaining)))，配速 \(mode.pace(pool))")
+        addSubview(bar)
+    }
+    func pillBack(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+        let shape = Surface(frame: NSRect(x: x, y: y, width: width, height: height))
+        shape.bg = NSColor.labelColor.withAlphaComponent(0.048)
+        shape.corner = 9
+        addSubview(shape)
+    }
+}

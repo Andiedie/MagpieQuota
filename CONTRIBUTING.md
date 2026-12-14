@@ -1,0 +1,46 @@
+# 参与开发
+
+欢迎用中文或英文提交 [Issue](https://github.com/Andiedie/MagpieQuota/issues) 和 Pull Request。复现问题时请用虚构数据，尤其要遮住邮箱、网关地址、余额和卡片信息。
+
+## 本地验证
+
+在已登录图形桌面的 Mac 上安装 Xcode 或命令行工具，确认 `xcrun swiftc --version` 和 `/usr/bin/python3 --version` 可用。Python 需要 3.9 或更新版本。项目不依赖第三方 Swift 或 Python 包。
+
+```sh
+sh scripts/check.sh
+```
+
+这与 GitHub Actions 的检查相同。它用独立的规则目录测试账号元数据、额度计算、AppKit 控件和刷新范围，最后编译应用并验证本地签名。测试会在钥匙串写入再删除一个随机测试项，并启动一个临时回环 HTTP 服务。无需真实 Magpie 账号。
+
+| 改动内容 | 代码入口 | 建议验证 |
+| --- | --- | --- |
+| 上限、倍率、配速和预测 | `Sources/Accounts.swift`、`Sources/Pool.swift`、`Sources/Format.swift` | 固定时间，覆盖上限、过期和缺失读数，检查两种视角 |
+| 额度读取和刷新 | `Sources/Gateway.swift`、`Resources/owner.py` | `Tests/test_metadata.py`、`Tests/fixture.py`，确认来源隔离和失败时保留旧读数 |
+| 菜单栏、弹窗和设置 | `Sources/Tray.swift`、`Sources/QuotaPanel.swift`、`Sources/SettingsWindow.swift` | `Tests/main.swift`，确认各账号数字和刷新按钮对应同一行 |
+| 生命周期、保存与调度 | `Sources/Dashboard.swift`、`Sources/Preferences.swift`、`Sources/Scheduling.swift` | 旧偏好加载、重复刷新、休眠唤醒和删除来源 |
+
+### 界面示例
+
+`Example` 只使用合成账号。生成公开插图请从这个入口开始。
+
+```sh
+mkdir -p build/demo
+TZ=Asia/Shanghai sh Tests/run.sh Example build/demo
+```
+
+图标已经随代码提供。只在修改 SVG 时才需要安装 `librsvg`，再运行 `sh assets.sh`。
+
+### 可选的本机检查
+
+以下命令使用当前用户的配置或缓存。请勿在公共 CI 上运行，也请勿上传原始输出。
+
+- `/usr/bin/python3 Tests/test_owner.py` 检查本机 Magpie 的账号摘要。
+- `sh Tests/run.sh Live` 读取已选来源并核对实际额度。额外传入 `--check-refresh` 会向第一个账号发起主动查询。
+- `sh Tests/run.sh Interactive 50` 用现有快照验证菜单栏和弹窗，要求同时选中 OpenAI、含 Fable 的 Claude 和 Gemini。输出为窗口提交绘制的耗时。
+- `mkdir -p build/private && sh Tests/run.sh Render build/private` 导出本机缓存的界面，可能包含真实余额和来源名称。
+
+## 提交和发版
+
+从 `main` 建分支，附上复现步骤和验证结果。修复计算或交互问题时，请加入能复现原问题的自动化测试。应用和安装包不进入 Git 历史。
+
+发布时先更新 `Resources/Info.plist` 中的版本号与构建号和 `CHANGELOG.md`，在目标架构的 Mac 上运行 `sh scripts/check.sh`。确认工作区已提交且远端检查通过，再执行 `sh scripts/package.sh`。它只从当前提交构建，在 `dist/` 生成 ZIP 和 SHA-256 校验文件。把对应的 `v版本号` 标签指向同一个提交，发布这两个附件，注明适用架构和签名方式。下载后再次验证校验值和签名。

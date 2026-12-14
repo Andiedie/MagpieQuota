@@ -1,0 +1,165 @@
+import Foundation
+import Security
+
+struct Source: Codable, Equatable {
+    static let local = "http://127.0.0.1:3425"
+    var id: String = UUID().uuidString
+    var name: String
+    var url: String = local
+    var prefix: String = ""
+    var owner: String = ""
+    var enabled = true
+    var hasKey = false
+    var fullCaps = false
+    func allowsReuse(at address: String) -> Bool { !hasKey || url == address }
+    var isLocal: Bool { url == Self.local && prefix.isEmpty }
+    func accepts(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        return !path.contains("|") && parts.dropLast().joined(separator: "/") == prefix
+            && !(parts.last ?? "").isEmpty
+    }
+    func path(_ provider: String) -> String { prefix.isEmpty ? provider : prefix + "/" + provider }
+    static func validate(_ input: String) -> String? {
+        var s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.hasSuffix("/v1") { s.removeLast(3) }
+        guard let c = URLComponents(string: s), let host = c.host, !host.isEmpty, c.user == nil, c.password == nil,
+            c.query == nil, c.fragment == nil, c.url != nil,
+            c.scheme == "https" || (c.scheme == "http" && ["127.0.0.1", "localhost", "[::1]"].contains(host))
+        else { return nil }
+        return s
+    }
+    static func validHost(_ s: String) -> Bool {
+        s.isEmpty || s.range(of: #"^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$"#, options: .regularExpression) != nil
+    }
+}
+enum Perspective: String, Codable, CaseIterable {
+    case remaining, used
+    var label: String { self == .used ? "已用" : "剩余" }
+    func value(_ remaining: Double?) -> Double? { self == .used ? remaining.map { 100 - $0 } : remaining }
+    func pace(_ pool: Pool) -> String {
+        self == .used ? paceText(pool.expected, pool.remaining) : pool.pace
+    }
+    func recovery(_ gain: Double) -> String { (self == .used ? "-" : "+") + percent(gain, precise: true) }
+}
+struct Preferences: Codable, Equatable {
+    var sources: [Source]
+    var order: [String]
+    var fable: Set<String> = []
+    var minutes = 5
+    var numbers = true
+    var active = false
+    var perspective: Perspective = .remaining
+    var showEmail = true
+    var selected: [String] {
+        order.filter { key in sources.contains { $0.enabled && key.hasPrefix($0.id + "|") } }
+    }
+    var visible: [String] { Array(selected.prefix(3)) }
+    func source(_ key: String) -> Source? { sources.first { key.hasPrefix($0.id + "|") } }
+    static func initial(rules: JSON) -> Preferences {
+        var sources = [Source(id: "local", name: "本机")]
+        let remotes = rules["remotes"] as? [String: String] ?? [:]
+        for id in remotes.keys.sorted() where !id.isEmpty && id != "local" && !id.contains("|") {
+            guard let alias = remotes[id], Source.validHost(alias) else { continue }
+            sources.append(Source(id: id, name: alias, prefix: id, owner: alias))
+        }
+        let owner = sources.dropFirst().first?.id ?? "local"
+        return Preferences(sources: sources, order: [owner + "|codex", owner + "|claude", "local|agy-cli"])
+    }
+    mutating func select(_ id: String, _ flag: Bool) {
+        if !flag { order.removeAll { $0 == id } } else if !order.contains(id) { order.append(id) }
+    }
+    mutating func move(_ id: String, _ delta: Int) {
+        guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return }
+        order.swapAt(index, index + delta)
+    }
+    mutating func remove(_ id: String) {
+        sources.removeAll { $0.id == id }
+        order.removeAll { $0.hasPrefix(id + "|") }
+        fable = fable.filter { !$0.hasPrefix(id + "|") }
+    }
+    static func load() -> Preferences { Storage.load("preferences") ?? initial(rules: Storage.rules()) }
+}
+// Keep existing sources, ordering and refresh settings when opening 1.0 preferences.
+extension Preferences {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            sources: try box.decode([Source].self, forKey: .sources),
+            order: try box.decode([String].self, forKey: .order))
+        fable = try box.decodeIfPresent(Set<String>.self, forKey: .fable) ?? []
+        minutes = try box.decodeIfPresent(Int.self, forKey: .minutes) ?? 5
+        numbers = try box.decodeIfPresent(Bool.self, forKey: .numbers) ?? true
+        active = try box.decodeIfPresent(Bool.self, forKey: .active) ?? false
+        perspective = try box.decodeIfPresent(Perspective.self, forKey: .perspective) ?? .remaining
+        showEmail = try box.decodeIfPresent(Bool.self, forKey: .showEmail) ?? true
+    }
+}
+struct Snapshot: Codable {
+    var groups: [String: Group] = [:]
+    var checked: [String: Date] = [:]
+    var errors: [String: String] = [:]
+    var catalog: [String: [String]] = [:]
+    func group(_ key: String) -> Group { groups[key] ?? Group(id: key, accounts: []) }
+    mutating func purge(_ id: String) {
+        groups = groups.filter { $0.value.source != id }
+        catalog[id] = nil
+        checked[id] = nil
+        errors[id] = nil
+    }
+}
+enum Storage {
+    static var dir: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(
+            "MagpieQuota", isDirectory: true)
+    }
+    static func rules() -> JSON {
+        let path = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"] ?? NSHomeDirectory() + "/.config"
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: path + "/magpie-quota/config.json")) else {
+            return [:]
+        }
+        return dictionary(try? JSONSerialization.jsonObject(with: d))
+    }
+    static func load<T: Decodable>(_ file: String) -> T? {
+        guard let d = try? Data(contentsOf: dir.appendingPathComponent(file + ".json")) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
+    }
+    static func save<T: Encodable>(_ item: T, _ file: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let to = dir.appendingPathComponent(file + ".json")
+        try JSONEncoder().encode(item).write(to: to, options: .atomic)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: to.path)
+    }
+}
+enum Keys {
+    private static func query(_ id: String) -> JSON {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "fun.ssoo.MagpieQuota.gateway", kSecAttrAccount as String: id,
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+    static func get(_ id: String) -> String? {
+        var q = query(id)
+        q[kSecReturnData as String] = true
+        var r: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &r) == errSecSuccess, let d = r as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+    static func set(_ id: String, _ value: String) -> Bool {
+        var q = query(id)
+        if value.isEmpty {
+            let result = SecItemDelete(q as CFDictionary)
+            return result == errSecSuccess || result == errSecItemNotFound
+        }
+        let attrs = [kSecValueData as String: Data(value.utf8)]
+        let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        if result == errSecItemNotFound {
+            q[kSecValueData as String] = Data(value.utf8)
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+        }
+        return result == errSecSuccess
+    }
+}

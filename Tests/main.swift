@@ -1,0 +1,484 @@
+import AppKit
+import Foundation
+
+var tests = 0
+func check(_ value: @autoclosure () -> Bool, _ message: String, line: Int = #line) {
+    if !value() {
+        print("FAIL line \(line): \(message)")
+        exit(1)
+    }
+    tests += 1
+}
+check(paceText(72, 8) == "+64%", "user example, positive when more remains")
+check(paceText(58, 58.35) == "+0%", "signed zero after rounding")
+check(paceText(28, 42.48) == "-14%", "negative if ahead of allowance")
+check(paceText(17, nil) == "—", "missing expected is unknown")
+let now = Date(timeIntervalSince1970: 1_800_000_000)
+let h: Double = 3600
+let a = Window(id: "a", weight: 5, cap: 80, used: 48, reset: now + 84 * h)
+let b = Window(id: "b", weight: 1, cap: 100, used: 20, reset: now + 42 * h)
+let weighted = Pool([a, b], now: now)
+check(percent(weighted.remaining) == "48%" && weighted.pace == "+3%", "weighted capacity and independent times")
+check(weighted.events.map { percent($0.gain) } == ["4%", "48%"], "recoveries in time order")
+check(weighted.events.map { percent($0.after) } == ["52%", "100%"], "cumulative without additional use")
+var stale = b
+stale.reset = now - h
+let renewed = Pool([stale], now: now)
+check(
+    renewed.estimated && percent(renewed.remaining) == "100%" && renewed.events.isEmpty,
+    "overdue reset temporarily at cap")
+var missing = a
+missing.reset = nil
+check(Pool([missing], now: now).pace == "—", "missing time does not invent marker")
+missing.weight = nil
+check(percent(Pool([missing], now: now).remaining) == "40%", "single account ratio is sufficient")
+check(Pool([missing, b], now: now).remaining == nil, "incomparable plans")
+check(percent(0.1) == "<1%" && percent(0) == "0%", "avoid false exhaustion")
+let example: JSON = [
+    "provider": "demo/codex", "plan": "pro", "user": "A@example.test", "balance": "8.32 credits",
+    "resets": [
+        "count": 3,
+        "each": [
+            ["id": "a", "until": "2030-12-24T00:00:00Z"], ["id": "b", "until": "2020-12-12T03:00:00Z"],
+            ["id": "c"],
+        ],
+    ],
+    "windows": [
+        ["name": "7 days", "used": 30, "credits": true, "resetsAt": "2030-01-01T18:22:33.123456789+01:00"]
+    ],
+]
+let sample = Account.parse(
+    example, source: "demo", meta: ["enabled": true, "windows": ["7 days": 80]], rules: [:])!
+check(sample.plan == "pro-200" && sample.windows["7d"]?.weight == 20, "codex native plan")
+check(
+    sample.windows["7d"]?.remaining == 62.5 && sample.windows["7d"]?.reset != nil,
+    "window cap and high precision time")
+check(
+    sample.credits == Decimal(string: "8.32") && sample.tickets(now).count == 2,
+    "credit string, expired reset excluded")
+check(Account.parse(example, source: "demo", meta: ["enabled": false], rules: [:]) == nil, "paused account")
+check(
+    Account.parse(example, source: "local", meta: nil, rules: [:])?.windows["7d"]?.cap == nil, "no fabricated cap")
+let redact = String(data: try JSONEncoder().encode(sample), encoding: .utf8)!
+check(
+    !redact.contains("example.test") && !redact.contains("\"id\":\"a\""),
+    "no personal data or reset identifier in persisted cache")
+let group = Group(id: "local|codex", accounts: [sample])
+check(group.wallet(now).balance == "8.32 Credits", "decimal balance of accounts")
+var accounts = example
+accounts.removeValue(forKey: "balance")
+accounts.removeValue(forKey: "resets")
+let partial = Account.parse(accounts, source: "local", meta: [:], rules: [:])!
+check(partial.credits == nil && partial.quantity == nil, "missing is unknown")
+let localOnly = Preferences.initial(rules: [:])
+check(localOnly.order == ["local|codex", "local|claude", "local|agy-cli"], "fresh install only uses loopback")
+let multiple = Preferences.initial(rules: ["remotes": ["first": "studio", "last": "lab"]])
+check(
+    multiple.order == ["first|codex", "first|claude", "local|agy-cli"],
+    "select remote by sorted prefix, independent of SSH alias")
+var prefs = Preferences.initial(rules: ["remotes": ["demo": "demo-host"]])
+check(prefs.sources.map(\.name) == ["本机", "demo-host"], "remote prefix import")
+check(prefs.order == ["demo|codex", "demo|claude", "local|agy-cli"], "default order")
+prefs.select("local|grok", true)
+prefs.select("local|grok", true)
+check(prefs.visible.count == 3 && prefs.order.count == 4, "first three, no duplicates")
+prefs.move("local|grok", -1)
+check(prefs.visible.last == "local|grok", "fourth item into tray")
+let src = prefs.sources[1]
+check(src.accepts("demo/codex") && !src.accepts("codex"), "source isolation")
+check(
+    Source.validate("http://host.example:3300") == nil
+        && Source.validate("https://test.example/v1") == "https://test.example", "trusted network transport")
+check(Source.validate("https://me:p@test.example") == nil, "no credentials persisted as URL")
+let roundtrip = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
+check(roundtrip.order == prefs.order, "selection persists")
+let target = Scope.account("demo|codex", sample.id)
+let remote = Source(id: "demo", name: "demo-host", prefix: "demo", owner: "demo-host")
+let request = try Gateway.request(remote, provider: "codex", user: "test+alias@sample.invalid #1")
+let params = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+check(
+    request.httpMethod == "POST" && params.first { $0.name == "provider" }?.value == "demo/codex"
+        && request.url!.absoluteString.contains("%2B"), "scoped refresh with full identity")
+check(tryGatewayRoute(remote) == "/v1/magpie/quotas/cards", "kept path")
+func tryGatewayRoute(_ s: Source) -> String? { try? Gateway.request(s).url?.path }
+check(
+    target.matches(group.id, sample.id) == false && target.matches("demo|codex", sample.id),
+    "isolate account source")
+check(
+    Scope.all.matches("x|y", "test") && !Scope.provider(group.id).matches("remote|codex", sample.id),
+    "refresh scope")
+let testData = Gateway.assemble(
+    [example, example], remote, metadata: ["codex": [identity("codex", "A@example.test"): ["enabled": true]]],
+    rules: [:])
+check(testData["demo|codex"]?.accounts.count == 1, "dedup identical cards")
+var uiSample = sample
+uiSample.windows["7d"] = Window(id: sample.id, weight: 20, cap: 100, used: 28, reset: now + week * 0.08)
+let shown = Group(id: "demo|codex", accounts: [uiSample])
+let uiSnap = Snapshot(groups: [shown.id: shown])
+let tray = Tray(prefs: prefs, data: uiSnap, now: now)
+check(
+    tray.lines.count == 3 && tray.lines[0].text == "72%" && tray.lines[0].pace == "+64%",
+    "tray has percent and signed accessible reading")
+check(tray.lines[0].fill == 28 && tray.lines[0].marker == 92, "time and consumption distinct")
+check(tray.signature == Tray(prefs: prefs, data: uiSnap, now: now + 0.1).signature, "no pixel change no redraw")
+check(tray.image().isTemplate && tray.image().size.height <= 22, "monochrome menu item")
+check(tray.tooltip.contains("+64%") && !tray.tooltip.contains("百分点"), "only signed pace")
+let _ = NSApplication.shared
+var commands = [Action]()
+let panel = QuotaPanel { commands.append($0) }
+panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
+func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+func labelText() -> [String] { views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue } }
+check(labelText().contains("+64%") && labelText().contains("72%"), "actual home labels")
+check(!labelText().joined().contains("百分点"), "no verbose labels")
+check(views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "全部刷新" }, "all refresh")
+panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+check(labelText().contains("未来 7 天自然重置") && labelText().contains(uiSample.alias), "account details")
+panel.display(prefs, uiSnap, expanded: [.wallet(shown.id)], working: nil, message: nil, now: now)
+check(
+    labelText().contains("8.32 Credits") && labelText().contains(where: { $0.contains("到期") }),
+    "credit and ticket dates")
+var newPrefs = prefs
+let editor = SettingsWindow(prefs: prefs, snapshot: uiSnap, apply: { newPrefs = $0 }, discover: {})
+let tabButtons = views(editor.window!.contentView!).compactMap { $0 as? NSButton }
+check(tabButtons.contains { $0.title == "显示额度百分比" }, "display preferences")
+tabButtons.first { $0.title == "显示额度百分比" }!.performClick(nil)
+check(!newPrefs.numbers, "changing setting updates model")
+editor.render(1)
+check(
+    views(editor.window!.contentView!).compactMap { $0 as? NSButton }.contains { $0.title == "添加来源…" },
+    "source chooser")
+editor.render(2)
+check(
+    views(editor.window!.contentView!).compactMap { $0 as? NSButton }.contains { $0.title == "读数过旧时主动刷新" },
+    "freshness preference")
+editor.render(0)
+func controls(_ editor: SettingsWindow) -> [NSButton] {
+    views(editor.window!.contentView!).compactMap { $0 as? NSButton }
+}
+controls(editor).first { $0.toolTip == "上移 Claude · demo-host" }?.performClick(nil)
+check(newPrefs.order.first == "demo|claude", "move real provider up")
+let alternate = SettingsWindow(
+    prefs: prefs, snapshot: Snapshot(catalog: ["local": ["agy-cli", "devin"]]), apply: { newPrefs = $0 },
+    discover: {})
+alternate.render(1)
+controls(alternate).first { $0.title == "Devin" }?.performClick(nil)
+check(
+    newPrefs.selected.contains("local|devin") && !newPrefs.visible.contains("local|devin"),
+    "choose provider from catalog")
+alternate.render(2)
+controls(alternate).first { $0.title == "读数过旧时主动刷新" }?.performClick(nil)
+check(newPrefs.active, "explicit opt-in")
+var queue = RefreshQueue()
+queue.enqueue(.sync)
+queue.enqueue(target)
+queue.enqueue(.provider(shown.id))
+queue.enqueue(.provider(shown.id))
+check(
+    queue.take() == .provider(shown.id) && queue.take() == .sync && queue.take() == nil,
+    "manual before sync, merge contained requests")
+queue.enqueue(.provider(shown.id))
+queue.enqueue(.all)
+queue.enqueue(target)
+check(queue.take() == .all && queue.take() == nil, "merge all")
+let changeTime = tray.nextChange(after: now)
+check(
+    changeTime != nil && changeTime! > now + 60 && changeTime! < now + 6000, "schedule next visible physical pixel"
+)
+check(
+    Tray(prefs: prefs, data: uiSnap, now: changeTime! + 0.1).signature != tray.signature,
+    "scheduled tick actually visible")
+var empty = prefs
+empty.order = []
+check(Tray(prefs: empty, data: uiSnap, now: now).nextChange(after: now) == nil, "no slot, no wakeup")
+var clean = uiSnap
+clean.purge("demo")
+check(clean.groups.isEmpty, "forget deleted source")
+check(RefreshQueue.retryMinutes(1) == 1 && RefreshQueue.retryMinutes(8) == 15, "bounded backoff")
+MainActor.assumeIsolated {
+    let dashboard = Dashboard(prefs: prefs, snapshot: uiSnap, persistent: false)
+    dashboard.paint(at: now)
+    let firstPaint = dashboard.paintCount
+    dashboard.paint(at: now + 0.1)
+    check(dashboard.paintCount == firstPaint && firstPaint == 1, "no redraw on unchanged tray")
+    check(dashboard.item.button?.image?.isTemplate == true, "live status item")
+    dashboard.handle(.interval(0))
+    check(dashboard.nextSync == nil, "off disables timer sync")
+    dashboard.handle(.interval(10))
+    check((dashboard.nextSync?.timeIntervalSinceNow ?? 0) > 590, "reschedule after interval change")
+    let parent = Disclosure.detail(shown.id, "7d")
+    let child = Disclosure.account(shown.id, "7d", uiSample.id)
+    dashboard.handle(.toggle(parent))
+    dashboard.handle(.toggle(child))
+    check(dashboard.expanded == [parent, child], "account expands below provider")
+    dashboard.handle(.toggle(.wallet(shown.id)))
+    check(dashboard.expanded.count == 3, "wallet opens independently")
+    dashboard.handle(.toggle(parent))
+    check(dashboard.expanded == [.wallet(shown.id)], "closing provider clears only its children")
+    dashboard.handle(.toggle(.wallet(shown.id)))
+    check(dashboard.expanded.isEmpty, "toggle again folds section")
+    var edited = prefs
+    edited.remove("demo")
+    dashboard.configure(edited)
+    check(dashboard.data.groups.isEmpty, "deleted provider absent from dashboard")
+    dashboard.shutdown()
+}
+panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+let header = views(panel.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == "OpenAI" }!
+check(header.frame.width >= header.cell!.cellSize.width, "provider heading does not truncate")
+let mounted = NSWindow(contentRect: panel.view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+mounted.contentView = panel.view
+panel.view.layoutSubtreeIfNeeded()
+let scroll = views(panel.view).compactMap { $0 as? NSScrollView }.first!
+scroll.scrollerStyle = .legacy
+check(scroll.scrollerStyle == .overlay, "overlay after AppKit input preference change")
+check(percent(0.2) == "<1%" && percent(0) == "0%", "distinguish exhausted and tiny")
+
+MainActor.assumeIsolated {
+    let d = Dashboard(prefs: prefs, snapshot: uiSnap, persistent: false)
+    d.paint(at: now)
+    check(
+        d.item.length == 128 && d.item.button?.image?.size.width == 128,
+        "fixed status item includes system padding")
+    var compact = prefs
+    compact.numbers = false
+    d.configure(compact)
+    check(
+        d.item.length == 104 && d.item.button?.image?.size.width == 104,
+        "compact status item includes system padding")
+    d.shutdown()
+}
+panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
+func tapTestButton(_ hint: String) {
+    views(panel.view).compactMap { $0 as? TapButton }.first { $0.toolTip == hint }?.performClick(nil)
+}
+tapTestButton("刷新所有已选供应商")
+check(commands.last == .refresh(.all), "click refresh all")
+tapTestButton("刷新 demo-host · OpenAI")
+check(commands.last == .refresh(.provider(shown.id)), "click refresh provider")
+panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+tapTestButton("刷新 " + uiSample.alias)
+check(commands.last == .refresh(.account(shown.id, uiSample.id)), "click refresh account")
+panel.display(
+    prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: .provider(shown.id), message: nil, now: now)
+check(
+    views(panel.view).compactMap { $0 as? TapButton }.first { $0.toolTip == "刷新 " + uiSample.alias }?.isEnabled
+        == false, "account refresh disabled while provider refreshes")
+
+var eligible = example
+eligible["plan"] = "ChatGPT Pro$200"
+check(
+    Account.parse(eligible, source: "demo", meta: [:], rules: [:])?.windows["7d"]?.weight == 20,
+    "normalize alternate Codex tier names")
+var staleCard = example
+staleCard["windows"] = [["name": "7 days", "used": 0, "notReadSince": "unavailable"]]
+check(
+    Account.parse(staleCard, source: "demo", meta: [:], rules: [:])?.windows["7d"]?.remaining == nil,
+    "invalid reset marker cannot imply 100%")
+var expiredCard = uiSample
+expiredCard.expiries = [now - 5]
+expiredCard.quantity = 1
+let pastWallet = Group(id: shown.id, accounts: [expiredCard])
+panel.display(
+    prefs, Snapshot(groups: [shown.id: pastWallet]), expanded: [.wallet(shown.id)], working: nil, message: nil,
+    now: now
+)
+check(labelText().contains(where: { $0.contains("到期待核实") }), "expired cards awaiting new reading")
+var zero = uiSample
+zero.windows["7d"]?.reset = now + week * 0.7235
+let balanced = Group(id: shown.id, accounts: [zero])
+panel.display(prefs, Snapshot(groups: [shown.id: balanced]), expanded: [], working: nil, message: nil, now: now)
+check(labelText().contains("+0%") && !labelText().contains("-0%"), "signed zero on overview")
+
+let keyed = Source(id: "keyed", name: "Keyed", url: "https://one.example", hasKey: true)
+check(
+    !keyed.allowsReuse(at: "https://two.example") && keyed.allowsReuse(at: "https://one.example"),
+    "saved key bound to original endpoint")
+let snapshotID = UUID().uuidString
+let mockValue = "synthetic-" + UUID().uuidString
+check(Keys.set(snapshotID, mockValue) && Keys.get(snapshotID) == mockValue, "scratch keychain readback")
+check(Keys.set(snapshotID, "") && Keys.get(snapshotID) == nil, "scratch keychain cleanup")
+let notReady = NSRect.zero
+check(
+    !Dashboard.canAnchor(notReady) && Dashboard.canAnchor(NSRect(x: 0, y: 0, width: 96, height: 22)),
+    "defer opening until status bar has a frame")
+
+let mixedWallet = Group(id: shown.id, accounts: [uiSample, partial]).wallet(now)
+check(mixedWallet.countText == "2 张" && mixedWallet.partial, "plain count with one unknown account")
+check(Group(id: shown.id, accounts: [partial]).wallet(now).countText == "未知", "all missing stays unknown")
+panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
+let providerAreas = views(panel.view).compactMap { $0 as? TapButton }.filter {
+    $0.toolTip?.hasPrefix("OpenAI · ") == true
+}
+let firstMeter = views(panel.view).compactMap { $0 as? Meter }.first!
+check(
+    providerAreas.count == 1 && providerAreas[0].frame.minX < firstMeter.frame.minX
+        && providerAreas[0].frame.maxX > firstMeter.frame.maxX, "one continuous full-width pressed provider area")
+let firstArea = providerAreas[0]
+let actionRefresh = views(panel.view).compactMap { $0 as? TapButton }.first {
+    $0.toolTip == "刷新 demo-host · OpenAI"
+}!
+let refreshPt = NSPoint(x: actionRefresh.frame.midX, y: actionRefresh.frame.midY)
+check(
+    firstArea.superview!.hitTest(firstArea.superview!.convert(refreshPt, to: firstArea.superview!.superview))
+        === actionRefresh, "refresh stays independently clickable")
+check(firstArea.trackingAreas.count > 0, "hover on full row")
+check(sample.alias == "A@example.test", "email in live account label")
+var suffixCard = example
+suffixCard["user"] = "qa+test@example.test #company"
+let organization = Account.parse(suffixCard, source: "local", meta: [:], rules: [:])!
+check(organization.alias == "qa+test@example.test", "trim organization suffix without losing plus tags")
+let reloadedSample = try JSONDecoder().decode(Account.self, from: JSONEncoder().encode(sample))
+check(!reloadedSample.alias.contains("@"), "live email is never written to disk")
+check(group.wallet(now).cards.allSatisfy { $0.0 == "A@example.test" }, "card owner label follows email")
+var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(prefs)) as! JSON
+legacy.removeValue(forKey: "perspective")
+legacy.removeValue(forKey: "showEmail")
+let oldSettings = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+check(oldSettings == prefs, "preserve existing settings on upgrade")
+var usage = prefs
+usage.perspective = .used
+usage.showEmail = false
+let savedPrefs = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(usage))
+check(savedPrefs.perspective == .used && !savedPrefs.showEmail, "store app-wide view and identity choice")
+let usageTray = Tray(prefs: usage, data: uiSnap, now: now)
+check(
+    usageTray.lines[0].text == "28%" && usageTray.lines[0].pace == "-64%" && usageTray.tooltip.contains("已用 28%"),
+    "used view on menu and tooltip")
+check(usageTray.lines[0].fill == 28 && usageTray.lines[0].marker == 92, "used track and time both advance")
+check(
+    usageTray.image().size.width >= 120 && tray.image().size.width == usageTray.image().size.width,
+    "pace column visible with stable width")
+check(usage.perspective.pace(balanced.pool(now)) == "+0%", "positive rounded zero in both modes")
+check(
+    usage.perspective.pace(
+        Pool([Window(id: "pace", weight: 1, cap: 100, used: 72, reset: now + week * 0.76)], now: now)) == "+48%",
+    "spent above time budget is positive in usage view")
+let choices = controls(editor).compactMap { $0 as? Choice }
+let perspectiveMenu = choices.first { $0.toolTip == "额度视角" }
+check(perspectiveMenu?.itemTitles == ["剩余", "已用"], "settings perspective")
+perspectiveMenu?.selectItem(at: 1)
+perspectiveMenu?.choose()
+check(newPrefs.perspective == .used, "change global perspective")
+controls(editor).first { $0.title == "显示账号邮箱" }?.performClick(nil)
+check(!newPrefs.showEmail, "option to retain short aliases")
+var edgeSample = uiSample
+edgeSample.windows["7d"] = Window(id: sample.id, weight: 20, cap: 100, used: 49.51, reset: now + week * 0.5)
+let edgeSnap = Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [edgeSample])])
+let edgeTray = Tray(prefs: prefs, data: edgeSnap, now: now)
+let edgeDue = edgeTray.nextChange(after: now)!
+check(
+    edgeDue < now + 62 && edgeTray.lines[0].pace == "+0%"
+        && Tray(prefs: prefs, data: edgeSnap, now: edgeDue).lines[0].pace == "+1%",
+    "time wakeup at pace rounding edge")
+check(
+    edgeTray.signature != Tray(prefs: prefs, data: edgeSnap, now: edgeDue).signature,
+    "redraw when only signed text changes")
+panel.display(usage, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+check(
+    labelText().contains("额度概览") && labelText().contains("Claude") && labelText().contains("账号明细"),
+    "expanding details keeps overview and other providers")
+check(
+    !views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
+    "no help or navigation")
+check(
+    labelText().contains("已用") && labelText().contains("28%") && labelText().contains("-64%")
+        && labelText().contains("-28%") && labelText().contains("0%"),
+    "used view covers inline account, pace, and projected usage")
+check(
+    labelText().contains(uiSample.shortName) && !labelText().joined().contains("@"),
+    "short names throughout inline account list")
+panel.display(usage, uiSnap, expanded: [.wallet(shown.id)], working: nil, message: nil, now: now)
+check(
+    labelText().contains("额度概览") && labelText().contains("重置卡") && !labelText().joined().contains("@"),
+    "inline private wallet")
+let subrow = Disclosure.account(shown.id, "7d", uiSample.id)
+panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d"), subrow], working: nil, message: nil, now: now)
+check(
+    labelText().contains("额度概览") && labelText().contains("账号明细") && labelText().contains("套餐")
+        && labelText().contains(uiSample.alias), "account row reveals additional information in place")
+check(
+    views(panel.view).compactMap { $0 as? RowButton }.allSatisfy {
+        $0.radius <= 10 && $0.frame.minX >= 8 && $0.frame.maxX <= 416
+    }, "consistent rounded row margins")
+var longNameSample = uiSample
+longNameSample.email = "example.accounts+business@example.com"
+let namedGroup = Group(id: shown.id, accounts: [longNameSample])
+panel.display(
+    prefs, Snapshot(groups: [shown.id: namedGroup]), expanded: [.detail(shown.id, "7d")], working: nil,
+    message: nil, now: now)
+let countdownText = countdown(namedGroup.pool(now).events.first!.at, now: now) + "后"
+let countdownField = views(panel.view).compactMap { $0 as? NSTextField }.first {
+    $0.stringValue.contains(countdownText)
+}
+check(
+    countdownField != nil && countdownField!.frame.width >= countdownField!.cell!.cellSize.width,
+    "countdown stays visible alongside long emails")
+let rowFrames = views(panel.view).compactMap { $0 as? RowButton }.map(\.frame).sorted { $0.minY < $1.minY }
+check(zip(rowFrames, rowFrames.dropFirst()).allSatisfy { $0.maxY <= $1.minY }, "hover surfaces never overlap")
+// One provider disclosure must be enough to see each account's own usage and pace.
+var individual = organization
+individual.windows["7d"] = Window(id: individual.id, weight: 5, cap: 80, used: 48, reset: now + 84 * h)
+let twoAccounts = Group(id: shown.id, accounts: [uiSample, individual])
+let rowSnapshot = Snapshot(groups: [shown.id: twoAccounts])
+func rowFor(_ name: String) -> RowButton {
+    views(panel.view).compactMap { $0 as? RowButton }.first { $0.toolTip?.hasPrefix(name + " · ") == true }!
+}
+func rowItems<T: NSView>(_ row: RowButton, _ type: T.Type) -> [T] {
+    row.superview!.subviews.compactMap { $0 as? T }.filter { row.frame.contains($0.frame) }
+}
+func rowText(_ row: RowButton) -> [String] { rowItems(row, NSTextField.self).map(\.stringValue) }
+func testAccountMeters(_ settings: Preferences) {
+    panel.display(settings, rowSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+    for a in twoAccounts.accounts {
+        let button = rowFor(settings.showEmail ? a.alias : a.shortName)
+        let bars = rowItems(button, Meter.self)
+        check(bars.count == 1, "each collapsed account has its own progress bar after expanding provider")
+        let pool = Pool([a.windows["7d"]!], now: now)
+        check(
+            bars[0].used == pool.used && bars[0].tick == pool.tick,
+            "account cap and reset determine its bar and marker")
+        check(
+            rowText(button).contains(settings.perspective.pace(pool)),
+            "signed account pace immediately visible in selected mode")
+        check(
+            rowText(button).contains(percent(settings.perspective.value(pool.remaining), precise: true)),
+            "account percentage uses current perspective")
+        check(!button.excluded!.frame.intersects(bars[0].frame), "account refresh does not overlap meter")
+    }
+    check(!labelText().contains("套餐"), "account details stay folded")
+}
+testAccountMeters(prefs)
+testAccountMeters(usage)
+// Wallet values belong to their account, even with all account details folded.
+var perAccount = individual
+perAccount.credits = Decimal(string: "12345.67")
+perAccount.quantity = 3
+perAccount.expiries = [now + 7 * 24 * h, now - h, now + 3 * h]
+let splitWallet = Group(id: shown.id, accounts: [perAccount, partial, expiredCard])
+let splitSnapshot = Snapshot(groups: [shown.id: splitWallet])
+panel.display(prefs, splitSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+let perAccountRow = rowFor(perAccount.alias)
+check(rowText(perAccountRow).contains("12345.67 Credits"), "show individual Credits directly in the account row")
+check(rowText(perAccountRow).contains("重置卡 2 张"), "show unexpired reset count on that same account")
+check(
+    rowText(perAccountRow).contains(shortDate(now + 3 * h, now: now) + " 到期"),
+    "earliest valid card expiry, independent of source order")
+check(
+    rowItems(perAccountRow, NSTextField.self).first { $0.stringValue.hasSuffix(" 到期") }?.textColor
+        == .systemOrange, "urgent card highlighted on its own account")
+check(!labelText().contains("套餐"), "no nested click required for credits or cards")
+panel.display(
+    prefs, Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [partial])]),
+    expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+let unknownText = rowText(rowFor(partial.alias))
+check(
+    unknownText.contains("重置卡 未知") && unknownText.contains("Credits 未知"), "missing ticket or credit data not zero")
+panel.display(
+    prefs, Snapshot(groups: [shown.id: pastWallet]), expanded: [.detail(shown.id, "7d")], working: nil,
+    message: nil, now: now)
+let noneText = rowText(rowFor(expiredCard.alias))
+check(
+    noneText.contains("重置卡 0 张") && !noneText.contains { $0.hasSuffix(" 到期") },
+    "expired cards excluded from inline inventory")
+print("PASS \(tests) assertions")
