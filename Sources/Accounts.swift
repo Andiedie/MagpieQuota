@@ -136,6 +136,36 @@ struct Account: Codable {
     var email: String? = nil
     var shortName: String { "账号 " + id.suffix(4).uppercased() }
     var alias: String { email ?? shortName }
+
+    func planTitle(_ provider: String) -> String {
+        // Keep the label independent of the user's email and opaque workspace identifiers.
+        guard !plan.isEmpty, plan.count <= 48,
+            plan.range(of: #"^[\p{L}\p{N} ._+()$-]+$"#, options: .regularExpression) != nil
+        else { return "套餐未知" }
+        switch (family(provider), plan) {
+        case ("gemini", "pro"): return "Google AI Pro"
+        case ("gemini", "ultra-5x"), ("gemini", "ultra-20x"), ("gemini", "ultra"): return "Google AI Ultra"
+        default: return plan.replacingOccurrences(of: "-", with: " ").capitalized
+        }
+    }
+
+    func rateLabel(_ provider: String, window: String) -> String? {
+        guard let weight = windows[window]?.weight, weight.isFinite, weight > 0 else { return nil }
+        let f = family(provider)
+        let key = f == "gemini" ? "gemini/" + window : window
+        let standard = multiplier(f, plan, key, [:], [:])
+        let estimate = weight != standard || (f == "gemini" && plan == "pro")
+        let number = String(weight)
+        let formatted = number.hasSuffix(".0") ? String(number.dropLast(2)) : number
+        return (estimate ? "≈" : "") + formatted + "×"
+    }
+
+    func planSummary(_ provider: String) -> String {
+        let title = planTitle(provider)
+        guard let rate = rateLabel(provider, window: "7d") else { return title }
+        return title + " · " + rate
+    }
+
     static func displayEmail(_ raw: String) -> String? {
         // Some gateways append a workspace name or wrap the address in angle brackets.
         guard

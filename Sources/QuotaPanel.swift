@@ -250,6 +250,29 @@ final class QuotaPanel: NSViewController {
         if t == "未来 7 天自然重置" { title.toolTip = "按当前用量估算" }
         pos += 25
     }
+    private func accountHeader(_ account: Account, plan: String, age: String, y: CGFloat) {
+        // AppKit's intrinsic width omits the text cell's side insets.
+        func width(_ label: NSTextField) -> CGFloat {
+            ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width) + 1
+        }
+        let stamp = content.text(age, 0, y + 1, 110, 11.5, .regular,
+            account.failed ? .systemOrange : detailInk, .right)
+        stamp.frame.size.width = min(110, width(stamp))
+        stamp.frame.origin.x = 374 - stamp.frame.width
+
+        let badge = content.text(plan, 0, y + 1, 155, 11.5, .medium, detailInk)
+        badge.frame.size.width = min(155, width(badge))
+        let name = content.text(account.alias, 35, y, 250, 13, .medium)
+        name.lineBreakMode = .byTruncatingMiddle
+        let available = stamp.frame.minX - name.frame.minX - badge.frame.width - 20
+        if width(name) > available {
+            name.font = .systemFont(ofSize: 12, weight: .medium, width: .condensed)
+        }
+        name.frame.size.width = min(width(name), available)
+        badge.frame.origin.x = name.frame.maxX + 10
+        content.pillBack(badge.frame.minX - 4, y, badge.frame.width + 8, 17)
+        content.addSubview(badge, positioned: .above, relativeTo: nil)
+    }
     private func accountRow(_ a: Account, in g: Group, key: String) {
         let row = Disclosure.account(g.id, key, a.id)
         let bank = key == "wallet"
@@ -261,23 +284,34 @@ final class QuotaPanel: NSViewController {
         let ageText = (a.failed ? "失败 · " : "") + age(a.read, now: now)
         let firstLine = y + 6
         arrow(row, 18, firstLine + 2)
-        let name = content.text(a.alias, 35, firstLine, bank ? 202 : 253, 13, .medium)
-        name.lineBreakMode = .byTruncatingMiddle
+        let plan = a.planSummary(g.provider)
+        accountHeader(a, plan: plan, age: ageText, y: firstLine)
         let reload = refresh(content, .account(g.id, a.id), 379, y + 1, "刷新 " + a.alias)
-        var hint = a.alias + " · " + (bank ? balance : ageText)
+        let baseline: String
+        switch family(g.provider) {
+        case "codex": baseline = "Plus"
+        case "claude": baseline = "Pro"
+        case "gemini": baseline = "Google AI Pro"
+        default: baseline = ""
+        }
+        func relativeRate(_ window: String) -> String {
+            guard let rate = a.rateLabel(g.provider, window: window) else { return "未知" }
+            return baseline.isEmpty ? rate : rate + " · 相对 " + baseline
+        }
+        var hint = a.alias + " · " + plan + " · " + (bank ? balance : ageText)
+        hint += "\n通用周额度倍率 " + relativeRate("7d")
+        if a.windows["fable/7d"] != nil {
+            hint += "\nFable 7d · 倍率 " + relativeRate("fable/7d")
+        }
         let periods = [("5h", "5h"), ("7d", "7d"), ("fable/7d", "Fable 7d")]
         let columns = (bank ? [] : periods).compactMap { id, title in
             a.windows[id].map { (id, title, Pool([$0], now: now)) }
         }
         if bank {
-            content.text(balance, 242, firstLine, 130, 12, .semibold, .labelColor, .right, true)
-            content.text(ageText, 35, y + 26, 170, 11.5, .regular, a.failed ? .systemOrange : detailInk)
+            content.text(balance, 35, y + 26, 190, 12, .semibold, .labelColor, .left, true)
             content.text("重置卡 " + tickets, 230, y + 26, 176, 11.5, .regular, detailInk, .right)
             pos = y + 49
         } else {
-            content.text(
-                ageText, 291, firstLine + 1, 81, 11.5, .regular, a.failed ? .systemOrange : detailInk,
-                .right)
             let gap: CGFloat = 16
             let span = (371 + gap) / CGFloat(max(1, columns.count))
             for (i, column) in columns.enumerated() {
@@ -323,7 +357,8 @@ final class QuotaPanel: NSViewController {
                 pos += 20
             }
             pos += 4
-            field("套餐", a.plan.isEmpty ? "—" : a.plan)
+            field("通用倍率", relativeRate("7d"))
+            if a.windows["fable/7d"] != nil { field("Fable 倍率", relativeRate("fable/7d")) }
             field(a.cached ? "缓存时间" : "读数时间", a.read.map { shortDate($0, now: now) } ?? "—")
             if !bank {
                 for (_, title, pool) in columns {
@@ -345,14 +380,19 @@ final class QuotaPanel: NSViewController {
         }
     }
     private func detail(_ g: Group, _ key: String, _ p: Pool) {
-        let usable = key == "fable/7d" ? "通用限制后可用 " + percent(g.usableFable(now), precise: true) + "  ·  " : ""
-        heading("账号明细", usable + "上限内" + mode.label)
+        pos += 9
+        if key == "fable/7d", let available = g.usableFable(now) {
+            let value = content.text("实际可用 " + percent(available, precise: true),
+                18, pos, 388, 12, .medium, detailInk, .right, true)
+            value.toolTip = "计入通用周额度限制后的 Fable 余量"
+            pos += 21
+        }
         for a in g.accounts {
             accountRow(a, in: g, key: key)
         }
         listEnds[.detail(g.id, key)] = pos
-        heading("未来 7 天自然重置", "重置后" + mode.label)
-        content.text("整池变化", 222, pos - 25, 74, 12, .medium, detailInk, .right)
+        heading("未来 7 天自然重置", "重置后")
+        content.text("变化", 222, pos - 25, 74, 12, .medium, detailInk, .right)
         if p.events.isEmpty {
             content.text("暂无可以量化的重置", 18, pos, 388, 12, .regular, detailInk)
             pos += 24

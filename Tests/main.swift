@@ -277,6 +277,33 @@ eligible["plan"] = "ChatGPT Pro$200"
 check(
     Account.parse(eligible, source: "demo", meta: [:], rules: [:])?.windows["7d"]?.weight == 20,
     "normalize alternate Codex tier names")
+// A plan identifies a subscription. A rate is relative to that provider's baseline, before caps.
+func planCard(_ provider: String, _ raw: String, _ rules: JSON = [:], meta: JSON = [:]) -> Account {
+    var window: JSON = ["name": "7 days", "used": 30]
+    if family(provider) == "gemini" { window["pool"] = "Gemini" }
+    let card: JSON = ["provider": provider, "user": "plan@example.test", "plan": raw, "windows": [window]]
+    return Account.parse(card, source: "demo", meta: meta, rules: rules)!
+}
+for (raw, value) in [("plus", "Plus · 1×"), ("prolite", "Pro 100 · 10×"), ("pro", "Pro 200 · 20×"),
+                     ("promax", "Pro 500 · 50×")] {
+    check(planCard("codex", raw, meta: ["all": 60]).planSummary("codex") == value,
+        "plan multiplier is independent of account cap")
+}
+let customSeat = planCard("claude", "team")
+let seatRules: JSON = ["accounts": [customSeat.id: ["plan": "team-premium", "weights": ["7d": 6.25]] as JSON]]
+let premium = planCard("claude", "team", seatRules)
+check(premium.planSummary("claude") == "Team Premium · ≈6.25×", "custom weekly weight remains an estimate")
+check(planCard("agy-cli", "Google AI Pro").planSummary("agy-cli") == "Google AI Pro · ≈1×", "estimated Google baseline")
+check(planCard("agy-cli", "Google AI Ultra 20x").planSummary("agy-cli") == "Google AI Ultra · 20×", "no duplicate suffix")
+check(planCard("agy-cli", "Google AI Ultra").planSummary("agy-cli") == "Google AI Ultra", "no invented Google tier")
+check(planCard("codex", "").planSummary("codex") == "套餐未知", "no plan is not a free plan")
+check(planCard("claude", "team").planSummary("claude") == "Team", "no invented organizational rate")
+check(planCard("codex", "user@example.test").planSummary("codex") == "套餐未知", "private strings are not plan labels")
+check(planCard("claude", "max", meta: ["rate_limit_tier": "default_claude_max_20x"]).planSummary("claude")
+    == "Ultra · 10×", "use effective weekly weight for legacy labels")
+let encodedSeat = try! JSONEncoder().encode(premium)
+let decodedSeat = try! JSONDecoder().decode(Account.self, from: encodedSeat)
+check(decodedSeat.planSummary("claude") == premium.planSummary("claude"), "same plan after loading a snapshot")
 var staleCard = example
 staleCard["windows"] = [["name": "7 days", "used": 0, "notReadSince": "unavailable"]]
 check(
@@ -383,8 +410,17 @@ check(
     "redraw when only signed text changes")
 panel.display(usage, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
 check(
-    labelText().contains("额度概览") && labelText().contains("Claude") && labelText().contains("账号明细"),
+    labelText().contains("额度概览") && labelText().contains("Claude") && labelText().contains(uiSample.shortName),
     "expanding details keeps overview and other providers")
+for perspective in [prefs, usage] {
+    panel.display(perspective, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+    let text = labelText()
+    check(!text.contains { $0.contains("上限内") || $0 == "账号明细" || $0 == "重置后" + perspective.perspective.label },
+        "do not repeat the perspective or add a caption above the first account")
+    check(text.contains(perspective.perspective.label) && text.contains("重置后")
+        && text.contains("变化") && text.contains("Pro 200 · 20×"), "retain mode, distinct forecast columns and the plan")
+}
+
 check(
     !views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
     "no help or navigation")
@@ -402,7 +438,7 @@ check(
 let subrow = Disclosure.account(shown.id, "7d", uiSample.id)
 panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d"), subrow], working: nil, message: nil, now: now)
 check(
-    labelText().contains("额度概览") && labelText().contains("账号明细") && labelText().contains("套餐")
+    labelText().contains("额度概览") && labelText().contains("Pro 200 · 20×") && labelText().contains("通用倍率")
         && labelText().contains(uiSample.alias), "account row reveals additional information in place")
 check(
     views(panel.view).compactMap { $0 as? RowButton }.allSatisfy {
@@ -435,6 +471,21 @@ func rowItems<T: NSView>(_ row: RowButton, _ type: T.Type) -> [T] {
     row.superview!.subviews.compactMap { $0 as? T }.filter { row.frame.contains($0.frame) }
 }
 func rowText(_ row: RowButton) -> [String] { rowItems(row, NSTextField.self).map(\.stringValue) }
+// The plan stays visible without opening a nested account, in both the pool and the wallet.
+for open in [Disclosure.detail(shown.id, "7d"), .wallet(shown.id)] {
+    panel.display(prefs, uiSnap, expanded: [open], working: nil, message: nil, now: now)
+    let row = rowFor(uiSample.alias)
+    check(rowText(row).contains("Pro 200 · 20×"), "Codex plan and multiplier on the collapsed account row")
+    check(row.toolTip?.contains("Pro 200 · 20×") == true, "plan also accessible through the row")
+    let fields = rowItems(row, NSTextField.self)
+    let badge = fields.first { $0.stringValue == "Pro 200 · 20×" }!
+    let name = fields.first { $0.stringValue == uiSample.alias }!
+    let headerFields = fields.filter { $0.frame.minY < row.frame.minY + 15 }
+    check(headerFields.count == 3 && headerFields.allSatisfy { $0.frame.width >= $0.cell!.cellSize.width },
+        "native text cell padding does not clip the name, plan or age")
+    check(badge.frame.minX >= name.frame.maxX && badge.frame.width >= badge.intrinsicContentSize.width
+        && !badge.frame.intersects(row.excluded!.frame), "plan fits next to name without blocking refresh")
+}
 func testAccountMeters(_ settings: Preferences) {
     panel.display(settings, rowSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
     for a in twoAccounts.accounts {
@@ -455,10 +506,37 @@ func testAccountMeters(_ settings: Preferences) {
             "account percentage uses current perspective")
         check(!button.excluded!.frame.intersects(bars[0].frame), "account refresh does not overlap meter")
     }
-    check(!labelText().contains("套餐"), "account details stay folded")
+    check(!labelText().contains("通用倍率"), "account details stay folded")
 }
 testAccountMeters(prefs)
 testAccountMeters(usage)
+for settings in [prefs, usage] {
+    var seatWithTime = premium
+    seatWithTime.read = now - 18 * 60
+    let localSeat = Group(id: "demo|claude", accounts: [seatWithTime])
+    panel.display(settings, Snapshot(groups: [localSeat.id: localSeat]), expanded: [.detail(localSeat.id, "7d")],
+        working: nil, message: nil, now: now)
+    let r = rowFor(settings.showEmail ? premium.alias : premium.shortName)
+    check(rowText(r).contains("Team Premium · ≈6.25×"), "same estimate in both perspectives and privacy modes")
+    check(r.toolTip?.contains("通用周额度") == true, "rate basis in account hint")
+    check(rowItems(r, NSTextField.self).filter { $0.frame.minY < r.frame.minY + 15 }
+        .allSatisfy { $0.frame.width >= $0.cell!.cellSize.width }, "full Team Premium badge and timestamp fit")
+    if !settings.showEmail { check(!r.toolTip!.contains("@"), "plan hint does not restore hidden email") }
+}
+var crowded = longNameSample
+crowded.failed = true
+crowded.read = now - 55 * 60
+let crowdedGroup = Group(id: shown.id, accounts: [crowded])
+panel.display(prefs, Snapshot(groups: [shown.id: crowdedGroup]), expanded: [.wallet(shown.id)],
+    working: nil, message: nil, now: now)
+let crowdedRow = rowFor(crowded.alias)
+let crowdedHeader = rowItems(crowdedRow, NSTextField.self).filter { $0.frame.minY < crowdedRow.frame.minY + 15 }
+    .sorted { $0.frame.minX < $1.frame.minX }
+check(crowdedHeader.count == 3 && zip(crowdedHeader, crowdedHeader.dropFirst()).allSatisfy { $0.frame.maxX <= $1.frame.minX }
+    && crowdedHeader.dropFirst().allSatisfy { $0.frame.width >= $0.cell!.cellSize.width },
+    "long email, plan, and failed timestamp keep separate space")
+check(crowdedHeader.first?.lineBreakMode == .byTruncatingMiddle && crowdedRow.toolTip?.contains(crowded.alias) == true,
+    "long account identity remains available on hover")
 // Wallet values belong to their account, even with all account details folded.
 var perAccount = individual
 perAccount.credits = Decimal(string: "12345.67")
@@ -476,7 +554,7 @@ check(
 check(
     rowItems(perAccountRow, NSTextField.self).first { $0.stringValue.hasSuffix("到期") }?.textColor
         == .systemOrange, "urgent card highlighted on its own account")
-check(!labelText().contains("套餐"), "no nested click required for credits or cards")
+check(!labelText().contains("通用倍率"), "no nested click required for credits or cards")
 panel.display(
     prefs, Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [partial])]),
     expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
@@ -523,6 +601,11 @@ for key in ["7d", "fable/7d"] {
     panel.display(
         prefs, multiSnap, expanded: [.detail(multiGroup.id, key)], working: nil, message: nil, now: multiNow)
     let row = rowFor(multi.alias)
+    check(!labelText().contains { $0.contains("上限内") || $0 == "账号明细" }, "no captions in either Claude view")
+    if key == "fable/7d" {
+        check(labelText().contains("实际可用 " + percent(multiGroup.usableFable(multiNow), precise: true)),
+            "retain effective Fable capacity")
+    }
     let bars = rowItems(row, Meter.self).sorted { $0.frame.minX < $1.frame.minX }
     check(
         bars.map(\.windowKey) == ["5h", "7d", "fable/7d"],
@@ -537,6 +620,13 @@ for key in ["7d", "fable/7d"] {
     check(
         ["5h", "7d", "Fable 7d", "60%", "50%", "62.5%"].allSatisfy(rowText(row).contains),
         "every bar has a label and precise percentage")
+    check(rowText(row).contains("Max · 5×"), "general plan label stays stable in the Fable list")
+    check(row.toolTip?.contains("Fable 7d · 倍率 2.5×") == true, "Fable rate includes its window name in hover")
+    panel.display(prefs, multiSnap, expanded: [.detail(multiGroup.id, key), .account(multiGroup.id, key, multi.id)],
+        working: nil, message: nil, now: multiNow)
+    check(!labelText().contains("套餐") && !labelText().contains("Max"), "no duplicate plan in the expanded row")
+    check(["Max · 5×", "通用倍率", "5× · 相对 Pro", "Fable 倍率", "2.5× · 相对 Pro"].allSatisfy(labelText().contains),
+        "expanded account names both rates and the common reference plan")
 }
 var pair = multi
 pair.windows.removeValue(forKey: "5h")

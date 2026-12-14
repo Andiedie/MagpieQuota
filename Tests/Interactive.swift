@@ -213,6 +213,7 @@ import QuartzCore
             !all(root).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
             "no help or back")
         func checkAccountList(_ key: String, _ window: String) {
+            verify(!titles().contains { $0.contains("上限内") || $0 == "账号明细" }, "no redundant list headings")
             let meters = all(root).compactMap { $0 as? Meter }
             let rows = all(root).compactMap { $0 as? RowButton }.filter { b in
                 board.data.group(key).accounts.contains { a in b.toolTip?.hasPrefix(a.alias + " · ") == true }
@@ -237,6 +238,13 @@ import QuartzCore
                 if rows.count <= 7 && (root.window?.screen?.visibleFrame.height ?? 0) > 850 {
                     verify(
                         visible.contains(row.frame), "fit up to seven accounts without scrolling on this display")
+                    let plan = account.planSummary(board.data.group(key).provider)
+                    let badge = row.superview!.subviews.compactMap { $0 as? NSTextField }.first {
+                        row.frame.contains($0.frame) && $0.stringValue == plan
+                    }!
+                    let badgeCenter = NSPoint(x: badge.bounds.midX, y: badge.bounds.midY)
+                    verify(root.hitTest(badge.convert(badgeCenter, to: root.superview)) === row,
+                        "clicking a plan toggles the same account")
                     for bar in bars {
                         let hit = root.hitTest(
                             bar.convert(NSPoint(x: bar.bounds.midX, y: bar.bounds.midY), to: root.superview))
@@ -254,12 +262,13 @@ import QuartzCore
             board.expanded == [.detail(key, "7d")] && titles().contains("Claude") && titles().contains("额度概览"),
             "provider stays inline")
         tap(first.alias + " · ")
-        verify(titles().contains("套餐") && board.expanded.last == .account(key, "7d", first.id), "inline account")
+        verify(titles().contains("通用倍率") && board.expanded.last == .account(key, "7d", first.id), "inline account")
         tap(first.alias + " · ")
-        verify(!titles().contains("套餐"), "account collapses")
+        verify(!titles().contains("通用倍率"), "account collapses")
         tap("查看 OpenAI")
         verify(
-            board.expanded.last == .wallet(key) && titles().contains("账号明细") && titles().contains("重置卡"),
+            board.expanded.last == .wallet(key) && board.expanded.contains(.detail(key, "7d"))
+                && titles().filter { $0 == first.alias }.count >= 2 && titles().contains("重置卡"),
             "wallet opens alongside account list")
         tap("查看 OpenAI")
         tap("OpenAI · ")
@@ -287,10 +296,10 @@ import QuartzCore
         tap("Claude · Fable · ")
         verify(board.expanded.isEmpty, "all providers collapse")
         tap("Gemini · ")
-        verify(titles().contains("账号明细"), "last provider expands")
-        if let gemini = prefs.selected.first(where: { $0.hasSuffix("|agy-cli") }) {
-            checkAccountList(gemini, "7d")
-        }
+        guard let gemini = prefs.selected.first(where: { family(board.data.group($0).provider) == "gemini" })
+        else { exit(1) }
+        verify(board.expanded.contains(.detail(gemini, "7d")), "Gemini expands")
+        checkAccountList(gemini, "7d")
         tap("Gemini · ")
         verify(board.expanded.isEmpty, "last provider collapses")
         verify(pop.contentSize == panel.preferredContentSize, "popover size")

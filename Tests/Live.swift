@@ -43,6 +43,12 @@ import AppKit
                     let contents = row.superview!.subviews.filter { row.frame.contains($0.frame) }
                     let fields = contents.compactMap { $0 as? NSTextField }
                     let text = fields.map(\.stringValue)
+                    let plan = a.planSummary(item.provider)
+                    guard let badge = fields.first(where: { $0.stringValue == plan }),
+                        badge.intrinsicContentSize.width <= badge.frame.width,
+                        row.toolTip?.contains(plan) == true,
+                        row.excluded?.frame.intersects(badge.frame) != true
+                    else { throw ReadError("Missing or truncated account plan") }
                     let meters = contents.compactMap { $0 as? Meter }
                     let periods = ["5h", "7d", "fable/7d"].filter { a.windows[$0] != nil }
                     guard meters.compactMap(\.windowKey) == periods else {
@@ -78,7 +84,7 @@ import AppKit
                     }
                 }
                 print(
-                    "PASS account meters", item.provider, name, verified, "wallet rows", wallets,
+                    "PASS account plans and meters", item.provider, name, verified, "wallet rows", wallets,
                     "5h", accounts.filter { $0.windows["5h"] != nil }.count,
                     "capped windows", accounts.flatMap { $0.windows.values }.filter { ($0.cap ?? 100) < 100 }.count
                 )
@@ -92,6 +98,13 @@ import AppKit
                     ($0.toolTip ?? "").contains("@") || (($0 as? NSTextField)?.stringValue ?? "").contains("@")
                 })
             else { throw ReadError("Email in private mode") }
+            let privateLabels = views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue }
+            let expectedCopies = item.provider == "codex" ? 2 : 1
+            for (title, accounts) in Dictionary(grouping: item.accounts, by: { $0.planSummary(item.provider) }) {
+                guard privateLabels.filter({ $0 == title }).count == accounts.count * expectedCopies else {
+                    throw ReadError("Missing private plan in account list or wallet")
+                }
+            }
             guard pool.remaining != nil, pool.tick != nil else { throw ReadError("Missing selected pool") }
         }
         guard snap.errors.isEmpty else { throw ReadError("Source error") }
