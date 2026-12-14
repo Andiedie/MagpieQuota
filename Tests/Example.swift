@@ -83,8 +83,11 @@ import AppKit
             try save(panel.view, name, pressed: name == "pressed")
         }
         app.appearance = NSAppearance(named: .aqua)
+        var refreshDemo = prefs
+        refreshDemo.active = true
+        refreshDemo.staleMinutes = 30
         let editor = SettingsWindow(
-            prefs: prefs, snapshot: snap, apply: { _ in }, discover: {},
+            prefs: refreshDemo, snapshot: snap, apply: { _ in }, discover: {},
             login: LoginItem(status: { .notRegistered }, set: { _ in }, openSettings: {}))
         for tab in 0...2 {
             editor.render(tab)
@@ -92,24 +95,27 @@ import AppKit
             editor.window!.contentView = nil
             try save(surface, "settings-\(tab)")
         }
-        let strip = Surface(frame: NSRect(x: 0, y: 0, width: 350, height: 112))
-        strip.bg = .windowBackgroundColor
-        for i in 0..<3 {
-            for j in 0..<2 {
-                var p = prefs
-                p.order = Array(prefs.order.prefix(i + 1))
-                if j == 1 { p.perspective = .used }
-                let menu = Tray(prefs: p, data: snap, now: now)
-                let b = NSImageView(
-                    frame: NSRect(x: CGFloat(10 + j * 174), y: CGFloat(10 + i * 36), width: menu.width, height: 20)
-                )
-                b.imageScaling = .scaleNone
-                b.image = menu.image()
-                b.contentTintColor = .labelColor
-                strip.addSubview(b)
+        for dark in [false, true] {
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let strip = Surface(frame: NSRect(x: 0, y: 0, width: 350, height: 112))
+            strip.bg = .windowBackgroundColor
+            for i in 0..<3 {
+                for j in 0..<2 {
+                    var p = prefs
+                    p.order = Array(prefs.order.prefix(i + 1))
+                    if j == 1 { p.perspective = .used }
+                    let menu = Tray(prefs: p, data: snap, now: now)
+                    let b = NSImageView(
+                        frame: NSRect(
+                            x: CGFloat(10 + j * 174), y: CGFloat(10 + i * 36), width: menu.width, height: 20)
+                    )
+                    b.imageScaling = .scaleNone
+                    b.image = menu.image()
+                    strip.addSubview(b)
+                }
             }
+            try save(strip, dark ? "menu-dark" : "menu")
         }
-        try save(strip, "menu")
         print("PASS synthetic native views", states.count, tray.lines.map(\.text), tray.lines.map(\.pace))
     }
 }

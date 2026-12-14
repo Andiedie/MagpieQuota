@@ -49,8 +49,13 @@ struct Preferences: Codable, Equatable {
     var minutes = 5
     var numbers = true
     var active = false
+    static let staleRange = 1...1440
+    var staleMinutes = 10
     var perspective: Perspective = .remaining
     var showEmail = true
+    func shouldRefresh(read: Date?, at now: Date) -> Bool {
+        active && minutes > 0 && now.timeIntervalSince(read ?? .distantPast) > Double(staleMinutes) * 60
+    }
     var selected: [String] {
         order.filter { key in sources.contains { $0.enabled && key.hasPrefix($0.id + "|") } }
     }
@@ -91,6 +96,12 @@ extension Preferences {
         minutes = try box.decodeIfPresent(Int.self, forKey: .minutes) ?? 5
         numbers = try box.decodeIfPresent(Bool.self, forKey: .numbers) ?? true
         active = try box.decodeIfPresent(Bool.self, forKey: .active) ?? false
+        // Migrate the old two-interval rule once, even when active refresh is currently disabled.
+        if let saved = try? box.decode(Int.self, forKey: .staleMinutes), Self.staleRange.contains(saved) {
+            staleMinutes = saved
+        } else if (1...60).contains(minutes) {
+            staleMinutes = minutes * 2
+        }
         perspective = try box.decodeIfPresent(Perspective.self, forKey: .perspective) ?? .remaining
         showEmail = try box.decodeIfPresent(Bool.self, forKey: .showEmail) ?? true
     }

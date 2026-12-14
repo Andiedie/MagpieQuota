@@ -22,6 +22,46 @@ import QuartzCore
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.run() }
     }
     private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    private func exerciseThreshold() {
+        var settings = Preferences.initial(rules: [:])
+        settings.active = true
+        let editor = SettingsWindow(prefs: settings, snapshot: Snapshot(), apply: { settings = $0 }, discover: {})
+        editor.render(2)
+        editor.showWindow(self)
+        guard let window = editor.window else { exit(1) }
+        defer { editor.close() }
+        func selectCustom() -> (NSTextField, NSButton, NSButton) {
+            let picker = all(window.contentView!).compactMap { $0 as? Choice }.first { $0.toolTip == "读数过旧阈值" }!
+            picker.selectItem(withTitle: "自定义…")
+            picker.choose()
+            RunLoop.main.run(until: Date() + 0.4)
+            guard let sheet = window.attachedSheet else {
+                print("FAIL missing threshold sheet")
+                exit(1)
+            }
+            let fields = all(sheet.contentView!)
+            return (
+                fields.compactMap { $0 as? NSTextField }.first { $0.isEditable }!,
+                fields.compactMap { $0 as? NSButton }.first { $0.title == "确定" }!,
+                fields.compactMap { $0 as? NSButton }.first { $0.title == "取消" }!
+            )
+        }
+        let (field, confirm, _) = selectCustom()
+        for value in ["", "0", "4.5", "1441", "1", "1440", "37"] {
+            field.stringValue = value
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+            verify(confirm.isEnabled == ["1", "1440", "37"].contains(value), "custom minute validation")
+        }
+        confirm.performClick(nil)
+        RunLoop.main.run(until: Date() + 0.4)
+        verify(settings.staleMinutes == 37 && settings.minutes == 5, "applying custom threshold")
+        let (other, _, cancel) = selectCustom()
+        other.stringValue = "60"
+        cancel.performClick(nil)
+        RunLoop.main.run(until: Date() + 0.4)
+        verify(settings.staleMinutes == 37 && window.attachedSheet == nil, "cancelling preserves threshold")
+        print("PASS threshold sheet validation, save and cancel")
+    }
     private func run() {
         guard let snap: Snapshot = Storage.load("snapshot") else {
             print("no snapshot")
@@ -282,6 +322,7 @@ import QuartzCore
             "p50", samples.sorted()[max(0, n / 2 - 1)],
             "p95", samples.sorted()[Int(ceil(Double(n) * 0.95)) - 1])
         board.shutdown()
+        exerciseThreshold()
         NSApp.terminate(nil)
     }
 }

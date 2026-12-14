@@ -26,9 +26,48 @@ func pill(_ rect: NSRect, _ color: NSColor) {
     color.setFill()
     NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
 }
+extension Pool {
+    // The two perspectives reverse the sign of the label, never the meaning of the color.
+    var surplus: Int? { paceDifference(remaining, expected) }
+}
+
+func paceInk(_ surplus: Int?, menu: Bool = false) -> NSColor {
+    guard let surplus, surplus != 0 else { return menu ? .labelColor : .secondaryLabelColor }
+    let intensity = sqrt(min(1, abs(CGFloat(surplus)) / 100))
+    return NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let start: (CGFloat, CGFloat, CGFloat)
+        let end: (CGFloat, CGFloat, CGFloat)
+        switch (dark, surplus > 0) {
+        case (false, false):
+            start = (141, 86, 86)
+            end = (181, 65, 71)
+        case (false, true):
+            start = (73, 105, 90)
+            end = (35, 115, 78)
+        case (true, false):
+            start = (224, 174, 172)
+            end = (255, 128, 125)
+        case (true, true):
+            start = (161, 202, 179)
+            end = (98, 216, 151)
+        }
+        // Small menu digits need a little more contrast against a translucent background.
+        func channel(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
+            let value = (a + (b - a) * intensity) / 255
+            guard menu else { return value }
+            return dark ? 1 - (1 - value) * 0.88 : value * 0.82
+        }
+        return NSColor(
+            srgbRed: channel(start.0, end.0), green: channel(start.1, end.1), blue: channel(start.2, end.2),
+            alpha: 1)
+    }
+}
+
 struct Tray {
     struct Line {
         var key: String, provider: String, text: String, pace: String
+        var surplus: Int?
         var fill, marker: Double?
         var warning: Bool
         var tip: String
@@ -54,7 +93,8 @@ struct Tray {
             let dates = pool.rows.compactMap(\.reset)
             let starts = dates.map { $0 - week }.filter { $0 > now }
             return Line(
-                key: k, provider: g.provider, text: text, pace: pace, fill: pool.used, marker: pool.tick,
+                key: k, provider: g.provider, text: text, pace: pace, surplus: pool.surplus, fill: pool.used,
+                marker: pool.tick,
                 warning: issue != nil || g.accounts.contains { $0.failed }, tip: tip,
                 boundary: (dates + starts).min(), moving: starts.isEmpty)
         }
@@ -83,7 +123,7 @@ struct Tray {
             + lines.map { l in
                 let a = Int(((l.fill ?? -100) * px / 100).rounded())
                 let b = Int(((l.marker ?? -100) * px / 100).rounded())
-                return "\(l.key):\(l.pace):\(numbers ? l.text:""):\(a)/\(b)/\(l.warning)"
+                return "\(l.key):\(l.pace):\(l.surplus ?? 0):\(numbers ? l.text:""):\(a)/\(b)/\(l.warning)"
             }.joined(separator: ";")
     }
     private var logo: CGFloat { lines.count == 3 ? 6 : lines.count == 2 ? 8 : 12 }
@@ -109,9 +149,11 @@ struct Tray {
             func align(_ v: Double) -> CGFloat { (v * scale).rounded() / scale }
             let font = NSFont.monospacedDigitSystemFont(
                 ofSize: count == 3 ? 6.4 : count == 2 ? 8 : 10, weight: .semibold)
-            func drawText(_ s: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont) {
+            let ink = NSColor.labelColor
+            func drawText(_ s: String, _ x: CGFloat, _ y: CGFloat, _ font: NSFont, _ color: NSColor = .labelColor)
+            {
                 let line = NSAttributedString(
-                    string: s, attributes: [.font: font, .foregroundColor: NSColor.black])
+                    string: s, attributes: [.font: font, .foregroundColor: color])
                 line.draw(at: NSPoint(x: align(x - line.size().width), y: align(y - line.size().height / 2)))
             }
             NSGraphicsContext.current?.imageInterpolation = .high
@@ -119,38 +161,45 @@ struct Tray {
                 let y = rect.midY + (CGFloat(i) - CGFloat(count - 1) / 2) * step
                 let box = NSRect(x: 4, y: y - logo / 2, width: logo, height: logo)
                 if let image = Logos.get(l.provider) {
+                    let context = NSGraphicsContext.current?.cgContext
+                    context?.beginTransparencyLayer(auxiliaryInfo: nil)
                     image.draw(
                         in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil
                     )
+                    ink.setFill()
+                    box.fill(using: .sourceIn)
+                    context?.endTransparencyLayer()
                 } else {
                     drawText(String(l.provider.prefix(1)).uppercased(), box.maxX, y, font)
                 }
                 let rail = NSRect(x: x, y: align(y - h / 2), width: w, height: h)
                 if let fill = l.fill {
-                    pill(rail, NSColor.black.withAlphaComponent(0.21))
+                    pill(rail, ink.withAlphaComponent(0.21))
                     pill(
                         NSRect(x: x, y: rail.minY, width: align(w * fill / 100), height: h),
-                        NSColor.black.withAlphaComponent(0.94))
+                        ink.withAlphaComponent(0.94))
                     if let marker = l.marker {
                         let m = align(x + w * marker / 100)
                         let mh = h + (count == 3 ? 3 : 4)
                         NSRect(x: m - 1, y: y - mh / 2, width: 2, height: mh).fill(using: .clear)
-                        NSColor.black.setFill()
+                        ink.setFill()
                         NSRect(x: align(m - 0.5), y: align(y - mh / 2), width: 1, height: mh).fill()
                     }
                 } else {
                     for sx in stride(from: rail.minX, to: rail.maxX - 2, by: 5) {
                         pill(
-                            NSRect(x: sx, y: y - 0.5, width: 3, height: 1), NSColor.black.withAlphaComponent(0.52))
+                            NSRect(x: sx, y: y - 0.5, width: 3, height: 1), ink.withAlphaComponent(0.52))
                     }
                 }
                 if numbers { drawText(l.text, rect.maxX - 4 - paceWidth, y, font) }
-                drawText(l.pace, rect.maxX - 4, y, font)
-                if l.warning { pill(NSRect(x: rect.maxX - 2.8, y: y - 1, width: 2, height: 2), .black) }
+                drawText(l.pace, rect.maxX - 4, y, font, paceInk(l.surplus, menu: true))
+                if l.warning { pill(NSRect(x: rect.maxX - 2.8, y: y - 1, width: 2, height: 2), ink) }
             }
             return true
         }
-        im.isTemplate = true
+        // A template would collapse every pace to the menu bar's single foreground color.
+        im.isTemplate = false
+        im.cacheMode = .never
         return im
     }
 }

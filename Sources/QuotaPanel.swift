@@ -183,7 +183,7 @@ final class QuotaPanel: NSViewController {
             content.track(p, pos, first ? 8 : 5, mode: mode)
             pos += first ? 21 : 17
             content.text(
-                pace, 18, pos, 63, 13, .semibold, p.pace.hasPrefix("-") ? .systemOrange : .secondaryLabelColor,
+                pace, 18, pos, 63, 13, .semibold, paceInk(p.surplus),
                 .left, true)
             if first {
                 content.text(age(g.oldest, now: now), 77, pos + 1, 104, 11.5, .regular, .secondaryLabelColor)
@@ -283,7 +283,7 @@ final class QuotaPanel: NSViewController {
                 content.text(time, left, y + 58, 65, 11.5, .regular, .secondaryLabelColor, .left, true)
                 content.text(
                     pace, right - 46, y + 58, 46, 11.5, .medium,
-                    pool.pace.hasPrefix("-") ? .systemOrange : .secondaryLabelColor, .right, true)
+                    paceInk(pool.surplus), .right, true)
                 hint += "\n\(title) · \(mode.label) \(value) · 配速 \(pace)"
                 if let cap = w.cap, cap < 100 { hint += " · 上限 " + percent(cap, precise: true) }
                 if let date = w.reset { hint += " · " + shortDate(date, now: now) + " 重置" }

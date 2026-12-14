@@ -387,12 +387,12 @@ import AppKit
         if changedSources || changedSelection { expanded.removeAll() }
         prefs = new
         if prev.minutes != new.minutes || changedSelection { scheduleSync() }
-        if changedSources || changedSelection
-            || (working == .sync && (new.minutes == 0 || !new.active && prev.active))
-        {
+        // Stop pending upstream work when the new policy is more restrictive. Keep queued manual actions.
+        let restricted = new.minutes == 0 || (prev.active && (!new.active || new.staleMinutes > prev.staleMinutes))
+        if changedSources || changedSelection || (working == .sync && restricted) {
             revision += 1
             worker?.cancel()
-            pending = RefreshQueue()
+            if changedSources || changedSelection { pending = RefreshQueue() }
         }
         persist(includePreferences: true)
         paint()

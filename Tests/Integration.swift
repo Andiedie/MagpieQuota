@@ -44,6 +44,11 @@ import Foundation
                 && all.snapshot.group("b|grok").oldest != snap.group("b|grok").oldest,
             "all providers including fourth")
         prefs.active = true
+        prefs.staleMinutes = 90
+        let recent = await Gateway().collect(prefs, previous: all.snapshot, scope: .sync)
+        expect(recent.attempts == 0, "a longer threshold skips the same hour-old reading")
+        prefs.minutes = 60
+        prefs.staleMinutes = 30
         let active = await Gateway().collect(prefs, previous: all.snapshot, scope: .sync)
         expect(active.attempts == 1 && active.updated == 1, "only stale account polled")
         prefs.minutes = 0

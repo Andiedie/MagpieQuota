@@ -147,6 +147,33 @@ final class SettingsWindow: NSWindowController {
         apply(prefs)
         render(page)
     }
+    private func customThreshold() {
+        guard let window else { return }
+        // Restore the existing selection behind the sheet, including when the user cancels.
+        render(page)
+        let alert = NSAlert()
+        alert.messageText = "读数过旧阈值（分钟）"
+        let range = Preferences.staleRange
+        let input = NSTextField(string: String(prefs.staleMinutes))
+        input.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        input.placeholderString = "\(range.lowerBound)–\(range.upperBound)"
+        input.setAccessibilityLabel(alert.messageText)
+        alert.accessoryView = input
+        let confirm = alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSControl.textDidChangeNotification, object: input, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { confirm.isEnabled = Int(input.stringValue).map(range.contains) ?? false }
+        }
+        alert.window.initialFirstResponder = input
+        alert.beginSheetModal(for: window) { [weak self] response in
+            NotificationCenter.default.removeObserver(observer)
+            if response == .alertFirstButtonReturn, let n = Int(input.stringValue), range.contains(n) {
+                self?.change { $0.staleMinutes = n }
+            }
+        }
+    }
     func render(_ index: Int) {
         if scroll.documentView != nil { offsets[page] = scroll.contentView.bounds.minY }
         page = index
@@ -218,15 +245,29 @@ final class SettingsWindow: NSWindowController {
             list.text("同步间隔", 18, 18, 218, 13, .medium)
             list.addSubview(
                 Choice(
-                    NSRect(x: 335, y: 14, width: 118, height: 25), items: intervals.map(intervalName),
+                    NSRect(x: 313, y: 14, width: 140, height: 25), items: intervals.map(intervalName),
                     current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔"
                 ) { [weak self] i in self?.change { $0.minutes = intervals[i] } })
             list.line(50, 16)
-            let active = Toggle(list, 15, 64, 415, "读数过旧时主动刷新", prefs.active) { [weak self] v in
+            let active = Toggle(list, 15, 64, 282, "读数过旧时主动刷新", prefs.active) { [weak self] v in
                 self?.change { $0.active = v }
             }
             active.isEnabled = prefs.minutes > 0
-            active.toolTip = "超过 \(prefs.minutes * 2) 分钟未更新时向供应商查询用量"
+            active.toolTip = "同步时只向供应商查询超过阈值的账号"
+            let values = Set([1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, prefs.staleMinutes]).sorted()
+            let current = values.firstIndex(of: prefs.staleMinutes) ?? 0
+            let threshold = Choice(
+                NSRect(x: 313, y: 62, width: 140, height: 25),
+                items: values.map { "超过 \($0) 分钟" } + ["自定义…"], current: current, help: "读数过旧阈值"
+            ) { [weak self] i in
+                if values.indices.contains(i) {
+                    self?.change { $0.staleMinutes = values[i] }
+                } else if i == values.count {
+                    self?.customThreshold()
+                }
+            }
+            threshold.isEnabled = active.isEnabled && prefs.active
+            list.addSubview(threshold)
             y = 103
             list.text("已选供应商", 18, y, 216, 13, .semibold)
             list.text("读数时间", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)

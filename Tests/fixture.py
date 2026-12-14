@@ -53,7 +53,7 @@ if __name__=='__main__':
             assert posted[8:9]==[4] and sorted(posted[9:11])==[0,1] and len(posted)==12
             assert sum('/offline/' in x for x in gets)==1
             assert sum('/limited/' in x for x in gets)==1
-            assert len(gets)==16, len(gets)
+            assert len(gets)==17, len(gets)
             print('PASS observed request scopes and counts',len(gets),'GETs,',len(posted),'POSTs')
         finally:
             http.shutdown();thread.join()

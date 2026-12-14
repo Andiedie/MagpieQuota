@@ -247,14 +247,14 @@ final class Gateway {
                 guard !ids.isEmpty else { throw ReadError("来源暂未返回额度卡") }
                 let (meta, issue) = metadata(s, ids, rules, scope == .discover || scope == .all)
                 var groups = Self.assemble(rows, s, metadata: meta, rules: rules)
+                let checkedAt = Date()
                 var jobs = [(String, String, String, Date?)]()
                 for group in groups.values where desired.contains(group.id) {
                     let key = group.id
                     for a in group.accounts {
-                        let stale = Date().timeIntervalSince(a.read ?? .distantPast) > Double(prefs.minutes * 120)
                         guard
                             scope.matches(key, a.id)
-                                || (scope == .sync && prefs.active && prefs.minutes > 0 && stale)
+                                || (scope == .sync && prefs.shouldRefresh(read: a.read, at: checkedAt))
                         else { continue }
                         if Date().timeIntervalSince(attempts[a.id] ?? .distantPast) < 30 {
                             out.recent += 1

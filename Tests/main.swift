@@ -121,7 +121,7 @@ check(
     "tray has percent and signed accessible reading")
 check(tray.lines[0].fill == 28 && tray.lines[0].marker == 92, "time and consumption distinct")
 check(tray.signature == Tray(prefs: prefs, data: uiSnap, now: now + 0.1).signature, "no pixel change no redraw")
-check(tray.image().isTemplate && tray.image().size.height <= 22, "monochrome menu item")
+check(!tray.image().isTemplate && tray.image().size.height <= 22, "native menu retains custom pace colors")
 check(tray.tooltip.contains("+64%") && !tray.tooltip.contains("百分点"), "only signed pace")
 let _ = NSApplication.shared
 var commands = [Action]()
@@ -201,7 +201,7 @@ MainActor.assumeIsolated {
     let firstPaint = dashboard.paintCount
     dashboard.paint(at: now + 0.1)
     check(dashboard.paintCount == firstPaint && firstPaint == 1, "no redraw on unchanged tray")
-    check(dashboard.item.button?.image?.isTemplate == true, "live status item")
+    check(dashboard.item.button?.image?.isTemplate == false, "status button must not flatten the pace colors")
     var changed = prefs
     changed.minutes = 0
     dashboard.configure(changed)
@@ -209,6 +209,10 @@ MainActor.assumeIsolated {
     changed.minutes = 10
     dashboard.configure(changed)
     check((dashboard.nextSync?.timeIntervalSinceNow ?? 0) > 590, "reschedule after interval change")
+    let scheduled = dashboard.nextSync
+    changed.staleMinutes = 45
+    dashboard.configure(changed)
+    check(dashboard.nextSync == scheduled && dashboard.working == nil, "threshold edit leaves next sync in place")
     let parent = Disclosure.detail(shown.id, "7d")
     let child = Disclosure.account(shown.id, "7d", uiSample.id)
     dashboard.handle(.toggle(parent))
@@ -618,4 +622,171 @@ check(visibleButtons.allSatisfy { !$0.title.contains("…") }, "no ellipses in o
 let noShort = Account.parse(
     multiCard, source: "demo", meta: [:], rules: ["accounts": [multi.id: ["not_applicable": ["5h"]]]])!
 check(noShort.windows["5h"] == nil && noShort.windows.count == 2, "explicitly inapplicable windows are omitted")
+// Preserve the old policy once, then keep the two settings independent.
+func readSettings(_ raw: JSON) -> Preferences {
+    try! JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: raw))
+}
+var oldRefresh: JSON = ["sources": [], "order": [], "minutes": 10, "active": true]
+var savedRefresh = readSettings(oldRefresh)
+check(savedRefresh.staleMinutes == 20 && savedRefresh.active, "preserve the existing ten-minute sync's threshold")
+savedRefresh.minutes = 30
+check(savedRefresh.staleMinutes == 20, "a new sync interval does not change the threshold")
+savedRefresh.staleMinutes = 37
+let restoredRefresh = try! JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(savedRefresh))
+check(restoredRefresh == savedRefresh && restoredRefresh.staleMinutes == 37, "custom threshold survives relaunch")
+oldRefresh["minutes"] = 0
+check(readSettings(oldRefresh).staleMinutes == 10, "positive default when upgrading with sync off")
+oldRefresh["staleMinutes"] = -1
+check(readSettings(oldRefresh).staleMinutes == 10, "invalid thresholds cannot trigger every sync")
+
+func refreshChoice(_ help: String) -> Choice? {
+    controls(alternate).compactMap { $0 as? Choice }.first { $0.toolTip == help }
+}
+let thresholdHelp = "读数过旧阈值"
+check(refreshChoice(thresholdHelp)?.titleOfSelectedItem == "超过 10 分钟", "active refresh exposes its own threshold")
+func chooseRefresh(_ help: String, _ title: String) {
+    guard let choice = refreshChoice(help), choice.itemTitles.contains(title) else {
+        check(false, "missing refresh option")
+        return
+    }
+    choice.selectItem(withTitle: title)
+    choice.choose()
+}
+chooseRefresh(thresholdHelp, "超过 30 分钟")
+check(newPrefs.staleMinutes == 30 && newPrefs.minutes == prefs.minutes, "threshold picker leaves schedule intact")
+chooseRefresh("自动刷新间隔", "关闭")
+check(
+    refreshChoice(thresholdHelp)?.isEnabled == false && newPrefs.staleMinutes == 30, "sync off preserves threshold"
+)
+chooseRefresh("自动刷新间隔", "10 分钟")
+check(
+    refreshChoice(thresholdHelp)?.isEnabled == true && newPrefs.staleMinutes == 30,
+    "sync can resume with explicit threshold")
+controls(alternate).first { $0.title == "读数过旧时主动刷新" }?.performClick(nil)
+check(
+    !newPrefs.active && refreshChoice(thresholdHelp)?.isEnabled == false,
+    "manual only disables automatic threshold")
+var unconventional = newPrefs
+unconventional.staleMinutes = 37
+unconventional.active = true
+alternate.update(unconventional, uiSnap, busy: false)
+check(refreshChoice(thresholdHelp)?.titleOfSelectedItem == "超过 37 分钟", "render an arbitrary saved minute value")
+
+// Both the overview and the expanded account should follow the same economic meaning.
+func paceColors(_ delta: Int, _ mode: Perspective, _ appearance: NSAppearance.Name) -> [NSColor] {
+    var who = uiSample
+    who.windows["7d"] = Window(id: sample.id, weight: 1, cap: 100, used: 50 - Double(delta), reset: now + week / 2)
+    let group = Group(id: shown.id, accounts: [who])
+    var config = prefs
+    config.perspective = mode
+    panel.display(
+        config, Snapshot(groups: [shown.id: group]), expanded: [.detail(shown.id, "7d")], working: nil,
+        message: nil, now: now)
+    let text = mode.pace(group.pool(now))
+    var colors: [NSColor] = []
+    NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+        for field in views(panel.view).compactMap({ $0 as? NSTextField }) where field.stringValue == text {
+            if let rgb = field.textColor?.usingColorSpace(.sRGB) { colors.append(rgb) }
+        }
+    }
+    return colors
+}
+for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+    for delta in [-45, -5, 0, 5, 45] {
+        let colors = paceColors(delta, .remaining, appearance)
+        let swapped = paceColors(delta, .used, appearance)
+        check(
+            colors.count == 2 && colors == swapped && colors[0] == colors[1],
+            "consistent pace colors in both views, including accounts")
+        let c = colors[0]
+        if delta != 0 {
+            check(
+                delta < 0
+                    ? c.redComponent > max(c.greenComponent, c.blueComponent)
+                    : c.greenComponent > max(c.redComponent, c.blueComponent), "overspend red, spare green")
+            check(c.saturationComponent < 0.73, "muted palette")
+        } else {
+            check(abs(c.redComponent - c.greenComponent) < 0.03, "rounded zero is neutral")
+        }
+    }
+    for sign in [-1, 1] {
+        let ramps = [1, 5, 15, 30, 50].map { paceColors(sign * $0, .used, appearance)[0] }
+        check(
+            zip(ramps, ramps.dropFirst()).allSatisfy { $0.saturationComponent < $1.saturationComponent },
+            "larger deviations deepen the hue")
+    }
+}
+
+// Sample rendered text instead of testing only the palette or the NSImage flag.
+func inkCounts(_ icon: NSImage, _ appearance: NSAppearance.Name) -> (red: Int, green: Int, neutral: Int) {
+    let width = Int(icon.size.width * 2)
+    let height = Int(icon.size.height * 2)
+    let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    bitmap.size = icon.size
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    let dark = appearance == .darkAqua
+    NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+        let area = NSRect(origin: .zero, size: icon.size)
+        (dark ? NSColor.black : .white).setFill()
+        area.fill()
+        icon.draw(in: area)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    var red = 0
+    var green = 0
+    var neutral = 0
+    for x in 0..<width {
+        for y in 0..<height {
+            let color = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            let diff = color.redComponent - color.greenComponent
+            if x >= width - 65 {
+                if diff > 0.07 { red += 1 }
+                if diff < -0.07 { green += 1 }
+            } else if abs(diff) < 0.03 && (dark ? color.greenComponent > 0.6 : color.greenComponent < 0.4) {
+                neutral += 1
+            }
+        }
+    }
+    return (red, green, neutral)
+}
+var fast = uiSample
+fast.windows["7d"]?.used = 82
+fast.windows["7d"]?.reset = now + week * 0.76
+let fastSnap = Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [fast])])
+var hidden = usage
+hidden.numbers = false
+for config in [prefs, usage, hidden] {
+    let positive = Tray(prefs: config, data: uiSnap, now: now).image()
+    let negative = Tray(prefs: config, data: fastSnap, now: now).image()
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        let free = inkCounts(positive, appearance)
+        let excess = inkCounts(negative, appearance)
+        check(
+            free.green > 12 && free.red == 0 && excess.red > 12 && excess.green == 0,
+            "menu pace is colored in both views, even without numbers")
+        check(free.neutral > 100 && excess.neutral > 100, "menu rail stays legible after appearance changes")
+    }
+}
+check(Tray(prefs: empty, data: uiSnap, now: now).image().isTemplate, "setup symbol retains system tint")
+
+unconventional.staleMinutes = 1440
+alternate.update(unconventional, uiSnap, busy: false)
+let widestThreshold = refreshChoice(thresholdHelp)!
+check(
+    widestThreshold.titleOfSelectedItem == "超过 1440 分钟"
+        && widestThreshold.frame.width >= widestThreshold.intrinsicContentSize.width,
+    "longest threshold must fit the picker")
+var policy = restoredRefresh
+check(!policy.shouldRefresh(read: now - 37 * 60, at: now), "the threshold is strict")
+check(policy.shouldRefresh(read: now - 37 * 60 - 1, at: now), "one second past the threshold is stale")
+check(policy.shouldRefresh(read: nil, at: now), "unknown age retains the old refresh behavior")
+policy.active = false
+check(!policy.shouldRefresh(read: nil, at: now), "disabled automatic refresh skips even unknown readings")
+policy.active = true
+policy.minutes = 0
+check(!policy.shouldRefresh(read: nil, at: now), "disabled schedule never prompts upstream queries")
+
 print("PASS \(tests) assertions")
