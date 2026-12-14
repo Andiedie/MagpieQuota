@@ -1,42 +1,36 @@
-# Magpie Quota
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-在 Mac 菜单栏查看 [Magpie](https://github.com/yetone/magpie) 的每周额度。点开供应商，就能比较各账号用了多少、消耗是否快于时间进度，以及下一次重置能恢复多少额度。
+<h1 align="center">
+  <img src="docs/images/icon.png" width="76" alt=""><br>
+  Magpie Quota
+</h1>
 
-[下载最新版](https://github.com/Andiedie/MagpieQuota/releases/latest) · [使用说明](docs/usage.md) · [更新记录](CHANGELOG.md) · [参与开发](CONTRIBUTING.md)
+<p align="center"><strong>Check your quota and next reset.</strong><br>
+Track OpenAI, Claude and Gemini in your Mac menu bar with <a href="https://github.com/yetone/magpie">Magpie</a>.</p>
 
-<p><img src="docs/images/menu.png" width="350" alt="菜单栏可放一至三行，左列显示剩余，右列显示已用"></p>
-
-**填充表示已用，灰色细线表示匀速进度，紫色竖线标出账号上限。** 在「剩余」视角下，`+64%` 表示比匀速预期多剩 64 个百分点。切换到「已用」后，同一笔读数会显示 `-64%`。菜单栏和弹窗的配速颜色一致，消耗过快偏红，有富余偏绿，偏离越大颜色越明显。
-
-<p>
-  <img src="docs/images/overview.png" width="44%" align="top" alt="概览显示 OpenAI、Claude、Fable 与 Gemini 的周额度和下一次重置">
-  <img src="docs/images/windows.png" width="44%" align="top" alt="Claude 演示账号的 5h、7d 和 Fable 额度，紫线标记自设上限">
+<p align="center">
+  <a href="https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Andiedie/MagpieQuota/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/Andiedie/MagpieQuota/main?label=updated&amp;color=276e78"></a>
+  <a href="https://github.com/Andiedie/MagpieQuota/releases/latest"><img alt="Latest downloadable release" src="https://img.shields.io/github/v/release/Andiedie/MagpieQuota?label=zip&amp;color=286895"></a>
 </p>
 
-*截图来自应用的原生界面，使用虚构账号和读数。*
+<p align="center"><a href="#install"><strong>Get the app</strong></a> · <a href="#first-run">First run</a> · <a href="#recent-changes">What’s new</a> · <a href="https://github.com/Andiedie/MagpieQuota/issues">Issues</a></p>
 
-## 可以看什么
+<p align="center">
+  <img width="398" src="docs/images/overview.png" alt="Weekly quota remaining for OpenAI, Claude, Fable and Gemini, with the next reset for each">
+  <img width="330" src="docs/images/windows.png" alt="Two Claude accounts in dark mode with 5-hour, weekly and Fable limits and upcoming resets">
+</p>
 
-- **多来源。** 同时连接本机和远端 Magpie，按来源选择供应商。拖动排序，前三项常驻菜单栏，其余在概览中查看。
-- **多账号。** 按套餐倍率和有效上限合并周额度。展开供应商，各账号会并排显示实际有的 5 小时、7 天和 Fable 周额度。每条都有自己的配速和重置倒计时。
-- **未来 7 天。** 按时间查看每次自然重置对整池的影响。预测假设之后没有新增消耗。
-- **OpenAI。** 按账号查看 Credits、可用重置卡张数和最近到期时间。可以展开查看每张卡的到期时间，应用不会使用重置卡。
+<p align="center"><em>Real macOS screenshots of 1.4.1 with sample accounts and quotas. The app is in Simplified Chinese.</em></p>
 
-## 安装
+**Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. If you stop using Claude now, the next reset brings the total back to **75%**.
 
-需要 macOS 13 或更新版本，以及能返回额度卡的 Magpie 网关。界面语言为简体中文。本机读取账号开关和自设上限时还需要 `/usr/bin/python3`（Python 3.9+）及 Magpie 桌面版或命令行工具。只连接远端时，见[来源设置](docs/usage.md#来源设置)。
+## Install
 
-### 下载应用
+Magpie Quota is an independent app for **macOS 13 or later**. It connects to a [Magpie](https://github.com/yetone/magpie) gateway that already tracks your subscriptions.
 
-1. 在 [Releases](https://github.com/Andiedie/MagpieQuota/releases/latest) 下载适用于 Apple Silicon 的 ZIP 和同名 `.sha256` 文件。
-2. 在下载目录运行 `shasum -a 256 -c MagpieQuota-*.zip.sha256`，确认对应文件显示 `OK`。
-3. 解压后将 `MagpieQuota.app` 放入「应用程序」并打开。入口在菜单栏，右键可以打开设置或退出。
-
-预编译包采用本地签名，未经 Apple 公证。macOS 可能阻止首次打开。可以按下方步骤从源码构建，也可以在确认来源和校验值后，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 处理单个应用的提示。
-
-### 从源码构建
-
-在装有近期 Xcode 或 Xcode 命令行工具的 Mac 上运行以下命令。脚本使用当前架构编译，图标已包含在仓库里。
+- **[Download for Apple silicon](https://github.com/Andiedie/MagpieQuota/releases/latest)** · The packaged app is **v1.2.1**. Download the `arm64.zip` and its `.sha256` file. In the download folder, run `shasum -a 256 -c MagpieQuota-*.zip.sha256`. After you see `OK`, unzip the app, move it to Applications and open it.
+- **Build the version shown above** · The `main` branch has **1.4.1**, including the color scale, side-by-side limits and adjustable refresh threshold. With Xcode or its Command Line Tools installed, run the following on your Mac.
 
 ```sh
 git clone https://github.com/Andiedie/MagpieQuota.git
@@ -45,20 +39,78 @@ sh build.sh
 open build/MagpieQuota.app
 ```
 
-## 第一次使用
+The download uses an ad hoc signature and hasn’t been notarized by Apple. If macOS blocks it, review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
 
-1. 确认 Magpie 已有可读的订阅额度。默认网关是 `http://127.0.0.1:3425`。
-2. 在「设置 → 来源」编辑本机网关或添加远端 HTTPS 地址。需要鉴权时填写网关密钥。点「保存并检测」，勾选要看的供应商。
-3. 在「设置 → 菜单栏」调整顺序、选择「已用」或「剩余」，也可以勾选「开机启动」。要分享屏幕时，可以关闭「显示账号邮箱」。
+## First run
 
-默认每 5 分钟同步 Magpie 已有读数，可在「设置 → 刷新」分别调整同步间隔和主动查询的读数过旧阈值。需要最新用量时，点击账号或供应商旁的刷新按钮。「全部刷新」会查询已选供应商的账号，可能触发上游限流。
+1. Click the menu bar icon, then **设置 → 来源** (Settings → Sources). The local address is `http://127.0.0.1:3425`. Choose **编辑** (Edit) to change it or **添加来源** (Add Source) for a remote HTTPS gateway.
+2. Enter the gateway key if required. Click **保存并检测** (Save and Detect) after editing, then select the providers you want to track.
+3. In **菜单栏** (Menu Bar), drag providers into your preferred order. The first three appear in the menu bar. Click the icon to see the rest.
 
-## 数据与隐私
+<details>
+<summary>View source settings, provider order and account limits</summary>
 
-网关密钥保存在 macOS 钥匙串。偏好和额度快照保存在 `~/Library/Application Support/MagpieQuota/`。快照不保存账号邮箱或卡片 ID，但包含用量、余额和到期时间。请勿将这些文件附到公开 Issue。手动按账号刷新时，应用会把对应账号标识发送到所选网关。详见[数据流与排查](docs/usage.md)。
+<p align="center">
+  <img width="362" src="docs/images/sources.png" alt="Sources tab with local Gemini and a second Magpie source for OpenAI and Claude">
+  <img width="362" src="docs/images/menu-settings.png" alt="Menu Bar tab with drag handles, email visibility and launch at login">
+</p>
 
-## 开发与许可
+For local account status and custom limits, you need Magpie Desktop or the Magpie CLI and Python 3.9+ at `/usr/bin/python3`. For a remote gateway, provide an SSH alias for the machine holding the accounts, or select **没有 SSH 时，按返回账号的原始额度计算** to use the raw quotas. With raw quotas the app cannot check custom limits or exclude disabled accounts on that host.
 
-运行 `sh scripts/check.sh` 可使用合成数据在本机验证，不需要登录供应商。欢迎提交 [Issue](https://github.com/Andiedie/MagpieQuota/issues) 或 Pull Request。
+</details>
 
-本项目使用 [MIT 许可](LICENSE)。供应商品牌图标来自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)，见[原许可](Logos/LICENSE.txt)。各商标归相应所有者所有。Magpie Quota 是独立的第三方客户端。
+## Read the menu bar
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+    <img width="350" src="docs/images/menu.png" alt="One, two and three menu bar rows. The same OpenAI balance shows 72% remaining or 28% used.">
+  </picture>
+</p>
+
+The left column shows **剩余** (remaining) and the right shows **已用** (used). Switching views flips the sign. **Green** means you have room to spare. **Red** means you’re using quota faster than an even pace. Larger gaps get stronger colors.
+
+- **The fill** always shows usage. The thin gray line shows where you’d be if you used the same amount each hour.
+- **The purple line** marks a custom cap. Your percentage is relative to that cap. Each account shows the windows Magpie reports, such as `5h`, `7d` and `Fable 7d`.
+- **The countdown** tells you when each window resets. Hover for the exact time. Expand a provider to see how resets over the next seven days affect its total, weighted by plan size and account limits.
+
+<details>
+<summary>Check OpenAI credits and expiring reset cards</summary>
+
+Click OpenAI to compare accounts. Click the Credits row for individual expiry times. Cards expiring within 24 hours appear in orange. Magpie Quota never spends credits or redeems cards.
+
+<p align="center">
+  <img width="346" src="docs/images/accounts.png" alt="Two OpenAI accounts with weekly balances, credits and upcoming resets">
+  <img width="377" src="docs/images/wallet.png" alt="Credit balances by account and three reset cards sorted by expiry">
+</p>
+
+</details>
+
+<details>
+<summary>Why does a reading still look old after a sync?</summary>
+
+By default the app reads Magpie’s stored figures every five minutes. To ask a provider for a fresh reading now, click the refresh arrow beside the account or provider.
+
+In **设置 → 刷新** (Settings → Refresh), enable **读数过旧时主动刷新** to check the age of each reading at sync time. With the settings below, only accounts with readings older than 30 minutes or missing timestamps trigger a provider query. Turning off scheduled sync pauses these checks.
+
+<p align="center"><img width="506" src="docs/images/refresh.png" alt="Refresh settings with five-minute sync and a 30-minute age threshold"></p>
+
+</details>
+
+## Recent changes
+
+| Version on `main` | What changed |
+| --- | --- |
+| [1.4.1](https://github.com/Andiedie/MagpieQuota/commit/5d737ebdd22acb368eb7080f17b49876e0699cc0) | An opaque background keeps small text readable over busy windows. |
+| [1.4.0](https://github.com/Andiedie/MagpieQuota/commit/530de670aba2ada3adad8f1ba850e117f1a831a9) | See pace in red and green in the menu bar. Choose how old a reading can get before the app requests an update. |
+| [1.3.0](https://github.com/Andiedie/MagpieQuota/commit/505b97976dce475400bf3226e85619e20871ae9f) | Compare limits side by side and open the app automatically at login. |
+
+[Release downloads](https://github.com/Andiedie/MagpieQuota/releases) · [Full changelog in Chinese](CHANGELOG.md) · [macOS build and test history](https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml)
+
+## Privacy and support
+
+Before sharing your screen, turn off **显示账号邮箱** (Show Account Emails) under **菜单栏**. Gateway keys live in macOS Keychain. Local snapshots omit emails and card IDs but contain usage, balances and expiry dates. Refresh requests send the account identifier to your chosen gateway.
+
+[Report a problem](https://github.com/Andiedie/MagpieQuota/issues/new?template=bug_report.md) or [suggest a feature](https://github.com/Andiedie/MagpieQuota/issues/new) in English or Chinese. Include your macOS and app versions, what you did and what you expected to see. Please use fictional numbers and leave out keys, gateway addresses, configuration files and snapshots.
+
+[User guide in Chinese](docs/usage.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [LobeHub icon license](Logos/LICENSE.txt)

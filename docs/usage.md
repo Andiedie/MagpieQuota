@@ -1,6 +1,6 @@
 # 使用说明
 
-[返回项目首页](../README.md)
+[返回中文首页](../README.zh-CN.md) · [English](../README.md)
 
 ## 来源设置
 
