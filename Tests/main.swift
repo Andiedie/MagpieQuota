@@ -292,10 +292,31 @@ for (raw, value) in [("plus", "Plus · 1×"), ("prolite", "Pro 100 · 10×"), ("
 let customSeat = planCard("claude", "team")
 let seatRules: JSON = ["accounts": [customSeat.id: ["plan": "team-premium", "weights": ["7d": 6.25]] as JSON]]
 let premium = planCard("claude", "team", seatRules)
-check(premium.planSummary("claude") == "Team Premium · ≈6.25×", "custom weekly weight remains an estimate")
+check(premium.planSummary("claude") == "Team Premium · 6.25×", "confirmed Team Premium weekly multiplier")
+check(planCard("claude", "Team Premium Seat").planSummary("claude") == "Team Premium · 6.25×",
+    "the raw Premium seat and a configured Premium seat agree")
+check(premium.windows["7d"]?.weight == 6.25 && premium.rateLabel("claude", window: "7d") == "6.25×",
+    "Team Premium total and detail share the weekly rate")
+check(multiplier("claude", "team-premium", "fable/7d", [:], [:]) == nil,
+    "a weekly rate never implies a Fable rate")
 check(planCard("agy-cli", "Google AI Pro").planSummary("agy-cli") == "Google AI Pro · ≈1×", "estimated Google baseline")
 check(planCard("agy-cli", "Google AI Ultra 20x").planSummary("agy-cli") == "Google AI Ultra · 20×", "no duplicate suffix")
-check(planCard("agy-cli", "Google AI Ultra").planSummary("agy-cli") == "Google AI Ultra", "no invented Google tier")
+let googleUltra = planCard("agy-cli", "Google AI Ultra")
+check(googleUltra.planSummary("agy-cli") == "Google AI Ultra · 20×", "unqualified Google AI Ultra defaults to 20x")
+check(googleUltra.windows["7d"]?.weight == 20 && googleUltra.rateLabel("agy-cli", window: "7d") == "20×",
+    "Google AI Ultra uses the same multiplier for display and the pool")
+check(planCard("agy-cli", "Google AI Ultra 5×").planSummary("agy-cli") == "Google AI Ultra · 5×",
+    "an explicit lower tier takes priority")
+check(planCard("agy-cli", "Google AI Ultra 30x").windows["7d"]?.weight == nil,
+    "unrecognized Ultra variants do not fall back to the generic rate")
+let optOut: JSON = ["accounts": [googleUltra.id: ["weights": ["gemini/7d": NSNull()]]]]
+check(planCard("agy-cli", "Google AI Ultra", optOut).planSummary("agy-cli") == "Google AI Ultra",
+    "a disabled multiplier stays absent")
+let customUltra: JSON = ["weights": ["gemini": ["ultra": ["gemini/7d": 5]]]]
+check(planCard("agy-cli", "Google AI Ultra", customUltra).windows["7d"]?.weight == 5,
+    "a custom Ultra rate still overrides the default")
+check(planCard("agy-cli", "Google AI Ultra", meta: ["all": 50]).windows["7d"]?.capacity == 10,
+    "personal caps reduce capacity without changing the tier")
 check(planCard("codex", "").planSummary("codex") == "套餐未知", "no plan is not a free plan")
 check(planCard("claude", "team").planSummary("claude") == "Team", "no invented organizational rate")
 check(planCard("codex", "user@example.test").planSummary("codex") == "套餐未知", "private strings are not plan labels")
@@ -517,11 +538,21 @@ for settings in [prefs, usage] {
     panel.display(settings, Snapshot(groups: [localSeat.id: localSeat]), expanded: [.detail(localSeat.id, "7d")],
         working: nil, message: nil, now: now)
     let r = rowFor(settings.showEmail ? premium.alias : premium.shortName)
-    check(rowText(r).contains("Team Premium · ≈6.25×"), "same estimate in both perspectives and privacy modes")
+    check(rowText(r).contains("Team Premium · 6.25×") && r.toolTip?.contains("6.25× · 相对 Pro") == true
+        && r.toolTip?.contains("≈6.25×") == false, "exact Team Premium in both perspectives and privacy modes")
     check(r.toolTip?.contains("通用周额度") == true, "rate basis in account hint")
     check(rowItems(r, NSTextField.self).filter { $0.frame.minY < r.frame.minY + 15 }
         .allSatisfy { $0.frame.width >= $0.cell!.cellSize.width }, "full Team Premium badge and timestamp fit")
     if !settings.showEmail { check(!r.toolTip!.contains("@"), "plan hint does not restore hidden email") }
+    let google = Group(id: "local|agy-cli", accounts: [googleUltra])
+    panel.display(settings, Snapshot(groups: [google.id: google]),
+        expanded: [.detail(google.id, "7d"), .account(google.id, "7d", googleUltra.id)],
+        working: nil, message: nil, now: now)
+    let googleRow = rowFor(settings.showEmail ? googleUltra.alias : googleUltra.shortName)
+    check(rowText(googleRow).contains("Google AI Ultra · 20×") && labelText().contains("20× · 相对 Google AI Pro"),
+        "Google AI Ultra badge and expanded detail agree in both modes")
+    check(googleRow.toolTip?.contains("Google AI Ultra · 20×") == true,
+        "Google AI Ultra hover text includes the exact multiplier")
 }
 var crowded = longNameSample
 crowded.failed = true

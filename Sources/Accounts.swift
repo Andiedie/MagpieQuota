@@ -60,7 +60,12 @@ func planID(_ family: String, _ raw: String, _ meta: JSON) -> String {
         ][cleaned] ?? cleaned
     case "gemini":
         let n = cleaned.replacingOccurrences(of: "google-ai-", with: "")
-        if n.contains("ultra") { return n.contains("20x") ? "ultra-20x" : n.contains("5x") ? "ultra-5x" : "ultra" }
+        // Reserve the plain Ultra default for cards that actually omit the tier.
+        if n.contains("ultra") {
+            for tier in ["20x", "5x"] where n.range(of: "(?<![0-9])" + tier + "(?![0-9])", options: .regularExpression) != nil {
+                return "ultra-" + tier
+            }
+        }
         return n
     default: return cleaned
     }
@@ -72,8 +77,9 @@ func multiplier(_ f: String, _ plan: String, _ key: String, _ overrides: JSON, _
     switch f {
     case "codex": return ["plus": 1.0, "pro-100": 10, "pro-200": 20, "pro-500": 50][plan]
     case "claude":
-        return key == "fable/7d" ? ["max": 2.5, "ultra": 5][plan] : ["pro": 1.0, "max": 5, "ultra": 10][plan]
-    case "gemini": return ["pro": 1.0, "ultra-5x": 5, "ultra-20x": 20][plan]
+        if key == "fable/7d" { return ["max": 2.5, "ultra": 5][plan] }
+        return ["pro": 1.0, "max": 5, "ultra": 10, "team-premium": 6.25][plan]
+    case "gemini": return ["pro": 1.0, "ultra": 20, "ultra-5x": 5, "ultra-20x": 20][plan]
     default: return nil
     }
 }
