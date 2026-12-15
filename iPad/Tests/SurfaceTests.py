@@ -1,5 +1,7 @@
 """Offline checks for app and extension targets, without starting a simulator."""
 import json
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -21,6 +23,22 @@ class SurfaceTests(unittest.TestCase):
         shared = source("Shared/Presentation.swift")
         self.assertRegex(shared, r'(?s)struct BrandTitle.*?Image\("QuotaPaceLogo"\).*?Text\("QuotaPace"\)')
         self.assertIn("BrandTitle(", source("Widget/QuotaPaceWidget.swift"))
+
+    @unittest.skipUnless(shutil.which("magick"), "ImageMagick required for pixel comparison")
+    def test_home_icon_matches_header(self):
+        icon = ROOT / "App/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+        header = ROOT / "Shared/Logos.xcassets/QuotaPaceLogo.imageset/icon-192.png"
+        size = subprocess.check_output(["magick", "identify", "-format", "%wx%h %[opaque]", icon], text=True)
+        self.assertEqual(size.lower(), "1024x1024 true")
+
+        def pixels(path):
+            return subprocess.check_output(["magick", path, "-resize", "64x64!", "-depth", "8", "RGB:-"])
+
+        # Allow for antialiasing at different source resolutions.
+        actual, reference = pixels(icon), pixels(header)
+        self.assertEqual(len(actual), len(reference))
+        mse = sum((a - b) ** 2 for a, b in zip(actual, reference)) / len(reference)
+        self.assertLess(mse ** 0.5, 6)
 
     def test_images_in_both_targets(self):
         for image, filename in [("QuotaPaceLogo", "icon-192"), ("claude", "claude"),
