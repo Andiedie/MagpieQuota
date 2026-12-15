@@ -11,7 +11,9 @@ public class StoreTest {
         lastPath = url.getPath();
         if (status == 0) throw new IOException();
         String response = switch (lastPath) {
-            case "/v1/pair" -> "{\"token\":\"abc\",\"serviceId\":\"id\",\"scopes\":[\"summary\",\"detail\"]}";
+            case "/v1/pair" -> """
+                {"token":"test-device","serviceId":"id","scopes":["summary","detail"],"deviceId":"test-id"}
+                """;
             case "/v1/summary" -> """
                 {"schemaVersion":1,"revision":"r","generatedAt":"2026-12-12T08:00:00Z","pools":[
                  {"id":"codex","period":"7d","usedPct":0,"status":"estimated","observedAt":"2026-12-12T07:05:00Z"}]}
@@ -27,15 +29,31 @@ public class StoreTest {
         return new Api.Reply(status, response);
     });
 
-    Store paired() throws Exception {
+    Store connected() throws Exception {
         Store s = new Store();
-        s.session = api.pair("https://example.org", "ABCD1234EFGH5678");
+        s.session = api.pair("https://example.org", "test-shared");
         s.refresh(api, "summary", 100L);
         return s;
     }
 
+    @Test public void savedSessionWithoutDeviceIdStillRefreshesDirectly() {
+        Store s = Quota.JSON.fromJson("""
+            {"session":{"base":"https://example.org","token":"legacy-device","serviceId":"id","scopes":["summary"]}}
+            """, Store.class);
+        s.refresh(new Api((url, bearer, body) -> {
+            assertEquals("/v1/summary", url.getPath());
+            assertEquals("Bearer legacy-device", bearer);
+            assertNull(body);
+            return new Api.Reply(200, """
+                {"schemaVersion":1,"revision":"r","generatedAt":"2026-12-12T08:00:00Z","pools":[]}
+                """);
+        }), "summary", 100L);
+        assertNotNull(s.summary);
+        assertEquals(100L, s.received);
+    }
+
     @Test public void failedRefreshKeepsTimestampAndRevocationPurges() throws Exception {
-        Store s = paired();
+        Store s = connected();
         s.refresh(api, "summary", 200L);
         assertEquals(200L, s.received);
         assertEquals("2026-12-12T07:05:00Z", s.summary.oldest());
@@ -50,10 +68,11 @@ public class StoreTest {
         assertNull(s.session);
         assertNull(s.summary);
         assertEquals(0L, s.received);
+        assertEquals("设备授权已失效，请重新连接", s.message);
     }
 
     @Test public void detailIsEphemeralAndWalletGated() throws Exception {
-        Store s = paired();
+        Store s = connected();
         s.refresh(api, "pools/codex", 200L);
         assertEquals(12d, s.detail.accounts.get(0).windows.get(0).usedPct, 0d);
         assertNull(s.detail.wallet);
@@ -80,7 +99,7 @@ public class StoreTest {
     }
 
     @Test public void ordersForecastWithoutInventingNumbers() throws Exception {
-        Store s = paired();
+        Store s = connected();
         s.refresh(api, "forecast", 300L);
         assertEquals("codex", s.forecast.events.get(0).id);
         assertNull(s.forecast.events.get(0).afterUsedPct);

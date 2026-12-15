@@ -33,20 +33,18 @@
         <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
       </div>
       <div class="pair-form">
-        <h1>配对此浏览器</h1>
-        <p class="muted">输入配对码，在这里查看你的订阅额度。</p>
+        <h1>连接服务器</h1>
+        <p class="muted">在你的设备上使用同一个 Token 查看额度。</p>
         <form id="pair-form" autocomplete="off" method="post" novalidate>
-          <label for="code">一次性配对码</label>
-          <input id="code" required type="text" maxlength="32" autocapitalize="characters" spellcheck="false" autocorrect="off" placeholder="XXXX-XXXX-XXXX-XXXX" aria-describedby="pair-error">
-          <label for="device">设备名称</label>
-          <input id="device" type="text" required maxlength="48" placeholder="用于识别这台设备">
+          <label for="server">服务器地址</label>
+          <input id="server" type="url" required autocapitalize="none" spellcheck="false" autocorrect="off" placeholder="https://quota.example.com" aria-describedby="pair-error">
+          <label for="token">Token</label>
+          <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" autocorrect="off" placeholder="粘贴服务器 Token" aria-describedby="pair-error">
           <div id="pair-error" role="alert"></div>
-          <button class="primary" id="connect">配对并查看额度 <svg><use href="#arrow"/></svg></button>
+          <button class="primary" id="connect">连接并查看额度 <svg><use href="#arrow"/></svg></button>
         </form>
-        <details class="help"><summary>如何获取配对码？</summary>
-          <p>在 Mac 上打开「配对新设备.command」，或在部署服务的主机上运行以下命令。</p>
-          <code>~/.local/bin/quotapace invite --scope detail</code>
-          <p>每个配对码只能用一次，10 分钟内有效。请在自己的设备上配对。</p>
+        <details class="help"><summary>在哪里找到 Token？</summary>
+          <p>使用服务器启动时读取的 <code>QUOTAPACE_TOKEN</code> 或配置文件 <code>~/.config/quotapace/token</code> 中的值。请只在自己的设备上使用。</p>
         </details>
       </div>
     </div>
@@ -78,15 +76,15 @@
       <p>前台每 10 分钟同步一次，临近重置时会提早同步。同步只读取服务端快照。读数时间以供应商实测为准。</p>
     </details>
     <button class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
-    <p class="muted">退出会撤销此浏览器的权限，再次访问需要新的配对码。</p>
+    <p class="muted">退出后可以用同一个 Token 重新连接，其他设备不受影响。</p>
     <div id="exit-error" role="alert"></div>
-    <button id="logout" class="danger">退出并解除配对</button>
+    <button id="logout" class="danger">退出此浏览器</button>
   </dialog>
   <dialog id="install-guide" aria-labelledby="install-title">
     <div class="line"><h2 id="install-title">添加到主屏幕</h2><button class="icon dismiss" aria-label="关闭安装说明"><svg><use href="#close"/></svg></button></div>
     <h3>iPad 和 iPhone</h3><p>在 Safari 中点共享按钮，选择「添加到主屏幕」，如有「作为网页 App 打开」选项，请打开它。</p>
     <h3>Android 和电脑</h3><p>打开浏览器菜单，选择「安装 QuotaPace」或「添加到主屏幕」。电脑上也可使用地址栏里的安装按钮。</p>
-    <p class="muted">建议先安装再配对。主屏幕应用可能有独立的登录状态，首次打开时可能需要新的配对码。</p>
+    <p class="muted">主屏幕应用可能有独立的登录状态。首次打开时，可用同一个 Token 连接。</p>
     <button id="install-app" class="primary" hidden>安装 QuotaPace</button>
   </dialog>
 </body>

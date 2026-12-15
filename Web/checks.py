@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+import secrets
 import ssl
 import subprocess
 import sys
@@ -78,7 +79,7 @@ def sample():
     return data
 
 
-def check(engine, url, store, out, cert):
+def check(engine, url, store, out, cert, secret):
     # Chromium validates worker scripts outside the page's TLS context. Trust only the test key.
     args = []
     if engine.name == "chromium":
@@ -105,17 +106,35 @@ def check(engine, url, store, out, cert):
         expect(page.locator("#pair")).to_be_visible()
         if out:
             page.screenshot(path=out / f"{engine.name}-pair.png", full_page=True)
-        code = page.get_by_label("一次性配对码", exact=True)
-        code.fill("123")
+        address = page.get_by_label("服务器地址", exact=True)
+        password = page.get_by_label("Token", exact=True)
+        expect(address).to_have_value(url.rstrip("/"))
+        expect(password).to_have_attribute("type", "password")
+        expect(page.locator("#pair-form input")).to_have_count(2)
+        address.fill("http://example.invalid")
         page.locator("#connect").click()
-        expect(page.locator("#pair-error")).to_contain_text("16")
-        code.fill(store.invite(["summary", "detail", "wallet"]).lower())
+        expect(page.locator("#pair-error")).to_contain_text("HTTPS")
+        address.fill("https://quota.example.org")
+        password.fill(secret)
+        page.locator("#connect").click()
+        expect(page.locator("#pair-error a")).to_have_attribute("href", "https://quota.example.org/")
+        expect(password).to_have_value("")
+        assert not store.devices()
+        address.fill(url)
+        password.fill(secret.swapcase())
+        page.locator("#connect").click()
+        expect(page.locator("#pair-error")).to_contain_text("Token 无效")
+        assert not store.devices()
+        password.fill(secret)
         with page.expect_response(lambda res: res.url.endswith("/web/data")) as reply:
             page.locator("#connect").click()
         source = reply.value.json()
         expect(page.locator("#board")).to_be_visible()
         assert not page.evaluate("document.cookie")
         assert len(store.devices()) == 1
+        expect(password).to_have_value("")
+        assert secret not in page.url and secret not in page.content()
+        assert secret not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
         assert page.evaluate("Object.keys(localStorage).every(k=>['qp.theme','qp.mode'].includes(k))")
         assert not errors, errors
         expect(page.locator(".pool")).to_have_count(3)
@@ -176,8 +195,20 @@ def check(engine, url, store, out, cert):
         page.locator("#pair .install-help").click()
         expect(page.locator("#install-guide")).to_be_visible()
         page.locator("#install-guide .dismiss").click()
-        code.fill(store.invite(["summary"]))
+        password.fill(secret)
         page.locator("#connect").click()
+        expect(page.locator("#board")).to_be_visible()
+        page.locator("#settings").click()
+        page.locator("#logout").click()
+        expect(page.locator("#pair")).to_be_visible()
+        assert not store.devices()
+        # Verify the UI still respects existing, limited browser sessions.
+        code = store.invite(["summary"])
+        page.evaluate(
+            "async code => {await fetch('/web/pair',{method:'POST',headers:{'X-QuotaPace':'web','Content-Type':'application/json'},body:JSON.stringify({device:'test',code})})}",
+            code,
+        )
+        page.reload()
         expect(page.locator("#board")).to_be_visible()
         expect(page.locator("#accounts")).to_be_hidden()
         expect(page.locator(".entry")).to_have_count(0)
@@ -203,7 +234,7 @@ def check(engine, url, store, out, cert):
         assert not errors, errors
         print(
             engine.name,
-            "pair, summary, accounts, marks, forecast, wallet, themes, responsive widths, logout passed",
+            "Token login, reuse, summary, accounts, marks, forecast, wallet, themes, responsive widths, logout passed",
         )
     finally:
         browser.close()
@@ -231,10 +262,17 @@ def main():
             for engine in (p.chromium, p.webkit):
                 if args.engine not in ("both", engine.name):
                     continue
+                secret = "Aa.-_" + secrets.token_urlsafe(25)
                 api.store = Store(Path(tmp) / engine.name)
+                api.store.server_token_hash = hashlib.sha256(secret.encode()).hexdigest()
                 save(api.store.snapshot, sample())
                 check(
-                    engine, f"https://127.0.0.1:{api.server_port}/", api.store, args.output, args.cert
+                    engine,
+                    f"https://127.0.0.1:{api.server_port}/",
+                    api.store,
+                    args.output,
+                    args.cert,
+                    secret,
                 )
         finally:
             api.shutdown()

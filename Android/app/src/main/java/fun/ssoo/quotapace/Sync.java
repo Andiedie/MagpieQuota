@@ -32,10 +32,10 @@ final class Sync {
         }, done);
     }
 
-    static void pair(Context c, String base, String code) {
+    static void connect(Context c, String base, String serverToken) {
         enqueue(c, "pair", old -> {
             Store fresh = new Store();
-            fresh.session = api.pair(base, code);
+            fresh.session = api.pair(base, serverToken);
             return fresh;
         }, () -> { if (state.session != null) fetch(c, "summary", null); });
     }
@@ -67,8 +67,8 @@ final class Sync {
                     state = next;
                 } catch (Exception e) {
                     Store error = state.copy();
-                    if (e instanceof Api.Http && ((Api.Http) e).status < 500)
-                        error.message = "配对码无效或已过期，请重新申请";
+                    if (e instanceof Api.Http http && (http.status == 401 || http.status == 403))
+                        error.message = "服务器 Token 无效或未获授权，请核对后重新连接";
                     else if (e instanceof java.io.IOException)
                         error.message = "无法连接，请检查 HTTPS 地址和网络，再重试";
                     else error.message = "无法安全保存数据，请检查系统密钥和服务响应";

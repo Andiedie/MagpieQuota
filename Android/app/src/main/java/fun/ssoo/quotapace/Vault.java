@@ -40,7 +40,7 @@ final class Vault {
             return Quota.JSON.fromJson(new String(data, StandardCharsets.UTF_8), Store.class);
         } catch (Exception e) {
             Store empty = new Store();
-            empty.message = "本机密钥不可用，请解锁设备或重新配对";
+            empty.message = "本机密钥不可用，请解锁设备或重新连接";
             return empty;
         }
     }
@@ -54,7 +54,7 @@ final class Vault {
             throw new java.io.IOException();
     }
 
-    // Serialize deletion with the next pairing on the background queue.
+    // Serialize deletion with the next connection on the background queue.
     @android.annotation.SuppressLint("ApplySharedPref")
     static void clear(Context c) {
         prefs(c).edit().clear().commit();

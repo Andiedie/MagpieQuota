@@ -1,24 +1,43 @@
 # QuotaPace Server
 
-QuotaPace 在运行 Magpie 的 Linux 主机上收集订阅用量，供已配对的设备查看。服务只监听 `127.0.0.1:3436`。运行管理命令需要使用部署服务的同一 Linux 用户。
+QuotaPace 在运行 Magpie 的 Linux 主机上收集订阅用量，供已连接的设备查看。服务只监听 `127.0.0.1:3436`。运行管理命令需要使用部署服务的同一 Linux 用户。
 
 ## 运行前
 
 - Python 3.9 或更高版本、systemd 用户服务、可用的 `~/.local/bin/magpie`。使用已有 Magpie 的本机额度卡接口。要确保用户退出 SSH 后服务继续运行，需要主机支持该用户的常驻服务。
 - 如果使用 Gemini，请先安装官方 `~/.local/bin/agy`，本人在服务器终端登录 Google 订阅。Linux 后台与首次登录必须使用同一存储方式。示例用户服务采用官方 CLI 的文件存储选项，适用于没有图形密钥环的专用主机。请限制用户目录权限。已有其他登录方式时先核对，不要复制浏览器或令牌文件。
-- 启动前运行 `python3 -m unittest -v`。测试使用临时目录和虚构数据。`sh install.sh` 安装个人服务，创建只读接口与采集定时器。在同一目录明确执行 `sh install.sh --update` 可更新已有部署。更新会重启 QuotaPace，保留账号与配对状态。
+- 启动前运行 `python3 -m unittest -v`。测试使用临时目录和虚构数据。`sh install.sh` 安装个人服务，创建只读接口与采集定时器。在同一目录明确执行 `sh install.sh --update` 可更新已有部署。更新会重启 QuotaPace，保留账号与连接状态。
 
-## 用法
+## 配置连接
+
+HTTP 服务每次启动时先读取环境变量 `QUOTAPACE_TOKEN`。未设置时读取 `$XDG_CONFIG_HOME/quotapace/token`，默认位置为 `~/.config/quotapace/token`。文件只写一行 Token，无需变量名或引号。可用 1 到 256 个可见 ASCII 字符，区分大小写，不能含空格。建议用随机生成的 32 字节密钥。空值或格式错误会阻止启动。两处都未配置时，旧版邀请仍可用，Token 登录关闭，数据接口仍需授权。
+
+首次安装可用以下命令创建私有文件。文件已存在时命令会停止。已安装的用户只需重启读取接口，定时采集照常运行。
+
+```sh
+(
+  set -euC
+  umask 077
+  folder=${XDG_CONFIG_HOME:-$HOME/.config}/quotapace
+  mkdir -p "$folder"
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$folder/token"
+  systemctl --user restart quotapace.service
+)
+```
+
+若用环境变量，请将变量传给运行 `serve` 的进程。例如在 `systemctl --user edit quotapace.service` 的 `[Service]` 段指定 `EnvironmentFile=%h/.config/quotapace/server.env`，在权限为 `0600` 的文件中设置 `QUOTAPACE_TOKEN`，然后重启。该变量优先于单行文件。请勿把 Token 放进网址、命令参数、公开仓库或网页资源。
+
+在 Mac、Android 或 iPad 填写 HTTPS 根地址和同一个 Token。网页版预填当前站点地址。登录后可以只读访问概览、预测、匿名账号明细、积分和重置卡。设备单独保存登录凭据。修改 Token 后重启 `quotapace.service`，通过旧 Token 登录的所有设备需要重新连接。撤销单台设备只结束该次连接，持有共享 Token 的人仍可再次登录。离线设备可能暂时保留旧快照。
 
 ```sh
 ~/.local/bin/quotapace status
-~/.local/bin/quotapace invite --scope detail
 ~/.local/bin/quotapace devices
+~/.local/bin/quotapace revoke DEVICE_ID
 ```
 
-在 HTTPS 反向代理中将本服务独立域名的 `/v1/pair`、`/v1/summary`、`/v1/pools/claude`、`/v1/pools/codex`、`/v1/pools/gemini`、`/v1/forecast`、`/v1/mac`、`/healthz` 转发给回环端口。禁止缓存、禁止记录请求头或配对请求体，外部不得直接访问内部端口。公开的 `/healthz` 只确认 HTTP 服务在运行。采集是否成功需通过已授权的概览或 `status` 查看。
+旧版通过邀请建立的授权保留原权限，独立于共享 Token，仍可按设备编号撤销。仅旧版客户端需要 `quotapace invite --scope detail` 生成一次性邀请。
 
-邀请有效期 10 分钟，每份只能兑换一次。`summary` 仅开放概览与预测，`detail` 另含匿名账号明细和 Mac 快照，`wallet` 额外允许查看积分与重置卡。每台设备单独生成邀请。在应用里输入服务的 HTTPS 根地址和邀请。设备被移除时，用 `~/.local/bin/quotapace revoke DEVICE_ID` 撤销。设备编号来自 `devices`。已离线的设备可能暂时保留旧快照。
+在 HTTPS 反向代理中将本服务独立域名的 `/v1/pair`、`/v1/summary`、`/v1/pools/claude`、`/v1/pools/codex`、`/v1/pools/gemini`、`/v1/forecast`、`/v1/mac`、`/healthz` 转发给回环端口。禁止缓存、禁止记录请求头或连接请求体，外部不得直接访问内部端口。公开的 `/healthz` 只确认 HTTP 服务在运行。采集是否成功需通过已授权的概览或 `status` 查看。
 
 ## 采集与规则
 
@@ -38,14 +57,14 @@ QuotaPace 在运行 Magpie 的 Linux 主机上收集订阅用量，供已配对�
 
 ## HTTP 接口
 
-`POST /v1/pair` 接收 JSON 字符串字段 `code` 和 `device`，返回 `serviceId`、`deviceId`、`token` 和 `scopes`。之后用 HTTP Bearer 认证。`401` 表示需重新配对，`403` 表示当前设备没有此项权限。配对成功后，服务器只持久保存设备令牌的摘要。
+`POST /v1/pair` 接收 JSON 字符串字段 `token` 和可选的 `device` 标签，返回 `serviceId`、`deviceId`、`token` 和 `scopes`。响应中的 `token` 为独立的设备凭据，后续请求用它做 HTTP Bearer 认证。`401` 表示需重新连接，`403` 表示当前设备没有此项权限。连接成功后，服务器只持久保存设备令牌的摘要。
 
 `GET /v1/summary` 返回按 Claude、Codex、Gemini 排序的 `pools`。各比例用 0 至 100 的数值表示，配速用百分点，未知值为 `null`。时间用 UTC ISO 8601。`GET /v1/pools/{id}` 返回账号额度窗口与可选钱包信息。`GET /v1/forecast` 按时间返回未来七天的重置。`GET /v1/mac` 提供兼容 Mac 客户端的 Swift Codable 格式，此接口时间按 2001 年起的秒数表示。
 
 ## 可选的网页入口
 
-按 [Web 部署说明](../Web/README.md) 在同一 HTTPS 域名提供静态文件和三个浏览器接口。浏览器发出请求时需要 `X-QuotaPace: web`，写请求还需同源 `Origin`。`POST /web/pair` 接受 `code` 和 `device`，只通过安全的 HttpOnly Cookie 保留浏览器凭据。`GET /web/data` 从同一份快照返回范围内的概览、预测和明细。`POST /web/logout` 接受当前 `deviceId`，撤销此浏览器授权。原生客户端仍按原来的 `/v1` 协议连接。
+按 [Web 部署说明](../Web/README.md) 在同一 HTTPS 域名提供静态文件和三个浏览器接口。浏览器发出请求时需要 `X-QuotaPace: web`，写请求还需同源 `Origin`。`POST /web/pair` 接受 `token` 和可选的 `device`，只通过安全的 HttpOnly Cookie 保留浏览器凭据。`GET /web/data` 从同一份快照返回范围内的概览、预测和明细。`POST /web/logout` 接受当前 `deviceId`，撤销此浏览器授权。旧客户端仍可在这两个登录接口提交 `code` 和 `device`。
 
 ## 停用
 
-先从反向代理移除本站点，再执行 `systemctl --user disable --now quotapace-collect.timer quotapace.service`。已启动的一次性采集任务可用 `systemctl --user stop quotapace-collect.service` 停止。保留私有状态与配置后可以恢复原来的设备配对。
+先从反向代理移除本站点，再执行 `systemctl --user disable --now quotapace-collect.timer quotapace.service`。已启动的一次性采集任务可用 `systemctl --user stop quotapace-collect.service` 停止。保留私有状态与配置后可以恢复原来的设备连接。

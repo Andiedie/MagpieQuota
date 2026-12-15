@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.text.InputType;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -34,8 +35,8 @@ public final class MainActivity extends Screen {
             clock.postDelayed(this, 60_000);
         }
     };
-    private EditText address, invite;
-    private TextView pairStatus;
+    private EditText address, tokenField;
+    private TextView connectionStatus;
     private Button submit;
 
     @Override protected void onCreate(Bundle b) {
@@ -99,16 +100,17 @@ public final class MainActivity extends Screen {
     private void render(boolean preserve) {
         Store s = Sync.state;
         if (s != null && s.session == null && address != null) {
-            pairStatus.setText(s.message == null ? "" : s.message);
+            connectionStatus.setText(s.message == null ? "" : s.message);
             submit.setEnabled(!Sync.busy());
-            submit.setText(Sync.busy() ? "正在连接…" : "配对并同步");
+            submit.setText(Sync.busy() ? "正在连接…" : "连接并同步");
             return;
         }
         int y = preserve && scroll != null ? scroll.getScrollY() : 0;
         root.removeAllViews();
         if (s == null) { content(); heading("QuotaPace"); note(body, "正在读取本机缓存…"); return; }
-        if (s.session == null) { pairing(s); return; }
-        address = invite = null;
+        if (s.session == null) { connectionForm(s); return; }
+        address = tokenField = null;
+        connectionStatus = submit = null;
         left = Prefs.left(this);
         LinearLayout bar = box(root, true);
         pad(bar, 10, 4);
@@ -155,29 +157,35 @@ public final class MainActivity extends Screen {
         parent.addView(field, MATCH, WRAP);
         return field;
     }
-    private void pairing(Store s) {
+    private void connectionForm(Store s) {
         content();
         pad(text(body, "QuotaPace", 31, TEXT), 0, 22);
         note(body, "连接你的额度服务，查看周用量、配速和下一次重置。");
-        heading("首次连接");
+        heading("连接服务器");
         LinearLayout form = card();
-        text(form, "服务地址", 15, TEXT);
+        text(form, "服务器地址", 15, TEXT);
         address = input(form, "https://", InputType.TYPE_TEXT_VARIATION_URI);
-        text(form, "一次性配对码", 15, TEXT);
-        invite = input(form, "16 位字母和数字，可带短横线", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        pairStatus = text(form, s.message, 14, RED);
-        submit = button(form, "配对并同步", () -> {
-            String base, code;
+        text(form, "服务器 Token", 15, TEXT);
+        tokenField = input(form, "请输入服务器 Token", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        tokenField.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_DONE);
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            tokenField.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        connectionStatus = text(form, s.message, 14, RED);
+        submit = button(form, "连接并同步", () -> {
+            String base, token;
             try { base = Api.base(address.getText().toString()); }
             catch (IllegalArgumentException e) { address.setError("请输入完整 HTTPS 地址，不含账号、查询或片段"); return; }
-            try { code = Api.code(invite.getText().toString()); }
-            catch (IllegalArgumentException e) { invite.setError("配对码应为 16 位字母和数字"); return; }
-            invite.setText("");
-            Sync.pair(this, base, code);
+            try { token = Api.serverToken(tokenField.getText().toString()); }
+            catch (IllegalArgumentException e) {
+                tokenField.setError("请输入 1 至 256 个可见 ASCII 字符，中间不能有空格");
+                return;
+            }
+            tokenField.setText("");
+            Sync.connect(this, base, token);
             render(true);
         });
         primary(submit);
-        note(body, "请核对地址后再提交。配对码仅用于本次连接，设备权限可在设置中查看。");
+        note(body, "请先核对服务器地址。服务器 Token 区分大小写，可重复使用。本机仅保存服务器签发的设备凭据。");
     }
 
     private void overview(Store s) {
@@ -351,7 +359,7 @@ public final class MainActivity extends Screen {
                     + " · 检查 " + Quota.when(p.checkedAt));
         }
         Button forget = button(body, "断开并清除本机数据", () -> new AlertDialog.Builder(this)
-                .setTitle("断开连接？").setMessage("将清除本机凭据和缓存。重新连接或更换服务需要新的配对码。")
+                .setTitle("断开连接？").setMessage("将清除本机凭据和缓存。重新连接时，请输入服务器地址和服务器 Token。")
                 .setNegativeButton("取消", null).setPositiveButton("断开", (d, w) -> {
                     tab = 0;
                     pool = "";

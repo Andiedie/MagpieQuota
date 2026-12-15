@@ -29,12 +29,12 @@ struct QuotaEntry: TimelineEntry {
     let date: Date
     let configuration: QuotaConfiguration
     let snapshot: Snapshot?
-    let paired: Bool
+    let connected: Bool
 }
 
 struct QuotaTimeline: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> QuotaEntry {
-        QuotaEntry(date: .now, configuration: QuotaConfiguration(), snapshot: nil, paired: false)
+        QuotaEntry(date: .now, configuration: QuotaConfiguration(), snapshot: nil, connected: false)
     }
 
     func snapshot(for configuration: QuotaConfiguration, in context: Context) async -> QuotaEntry {
@@ -43,7 +43,7 @@ struct QuotaTimeline: AppIntentTimelineProvider {
 
     private func entry(_ configuration: QuotaConfiguration, at date: Date) -> QuotaEntry {
         let store = SharedStore.live
-        return QuotaEntry(date: date, configuration: configuration, snapshot: store.snapshot(), paired: (try? store.session()) != nil)
+        return QuotaEntry(date: date, configuration: configuration, snapshot: store.snapshot(), connected: (try? store.session()) != nil)
     }
 
     func timeline(for configuration: QuotaConfiguration, in context: Context) async -> Timeline<QuotaEntry> {
@@ -52,7 +52,7 @@ struct QuotaTimeline: AppIntentTimelineProvider {
         let now = Date()
         let first = entry(configuration, at: now)
         let changes = first.snapshot?.summary.transitions(from: now) ?? []
-        let future = changes.map { QuotaEntry(date: $0, configuration: configuration, snapshot: first.snapshot, paired: first.paired) }
+        let future = changes.map { QuotaEntry(date: $0, configuration: configuration, snapshot: first.snapshot, connected: first.connected) }
         let due = now.addingTimeInterval(30 * 60)
         let reset = first.snapshot?.summary.pools.compactMap(\.nextResetAt).filter { $0 > now }.min()
         return Timeline(entries: [first] + future, policy: .after(min(due, reset ?? due)))
@@ -118,7 +118,7 @@ struct QuotaWidgetView: View {
         VStack(spacing: 5) {
             Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(.teal)
             Text("QuotaPace").font(.headline)
-            if !entry.paired { Text("轻点连接服务") }
+            if !entry.connected { Text("轻点用 Token 连接") }
             else if fixed != nil && entry.snapshot != nil { Text("请长按重新选择供应商") }
             else { Text("暂无读数，轻点查看") }
         }.font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

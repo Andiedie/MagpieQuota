@@ -27,6 +27,18 @@ WEB_COOKIE = "__Host-qp"
 WEB_LIFETIME = 180 * 86400
 
 
+def read_server_token(path):
+    value = os.environ.get("QUOTAPACE_TOKEN")
+    if value is None:
+        try:
+            value = path.read_text(encoding="utf-8").removesuffix("\n")
+        except FileNotFoundError:
+            return None
+    if not re.fullmatch(r"[!-~]{1,256}", value):
+        raise ValueError("Invalid QuotaPace token configuration")
+    return digest(value)
+
+
 def encoded(obj):
     return json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
 
@@ -52,7 +64,8 @@ def load(path):
 
 
 class Store:
-    def __init__(self, folder):
+    def __init__(self, folder, *, server_token_hash=None):
+        self.server_token_hash = server_token_hash
         self.path = folder
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.auth = folder / "access.json"
@@ -67,20 +80,39 @@ class Store:
             fcntl.flock(fp, fcntl.LOCK_EX)
             yield
 
+    def apply_token(self):
+        # Only the HTTP service owns rotation. Collectors and CLI commands also open this store.
+        with self.lock("devices"):
+            data = load(self.auth)
+            if data.get("serverTokenHash") == self.server_token_hash:
+                return
+            data["devices"] = {k: v for k, v in data["devices"].items() if not v.get("shared")}
+            data["serverTokenHash"] = self.server_token_hash
+            save(self.auth, data)
+
     def invite(self, scopes):
         code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(16))
         now = int(time.time())
         with self.lock("devices"):
             data = load(self.auth)
-            data["devices"] = {
-                key: d
-                for key, d in data["devices"].items()
-                if "webUntil" not in d or d["webUntil"] > now
-            }
             data["invites"] = {k: v for k, v in data["invites"].items() if v["until"] > now}
             data["invites"][digest(code)] = {"until": now + 600, "scopes": scopes}
             save(self.auth, data)
         return "-".join(code[i : i + 4] for i in range(0, 16, 4))
+
+    def connect(self, value, device, *, browser=False):
+        if not isinstance(value, str) or not self.server_token_hash:
+            return None
+        if not re.fullmatch(r"[!-~]{1,256}", value) or not secrets.compare_digest(
+            self.server_token_hash, digest(value)
+        ):
+            return None
+        if not isinstance(device, str) or not re.fullmatch(r"[\w .-]{1,48}", device):
+            return None
+        with self.lock("devices"):
+            return self.issue(
+                load(self.auth), device, ["summary", "detail", "wallet"], browser, shared=True
+            )
 
     def pair(self, code, device, *, browser=False):
         if not isinstance(code, str) or not isinstance(device, str):
@@ -93,23 +125,32 @@ class Store:
             invite = data["invites"].pop(digest(code), None)
             if not invite or invite["until"] <= time.time():
                 return None
-            token = secrets.token_urlsafe(32)
-            record = {
-                "id": secrets.token_hex(6),
-                "label": device,
-                "created": iso(time.time()),
-                "scopes": invite["scopes"],
-            }
-            if browser:
-                record["webUntil"] = int(time.time()) + WEB_LIFETIME
-            data["devices"][digest(token)] = record
-            save(self.auth, data)
-            return {
-                "serviceId": data["serviceId"],
-                "token": token,
-                "scopes": record["scopes"],
-                "deviceId": record["id"],
-            }
+            return self.issue(data, device, invite["scopes"], browser)
+
+    def issue(self, data, device, scopes, browser, *, shared=False):
+        now = int(time.time())
+        data["devices"] = {
+            key: d for key, d in data["devices"].items() if "webUntil" not in d or d["webUntil"] > now
+        }
+        token = secrets.token_urlsafe(32)
+        record = {
+            "id": secrets.token_hex(6),
+            "label": device,
+            "created": iso(now),
+            "scopes": scopes,
+        }
+        if shared:
+            record["shared"] = True
+        if browser:
+            record["webUntil"] = now + WEB_LIFETIME
+        data["devices"][digest(token)] = record
+        save(self.auth, data)
+        return {
+            "serviceId": data["serviceId"],
+            "token": token,
+            "scopes": record["scopes"],
+            "deviceId": record["id"],
+        }
 
     def devices(self):
         now = time.time()
@@ -208,6 +249,7 @@ def collect(store, force=False):
 
 
 class Handler(BaseHTTPRequestHandler):
+    server: "LocalServer"
     server_version = "QuotaPace"
     sys_version = ""
 
@@ -271,9 +313,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"disconnected": True}, cookie="")
             if device:
                 return self.send_json(409, {"error": "already_paired"})
-        pair = self.server.store.pair(payload.get("code"), payload.get("device"), browser=browser)
+        if "token" in payload:
+            pair = self.server.store.connect(
+                payload["token"], payload.get("device", "Web" if browser else "Client"), browser=browser
+            )
+        else:
+            pair = self.server.store.pair(payload.get("code"), payload.get("device"), browser=browser)
         if not pair:
-            return self.send_json(401, {"error": "invalid_invitation"})
+            return self.send_json(401, {"error": "invalid_credentials"})
         cookie = pair.pop("token") if browser else None
         self.send_json(200, pair, cookie=cookie)
 
@@ -322,6 +369,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class LocalServer(ThreadingHTTPServer):
+    store: Store
     slots = threading.BoundedSemaphore(24)
 
     def process_request(self, request, address):
@@ -340,6 +388,11 @@ class LocalServer(ThreadingHTTPServer):
 
 def server(store, port):
     api = LocalServer(("127.0.0.1", port), Handler)
+    try:
+        store.apply_token()
+    except Exception:
+        api.server_close()
+        raise
     api.store = store
     return api
 
@@ -359,6 +412,10 @@ def main():
     args = parser.parse_args()
     store = Store(BASE)
     if args.cmd == "serve":
+        try:
+            store.server_token_hash = read_server_token(CONFIG / "quotapace/token")
+        except (ValueError, OSError):
+            raise SystemExit("Check QUOTAPACE_TOKEN or the QuotaPace token file") from None
         with server(store, args.port) as api:
             api.serve_forever()
     elif args.cmd == "collect":

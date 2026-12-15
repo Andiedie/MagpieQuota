@@ -1,15 +1,16 @@
 import Foundation
 
 enum ServiceError: Error, LocalizedError {
-    case address, invitation, expired, forbidden, unavailable, incompatible, storage
+    case address, invalidToken, rejectedToken, expired, forbidden, unavailable, incompatible, storage
 
     var errorDescription: String? {
         switch self {
-        case .address: return "请输入完整的 HTTPS 服务地址，去掉账户、查询参数和片段。"
-        case .invitation: return "请检查 16 位配对码。若已过期，请重新生成。"
-        case .expired: return "设备授权已失效，请重新配对。"
+        case .address: return "请输入完整的 HTTPS 服务器地址，去掉账号、查询参数和片段。"
+        case .invalidToken: return "Token 需包含 1 至 256 个可见 ASCII 字符，不能含空格。"
+        case .rejectedToken: return "服务器拒绝连接，请核对服务器地址和 Token。Token 区分大小写。"
+        case .expired: return "设备凭证已失效，请使用服务器地址和 Token 重新连接。"
         case .forbidden: return "此设备无权查看这项数据。"
-        case .unavailable: return "暂时无法连接服务，请检查网络和地址后重试。"
+        case .unavailable: return "暂时无法连接服务器，请检查网络和服务器地址后重试。"
         case .incompatible: return "服务数据格式不兼容。"
         case .storage: return "无法读取共享存储，请解锁设备并检查签名与共享权限。"
         }
@@ -27,11 +28,11 @@ enum Endpoint {
         return url
     }
 
-    static func invitation(_ value: String) throws -> String {
-        let code = value.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "-" }
-        guard code.utf8.count == 16, code.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
-        else { throw ServiceError.invitation }
-        return code
+    private static func sharedToken(_ value: String) throws -> String {
+        let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...256).contains(token.utf8.count), token.utf8.allSatisfy({ (33...126).contains($0) })
+        else { throw ServiceError.invalidToken }
+        return token
     }
 
     func request(_ base: URL, token: String?) throws -> URLRequest {
@@ -45,9 +46,9 @@ enum Endpoint {
         let checked = try Self.base(base.absoluteString)
         var request = URLRequest(url: checked.appendingPathComponent("v1/" + path), timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if case .pair(let code) = self {
+        if case .pair(let input) = self {
             request.httpMethod = "POST"
-            request.httpBody = try JSONEncoder().encode(["code": Self.invitation(code), "device": "iPad"])
+            request.httpBody = try JSONEncoder().encode(["token": Self.sharedToken(input), "device": "iPad"])
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         } else {
             guard let token, !token.isEmpty, !token.contains(where: { $0.isWhitespace }) else { throw ServiceError.expired }

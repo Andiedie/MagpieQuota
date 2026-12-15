@@ -1,4 +1,5 @@
 import json
+import secrets
 import tempfile
 import threading
 import time
@@ -7,6 +8,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
 
+import service
 from service import Store, collect, merge, server
 
 
@@ -35,6 +37,25 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(res.status, status, body[:120])
         self.assertIn("no-store", res.getheader("Cache-Control"))
         return json.loads(body)
+
+    def test_token_connections(self):
+        value = "aB-+_=" + secrets.token_urlsafe(32)
+        self.store.server_token_hash = service.digest(value)
+        post = {"token": value, "device": "Android"}
+        self.req("/v1/pair", data={**post, "token": value.swapcase()}, status=401)
+        self.req("/v1/pair", data={**post, "token": value.replace("-", "")}, status=401)
+        self.req("/v1/pair", data={**post, "token": None}, status=401)
+        first = self.req("/v1/pair", data=post)
+        second = self.req("/v1/pair", data={"token": value})
+        self.assertNotEqual(first["token"], second["token"])
+        self.assertNotIn(value, self.store.auth.read_text())
+        self.assertEqual(first["scopes"], ["summary", "detail", "wallet"])
+        self.assertNotIn(value, json.dumps(first))
+        self.req("/v1/mac", first["token"])
+        self.req("/v1/pools/codex", second["token"])
+        self.store.revoke(first["deviceId"])
+        self.req(token=first["token"], status=401)
+        self.req(token=second["token"])
 
     def test_auth(self):
         self.req(status=401)

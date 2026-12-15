@@ -1,5 +1,6 @@
 package fun.ssoo.quotapace;
 
+import com.google.gson.JsonObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -8,12 +9,13 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 final class Api {
     static final class Session {
-        String base, token, serviceId;
+        String base, token, serviceId, deviceId;
         List<String> scopes;
         boolean has(String name) { return scopes != null && scopes.contains(name); }
     }
@@ -46,18 +48,23 @@ final class Api {
         return uri.toASCIIString().replaceAll("/+$", "");
     }
 
-    static String code(String input) {
-        String code = input.trim().replace("-", "").toUpperCase(Locale.ROOT);
-        if (!code.matches("[A-Z0-9]{16}")) throw new IllegalArgumentException();
-        return code;
+    private static final Pattern SERVER_TOKEN = Pattern.compile("[\\s\\p{Z}]*([!-~]{1,256})[\\s\\p{Z}]*");
+
+    static String serverToken(String input) {
+        Matcher match = SERVER_TOKEN.matcher(input);
+        if (!match.matches()) throw new IllegalArgumentException();
+        return match.group(1);
     }
 
-    Session pair(String address, String invitation) throws IOException {
+    Session pair(String address, String input) throws IOException {
         String origin = base(address);
-        String body = "{\"code\":\"" + code(invitation) + "\",\"device\":\"Android\"}";
-        String result = request(origin, "pair", null, body);
+        String token = serverToken(input);
+        JsonObject body = new JsonObject();
+        body.addProperty("token", token);
+        body.addProperty("device", "Android");
+        String result = request(origin, "pair", null, Quota.JSON.toJson(body));
         Session s = Quota.JSON.fromJson(result, Session.class);
-        if (s == null || s.serviceId == null || s.serviceId.isEmpty() || s.token == null
+        if (s == null || s.serviceId == null || s.serviceId.isEmpty() || s.token == null || token.equals(s.token)
                 || !s.token.matches("[!-~]+") || s.scopes == null) throw new IOException();
         s.base = origin;
         return s;

@@ -12,7 +12,7 @@
 | iPad 和小组件 | 在 `iPad/` 运行 `xcodebuild -project QuotaPace.xcodeproj -scheme QuotaPace -destination 'generic/platform=iOS Simulator' build` |
 | macOS | 在仓库根目录运行 `sh scripts/check.sh` |
 
-服务端或客户端更改接口时，核对各客户端的字段、空值和日期解析。测试使用临时配对和合成数据，提交前排除真实服务地址、配对码、设备令牌及私有快照。
+服务端或客户端更改接口时，核对各客户端的字段、空值和日期解析。测试使用临时 Token 和合成数据。提交前排除真实服务地址、服务器 Token、设备凭据及私有快照。
 
 ## macOS 本地验证
 

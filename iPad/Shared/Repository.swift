@@ -11,8 +11,8 @@ actor Repository {
         self.client = client
     }
 
-    func pair(address: String, code: String) async throws -> Session {
-        let session = try await client.pair(address: address, code: code)
+    func connect(address: String, token: String) async throws -> Session {
+        let session = try await client.connect(address: address, token: token)
         try store.replace(with: session)
         return session
     }

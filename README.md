@@ -23,13 +23,13 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 <p align="center"><em>These screenshots show the earlier macOS 1.4.1 client with sample data.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and create a separate invitation for each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac.
+**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac.
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. If you stop using Claude now, the next reset brings the total back to **75%**.
 
 ## Install
 
-The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or a paired QuotaPace server.
+The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
 
 - **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/latest)** · The legacy macOS release is **v1.2.1**. Download the `arm64.zip` and its `.sha256` file. In the download folder, run `shasum -a 256 -c MagpieQuota-*.zip.sha256`. After you see `OK`, unzip the app, move it to Applications and open it.
 - **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
@@ -45,7 +45,7 @@ The download uses an ad hoc signature and hasn’t been notarized by Apple. If m
 
 ## First run
 
-**Using a server** · Enter the HTTPS base URL without `/v1` and use a separate invitation for each device. On the Mac, select **设置 → 来源 → 连接 QuotaPace Server…** with an invitation that includes account details. This pauses local collection. Choose **断开并返回本机** to resume your previous sources. On iPad and Android, pair in the app before adding a home screen widget.
+**Using a server** · Enter the HTTPS base URL without `/v1` and the server token. The web app fills in its own address. On the Mac, select **设置 → 来源 → 连接 QuotaPace Server…** and enter both values. This pauses local collection. Choose **断开并返回本机** to resume your previous sources. On iPad and Android, connect in the app before adding a home screen widget.
 
 **Reading Magpie directly on a Mac**
 
@@ -105,7 +105,7 @@ In **设置 → 刷新** (Settings → Refresh), enable **读数过旧时主动�
 
 ## Recent changes
 
-QuotaPace adds server pairing and home screen widgets for iPad and Android in the development build. The older downloadable Mac release supports local mode only. The [changelog](CHANGELOG.md) also covers account plans and weekly quota multipliers added in the 1.5 series.
+QuotaPace adds token sign-in and home screen widgets for iPad and Android in the development build. The older downloadable Mac release supports local mode only. The [changelog](CHANGELOG.md) also covers account plans and weekly quota multipliers added in the 1.5 series.
 
 | Version on `main` | What changed |
 | --- | --- |

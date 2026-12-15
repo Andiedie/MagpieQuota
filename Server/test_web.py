@@ -1,4 +1,5 @@
 import json
+import secrets
 import tempfile
 import threading
 import time
@@ -6,7 +7,7 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from service import Store, load, save, server
+from service import Store, digest, load, save, server
 
 
 class WebTest(unittest.TestCase):
@@ -98,6 +99,39 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.store.permissions("Bearer " + native["token"]), {"summary"})
         self.assertEqual(self.store.devices()[0]["id"], native["deviceId"])
         self.assertEqual(len(self.store.devices()), 1)
+
+    def test_token_sign_in(self):
+        value = secrets.token_urlsafe(32)
+        post = {"token": value}
+        self.request("/web/pair", post, 401)
+        self.store.server_token_hash = digest(value)
+        self.request("/web/pair", post, 403, "https://other.example")
+        self.assertFalse(self.store.devices())
+        first, cookie = self.request("/web/pair", post)
+        self.assertNotIn("token", first)
+        self.assertNotIn(value, cookie)
+        for flag in ("HttpOnly", "Secure", "SameSite=Strict"):
+            self.assertIn(flag, cookie)
+        self.cookie = cookie.split(";", 1)[0]
+        data, _ = self.request("/web/data")
+        self.assertIn("wallet", first["scopes"])
+        self.assertEqual(len(data["details"]), 3)
+        self.request("/web/logout", {"deviceId": first["deviceId"]})
+        self.request("/web/data", status=401)
+        second, _ = self.request("/web/pair", post)
+        self.assertNotEqual(first["deviceId"], second["deviceId"])
+
+    def test_token_login_cleans_expired_cookies(self):
+        value = secrets.token_urlsafe(32)
+        self.store.server_token_hash = digest(value)
+        post = {"token": value}
+        self.request("/web/pair", post)
+        auth = load(self.store.auth)
+        for device in auth["devices"].values():
+            device["webUntil"] = 1
+        save(self.store.auth, auth)
+        self.request("/web/pair", post)
+        self.assertEqual(len(load(self.store.auth)["devices"]), 1)
 
     def test_browser_session(self):
         self.request("/web/data", status=401)

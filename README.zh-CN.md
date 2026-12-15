@@ -23,13 +23,13 @@
 
 <p align="center"><em>截图来自改名前的 macOS 1.4.1，账号和额度均为示例。</em></p>
 
-**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，再为每台设备生成单独的配对邀请。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。
+**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。
 
 **Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。如果接下来不再使用 Claude，明天第一个账号重置后，合计剩余额度会回到 **75%**。
 
 ## 安装
 
-Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或配对自己的 QuotaPace 服务。
+Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
 
 - **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/latest)** · 旧版安装包为 **v1.2.1**。下载以 `arm64.zip` 结尾的压缩包和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c MagpieQuota-*.zip.sha256`，确认显示 `OK` 后解压，将应用移到「应用程序」并打开。
 - **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
@@ -45,7 +45,7 @@ open build/QuotaPace.app
 
 ## 首次使用
 
-**使用服务器**　每台设备用一份配对码。填写 HTTPS 根地址，保留域名，去掉末尾的 `/v1`。Mac 用户在「设置 → 来源」点「连接 QuotaPace Server…」，选择含明细权限的邀请。连接后暂停本机采集，点「断开并返回本机」可恢复原来的来源。iPad 和 Android 用户先在应用内完成配对，再从系统桌面添加小组件。
+**使用服务器**　填写 HTTPS 根地址和 Token。地址无需加 `/v1`，网页版会自动填入本站地址。Mac 用户在「设置 → 来源」点「连接 QuotaPace Server…」，填入地址和 Token。连接后暂停本机采集，点「断开并返回本机」可恢复原来的来源。iPad 和 Android 用户先在应用内连接服务器，再从系统桌面添加小组件。
 
 **在 Mac 上直接读取 Magpie**
 
@@ -105,7 +105,7 @@ open build/QuotaPace.app
 
 ## 最近更新
 
-开发中的 QuotaPace 版本新增服务器配对、iPad 和 Android 小组件。GitHub 的旧版下载只含 Mac 本地模式。1.5 系列还补充了账号套餐与周额度倍率，详情见[更新记录](CHANGELOG.md)。
+开发中的 QuotaPace 版本新增 Token 连接、iPad 和 Android 小组件。GitHub 的旧版下载只含 Mac 本地模式。1.5 系列还补充了账号套餐与周额度倍率，详情见[更新记录](CHANGELOG.md)。
 
 | 主分支版本 | 使用上的变化 |
 | --- | --- |

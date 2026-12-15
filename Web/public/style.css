@@ -43,16 +43,17 @@ button svg,.chevron {width:20px;height:20px;fill:none;stroke:currentColor;stroke
 .muted {color:var(--muted);font-size:14px} .pair-form p {margin-top:9px}
 label {display:block;font-weight:580;font-size:14px;margin:22px 0 8px}
 input {display:block;width:100%;border:1px solid var(--border);padding:12px 14px;border-radius:10px;background:var(--bg);height:49px;font-size:16px}
-#code,code {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace}
-#code {letter-spacing:1px;font-size:clamp(15px,2vw,18px);text-transform:uppercase}
-#code::placeholder {font-size:15px;color:var(--muted);opacity:.75}
+#token,code {font-family:ui-monospace,"SFMono-Regular",Consolas,monospace}
+#token {letter-spacing:1px}
+#token::placeholder {font-size:15px;color:var(--muted);opacity:.75}
 [role=alert]:not(:empty){color:var(--up);font-size:14px;margin-top:12px}
 .primary,.danger {border-radius:10px;min-height:48px;background:#08756c;color:white;font-weight:600;width:100%;margin-top:24px}
 .primary:hover {background:#095e59}
 .danger {color:var(--up);border:1px solid var(--border);background:none;margin-top:12px}
 .danger:hover {background:var(--hover)}
 .help {font-size:14px;color:var(--sub);margin-top:14px} .help summary {color:var(--accent);line-height:44px;font-weight:550}
-.help code {display:block;font-size:13px;padding:8px;border-radius:6px;margin-top:6px;background:var(--bg);overflow-wrap:anywhere}
+.help code {font-size:13px;overflow-wrap:anywhere}
+#pair-error a {color:var(--accent);overflow-wrap:anywhere}
 #board header {background:var(--panel);border-bottom:1px solid var(--border);padding-top:env(safe-area-inset-top)}
 .frame {width:min(1184px,93%);margin:auto} .toolbar {min-height:72px;gap:4px}
 #last-sync {margin-left:auto;font-size:13px;color:var(--sub);padding-right:9px}
@@ -73,10 +74,10 @@ footer {font-size:13px;color:var(--muted);margin:16px 0 24px}
   #pair {padding:18px 14px} .pair-box {width:min(460px,calc(100vw - 28px));grid-template-columns:100%;border-radius:19px}
   .cover {height:120px;padding:20px 24px;justify-content:center} .cover .brand{font-size:21px} .cover .brand img{width:36px;height:36px}
   .cover .quiet{font-size:13px;min-height:44px} .cover .quiet svg{width:17px} #waves{width:57%;height:130%;left:49%;top:-8%}
-  .pair-form {padding:26px 24px 16px} h1 {font-size:23px} #code {font-size:16px}
+  .pair-form {padding:26px 24px 16px} h1 {font-size:23px}
   .toolbar {min-height:62px;gap:0}.brand {font-size:18px;gap:7px} .brand img{width:29px;height:29px}
   #last-sync{font-size:12px;padding-right:1px}.heading{margin:18px 0 14px}.seg button{padding:0 14px;min-height:40px}
 }
-@media (max-width:380px){.pair-form,dialog {padding:20px 16px 14px} #last-sync{font-size:11px} #last-sync:not(:empty):before{display:none} .toolbar .brand{font-size:16px}.toolbar .brand img{width:24px;height:24px} .seg button{padding:0 10px} #code{letter-spacing:0} .cover{padding:14px 16px}}
+@media (max-width:380px){.pair-form,dialog {padding:20px 16px 14px} #last-sync{font-size:11px} #last-sync:not(:empty):before{display:none} .toolbar .brand{font-size:16px}.toolbar .brand img{width:24px;height:24px} .seg button{padding:0 10px}  #token{letter-spacing:0} .cover{padding:14px 16px}}
 @media (pointer:coarse){.seg button{min-height:44px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

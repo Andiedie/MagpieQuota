@@ -106,7 +106,7 @@ public final class QuotaWidget extends AppWidgetProvider {
         boolean empty = s.summary == null || s.summary.pools.isEmpty();
         Quota.Pool target = empty ? null : fixed.isEmpty() ? s.summary.pools.get(0) : s.summary.pool(fixed);
         if (target == null) {
-            String hint = s.session == null ? "点按配对" : !empty ? "重新选择" :
+            String hint = s.session == null ? "点按连接" : !empty ? "重新选择" :
                     !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
             root.setTextViewText(R.id.title, hint);
             if (!empty) {

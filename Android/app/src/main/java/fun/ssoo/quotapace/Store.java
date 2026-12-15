@@ -118,7 +118,7 @@ final class Store {
                 offline = false;
                 denied.clear();
                 failed.clear();
-                message = "设备授权已失效，请重新配对";
+                message = "设备授权已失效，请重新连接";
             } else if (ex.status == 403) {
                 denied.add(path);
                 failed.remove(path);

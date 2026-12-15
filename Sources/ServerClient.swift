@@ -58,25 +58,28 @@ final class ServerClient {
         !value.isEmpty && value.utf8.allSatisfy { (33...126).contains($0) }
     }
 
-    func pair(address: String, code: String) async throws -> Pairing {
+    func pair(address: String, token: String) async throws -> Pairing {
         struct Reply: Decodable {
             let token, serviceId: String
             let scopes: [String]
         }
         let base = try Self.base(address)
-        let clean = code.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "-", with: "")
-        guard clean.utf8.count == 16, clean.utf8.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) })
-        else { throw ReadError("邀请码应为 16 位大写英文字母或数字，可含连字符。") }
-        let body = try JSONEncoder().encode(["code": clean, "device": "macOS"])
+        let clean = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.utf8.count <= 256, Self.validToken(clean) else {
+            throw ReadError("Token 需为 1–256 个可见 ASCII 字符，不能包含空格。")
+        }
+        let body = try JSONEncoder().encode(["token": clean, "device": "macOS"])
         let reply: Reply = try await request(base, body: body)
-        guard Self.validToken(reply.token), !reply.serviceId.isEmpty else { throw ReadError("配对响应格式无效。") }
+        guard Self.validToken(reply.token), reply.token != clean, !reply.serviceId.isEmpty else {
+            throw ReadError("服务器未返回有效的设备凭据。")
+        }
         let link = ServerLink(address: base, serviceId: reply.serviceId, scopes: reply.scopes, pairingID: UUID())
         return Pairing(link: link, token: reply.token)
     }
 
     func read(_ link: ServerLink, token: String) async throws -> Snapshot {
         let address = try Self.base(link.address)
-        guard address == link.address, Self.validToken(token) else { throw ReadError("连接信息无效，请重新配对。") }
+        guard address == link.address, Self.validToken(token) else { throw ReadError("连接信息无效，请重新连接。") }
         let snapshot: Snapshot = try await request(address, token: token)
         guard snapshot.groups.allSatisfy({ $0.key == $0.value.id && $0.value.source == "local" }) else {
             throw ReadError("服务器额度分组格式无效。")
@@ -86,7 +89,7 @@ final class ServerClient {
 
     func collect(_ link: ServerLink, keys: ServerKeys, previous: Snapshot) async -> Outcome {
         do {
-            guard let token = keys.load(link.keyID) else { throw AccessError("无法读取钥匙串，请解锁或重新配对。") }
+            guard let token = keys.load(link.keyID) else { throw AccessError("无法读取钥匙串，请解锁或重新连接。") }
             try Task.checkCancellation()
             let snapshot = try await read(link, token: token)
             return Outcome(snapshot: snapshot, serverMessage: snapshot.errors["local"] ?? "已同步服务器读数")
@@ -123,8 +126,8 @@ final class ServerClient {
         switch http.statusCode {
         case 200..<300: break
         case 300..<400: throw ReadError("不接受重定向，请使用服务器的最终 HTTPS 地址。")
-        case 400 where pairing, 401 where pairing, 410 where pairing: throw ReadError("邀请码无效、已使用或已过期。")
-        case 401: throw AccessError("设备授权已撤销，请在「来源」中重新配对。")
+        case 400 where pairing, 401 where pairing, 410 where pairing: throw ReadError("Token 无效，请核对服务器地址和 Token。")
+        case 401: throw AccessError("设备授权已撤销，请在「来源」中重新连接。")
         case 403: throw AccessError("权限不足，请联系管理员检查设备权限。")
         case 429: throw ReadError("请求过于频繁，请稍后重试。")
         default: throw ReadError("服务器返回 HTTP \(http.statusCode)。")

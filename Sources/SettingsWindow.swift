@@ -78,7 +78,7 @@ final class SettingsWindow: NSWindowController {
     private let connect: @MainActor (String, String) async throws -> Void
     private let disconnect: @MainActor () throws -> Void
     private var pairingTask: Task<Void, Never>?
-    private weak var invitation: NSSecureTextField?
+    private weak var sharedTokenField: NSSecureTextField?
     private weak var submitPairing: TapButton?
     private weak var loginToggle: Toggle?
     private weak var loginApproval: TapButton?
@@ -149,7 +149,7 @@ final class SettingsWindow: NSWindowController {
         self.prefs = prefs
         snapshot = snap
         searching = busy
-        if invitation == nil && window?.attachedSheet == nil { render(page) }
+        if sharedTokenField == nil && window?.attachedSheet == nil { render(page) }
     }
     private func change(_ adjust: (inout Preferences) -> Void) {
         adjust(&prefs)
@@ -186,29 +186,30 @@ final class SettingsWindow: NSWindowController {
     func cancelPairing() {
         pairingTask?.cancel()
         pairingTask = nil
-        invitation?.stringValue = ""
-        invitation = nil
+        sharedTokenField?.stringValue = ""
+        sharedTokenField = nil
     }
     private func pairingForm() {
         let root = Surface(frame: NSRect(x: 0, y: 0, width: width, height: height))
         root.bg = .windowBackgroundColor
         window?.contentView = root
         root.text("连接 QuotaPace Server", 26, 26, 450, 19, .semibold)
-        root.text("配对后只读取服务器快照。本机来源会暂停，随时可以切回。", 26, 64, 454, 13)
-        root.text("服务器地址", 26, 112, 450, 13, .medium)
+        root.text("连接后只读取服务器快照。本机来源会暂停，随时可以切回。", 26, 64, 454, 13)
+        root.text("服务器 HTTPS 地址", 26, 112, 450, 13, .medium)
         let address = NSTextField(string: prefs.server?.address ?? "")
         address.placeholderString = "https://"
         address.setAccessibilityLabel("服务器 HTTPS 地址")
         address.frame = NSRect(x: 26, y: 138, width: 454, height: 26)
         address.cell?.isScrollable = true
         root.addSubview(address)
-        root.text("一次性邀请码", 26, 190, 450, 13, .medium)
-        let code = NSSecureTextField(frame: NSRect(x: 26, y: 216, width: 454, height: 26))
-        code.setAccessibilityLabel("一次性邀请码")
-        code.placeholderString = "16 位大写英文字母或数字，可含连字符"
-        root.addSubview(code)
-        invitation = code
-        root.text("只向此地址发送邀请码。设备令牌仅保存在本机钥匙串。", 26, 260, 454, 12, .regular, .secondaryLabelColor)
+        root.text("Token", 26, 190, 450, 13, .medium)
+        let tokenField = NSSecureTextField(frame: NSRect(x: 26, y: 216, width: 454, height: 26))
+        tokenField.setAccessibilityLabel("Token")
+        tokenField.placeholderString = "输入服务器 Token，区分大小写，请保留连字符"
+        tokenField.cell?.isScrollable = true
+        root.addSubview(tokenField)
+        sharedTokenField = tokenField
+        root.text("只向上方地址发送 Token。本机不保存 Token，钥匙串仅保存设备凭据。", 26, 260, 454, 12, .regular, .secondaryLabelColor)
         let status = root.text("", 26, 309, 454, 13, .regular, .systemRed)
         status.maximumNumberOfLines = 3
         status.lineBreakMode = .byWordWrapping
@@ -217,38 +218,38 @@ final class SettingsWindow: NSWindowController {
             self?.cancelPairing()
             self?.render(1)
         }.keyEquivalent = "\u{1b}"
-        let submit = root.button(345, 411, 142, "配对并连接", blue: true, h: 32) { [weak self] in
+        let submit = root.button(345, 411, 142, "连接", blue: true, h: 32) { [weak self] in
             guard let self, self.pairingTask == nil, let submit = self.submitPairing else { return }
-            let host = address.stringValue, value = code.stringValue
-            code.stringValue = ""
+            let host = address.stringValue, value = tokenField.stringValue
+            tokenField.stringValue = ""
             submit.isEnabled = false
             address.isEnabled = false
-            code.isEnabled = false
+            tokenField.isEnabled = false
             status.textColor = .secondaryLabelColor
-            status.stringValue = "正在配对…"
+            status.stringValue = "正在连接…"
             let connect = self.connect
             self.pairingTask = Task { @MainActor [weak self] in
                 do {
                     try await connect(host, value)
                     guard !Task.isCancelled, let self else { return }
                     self.pairingTask = nil
-                    self.invitation = nil
+                    self.sharedTokenField = nil
                     self.render(1)
                 } catch {
                     guard !Task.isCancelled, let self else { return }
                     self.pairingTask = nil
                     submit.isEnabled = true
                     address.isEnabled = true
-                    code.isEnabled = true
+                    tokenField.isEnabled = true
                     status.textColor = .systemRed
                     status.stringValue = error.localizedDescription
-                    self.window?.makeFirstResponder(code)
+                    self.window?.makeFirstResponder(tokenField)
                 }
             }
         }
         submit.keyEquivalent = "\r"
         submitPairing = submit
-        window?.makeFirstResponder(address.stringValue.isEmpty ? address : code)
+        window?.makeFirstResponder(address.stringValue.isEmpty ? address : tokenField)
     }
     private func serverDetails(_ root: Surface, _ list: Surface, _ link: ServerLink) {
         root.text("QuotaPace Server · 只读", 22, 64, 290, 15, .semibold)
@@ -262,8 +263,8 @@ final class SettingsWindow: NSWindowController {
         list.line(82, 16)
         list.text("Claude、Codex、Gemini", 18, 101, 430, 13, .medium)
         list.text("只读取服务器快照，不会向供应商发起刷新。本机来源已暂停。", 18, 130, 435, 12, .regular, .secondaryLabelColor)
-        list.text("断开会移除本机令牌。再次连接需要新邀请码。", 18, 160, 430, 12, .regular, .secondaryLabelColor)
-        list.button(14, 202, 128, "重新配对…", blue: true) { [weak self] in self?.pairingForm() }
+        list.text("断开会移除本机的设备凭据。再次连接可使用同一 Token。", 18, 160, 430, 12, .regular, .secondaryLabelColor)
+        list.button(14, 202, 128, "重新连接…", blue: true) { [weak self] in self?.pairingForm() }
         list.button(290, 202, 164, "断开并返回本机") { [weak self] in
             guard let self else { return }
             do { try self.disconnect() }

@@ -51,15 +51,23 @@ struct Checks {
         for invalid in ["http://example.invalid", "https://name@example.invalid", "https://example.invalid/?key=value", "https://example.invalid/#fragment"] {
             precondition((try? Endpoint.base(invalid)) == nil)
         }
-        let pair = try Endpoint.pair("0123-ABCD-4567-EFGH").request(base, token: nil)
         precondition(Route.pool(.codex).url.absoluteString == "quotapace://pool/codex")
-        precondition(pair.url!.path == "/prefix/v1/pair")
-        for invalid in ["0123", "123456781234567!", "abcdefghijklmnop", "123456789012345６"] {
-            precondition((try? Endpoint.pair(invalid).request(base, token: nil)) == nil)
+        let sharedToken = ["Test", "aB9_!"].joined(separator: "-")
+        let visibleASCII = String(decoding: 33...126, as: UTF8.self)
+        for token in [sharedToken, "!", visibleASCII, String(repeating: "~", count: 256)] {
+            let pair = try Endpoint.pair(" \t\(token)\r\n").request(base, token: nil)
+            precondition(pair.url?.absoluteString == "https://example.invalid/prefix/v1/pair")
+            precondition(pair.httpMethod == "POST" && pair.value(forHTTPHeaderField: "Authorization") == nil)
+            precondition(pair.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            let json = try JSONDecoder().decode([String: String].self, from: pair.httpBody!)
+            precondition(json == ["token": token, "device": "iPad"])
         }
-        let json = try JSONDecoder().decode([String:String].self, from: pair.httpBody!)
-        let canonical = ["0123", "ABCD", "4567", "EFGH"].joined()
-        precondition(json == ["code":canonical, "device":"iPad"] && pair.httpMethod == "POST")
+        for invalid in ["", " \t\n", "a b", "a\tb", "a\nb", "a\u{0}", "\u{7f}", "６", String(repeating: "a", count: 257)] {
+            do { _ = try Endpoint.pair(invalid).request(base, token: nil); preconditionFailure() }
+            catch let error as ServiceError {
+                precondition(error == .invalidToken && error.localizedDescription.contains("Token"))
+            }
+        }
         for resource in [Endpoint.summary,.forecast,.pool(.gemini)] {
             let req = try resource.request(base, token: "fixture")
             precondition(req.httpMethod == "GET" && req.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
@@ -68,9 +76,17 @@ struct Checks {
         let details = try Wire.decode(Details.self, Data(#"{"id":"codex","label":"Codex","accounts":[],"wallet":{"credits":0,"expiries":[null]}}"#.utf8))
         precondition(details.wallet?.credits == 0)
         print("PASS endpoint validation, request contract, nullable wallet")
-        let response = Data(#"{"token":"fixture","serviceId":"dev","scopes":["summary","detail"]}"#.utf8)
-        let session = try Client.session(base: base, response: response)
-        precondition(session.scopes.contains("summary"))
+        for status in [400, 401, 403] {
+            do { try Client.validate(status: status, pairing: true); preconditionFailure() }
+            catch let error as ServiceError {
+                precondition(error == .rejectedToken && error.localizedDescription.contains("Token"))
+            }
+        }
+        for status in [302, 404, 429, 503] {
+            do { try Client.validate(status: status, pairing: true); preconditionFailure() }
+            catch let error as ServiceError { precondition(error == .unavailable) }
+        }
+        precondition(ServiceError.expired.localizedDescription.contains("重新连接"))
         for (status, expected) in [(401, ServiceError.expired), (403, .forbidden), (302, .unavailable)] {
             do { try Client.validate(status: status, pairing: false); preconditionFailure() }
             catch let value as ServiceError { precondition(value == expected) }
@@ -79,14 +95,33 @@ struct Checks {
         precondition(forecast.upcoming(at: now).map(\.id) == [.claude,.codex])
         precondition(forecast.upcoming(at: now.addingTimeInterval(86400)).count == 1)
         precondition((try? Client.parseSummary(Data(raw.replacingOccurrences(of: "Version\":1", with: "Version\":2").utf8))) == nil)
-        print("PASS pairing response, HTTP failures, forecast and schema")
+        print("PASS connection errors, forecast and schema")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let store = SharedStore(directory: directory, vault: MemoryVault())
-        try store.replace(with: session)
+        let vault = MemoryVault()
+        let store = SharedStore(directory: directory, vault: vault)
+        let response = Data(#"{"token":"fixture","serviceId":"dev","scopes":["summary","detail"],"deviceId":"test-device"}"#.utf8)
+        let connection = Repository(store: store, client: Client { request in
+            let json = try JSONDecoder().decode([String: String].self, from: request.httpBody!)
+            precondition(json == ["token": sharedToken, "device": "iPad"])
+            return (response, 200)
+        })
+        let session = try await connection.connect(address: base.absoluteString, token: " \(sharedToken) ")
+        precondition(session.scopes.contains("summary") && session.token == "fixture" && session.serviceId == "dev")
+        precondition(vault.value?.token == session.token)
+        let saved = try JSONEncoder().encode(vault.value)
+        precondition(!String(decoding: saved, as: UTF8.self).contains(sharedToken))
+        let echo = Repository(store: store, client: Client { _ in (response, 200) })
+        do {
+            _ = try await echo.connect(address: base.absoluteString, token: " fixture ")
+            preconditionFailure("A shared token cannot serve as a device credential")
+        } catch let error as ServiceError { precondition(error == .incompatible) }
+        precondition(vault.value?.id == session.id)
+        print("PASS shared token exchange and device credential isolation")
         let counter = Counter()
         let repo = Repository(store: store, client: Client { request in
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture")
             await counter.increment()
             try await Task.sleep(nanoseconds: 30_000_000)
             return (Data(raw.utf8), 200)
@@ -97,7 +132,8 @@ struct Checks {
         let count = await counter.value
         precondition(count == 1 && store.snapshot()?.summary.revision == "a")
         let bytes = try Data(contentsOf: directory.appendingPathComponent("summary.json"))
-        precondition(!String(decoding: bytes, as: UTF8.self).contains(session.token))
+        let cache = String(decoding: bytes, as: UTF8.self)
+        precondition(!cache.contains(session.token) && !cache.contains(sharedToken))
         for status in [503,403,401] {
             let failing = Repository(store: store, client: Client { _ in (Data(), status) })
             do { _ = try await failing.sync(); preconditionFailure() } catch {}
@@ -106,14 +142,17 @@ struct Checks {
             else { precondition(store.snapshot() == nil) }
             precondition((current == nil) == (status == 401))
         }
-        let replacement = try Client.session(base: base, response: response)
+        // A session saved by the previous app version has no server-side device ID.
+        let legacy = #"{"id":"00000000-0000-4000-8000-000000000001","base":"https://example.invalid/prefix/","serviceId":"dev","token":"existing","scopes":["summary","detail"]}"#
+        let replacement = try JSONDecoder().decode(Session.self, from: Data(legacy.utf8))
         try store.replace(with: replacement)
         try store.revoke(session)
         let active = try store.session()
         precondition(active?.id == replacement.id)
-        print("PASS coalescing, private cache, offline, forbidden, revocation and re-pair race")
+        print("PASS coalescing, private cache, offline, forbidden, revocation and reconnect race")
         let granted = Repository(store: store, client: Client { request in
             precondition(request.url!.path == "/prefix/v1/pools/codex")
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer existing")
             return (Data(#"{"id":"codex","label":"Codex","accounts":[{"label":"A","plan":"Pro","windows":[{"period":"fable/7d","usedPct":50,"rawUsedPct":40,"capPct":80,"resetAt":null,"estimated":true}]}],"wallet":{"credits":42,"expiries":[]}}"#.utf8), 200)
         })
         let limited = try await granted.detail(.codex, session: replacement)
@@ -127,6 +166,6 @@ struct Checks {
         precondition(summary.displayPools(fixed: nil).first?.id == .claude)
         precondition(summary.earliest == p.observedAt)
         precondition(summary.transitions(from: now) == [p.nextResetAt!,p.delayedAt!])
-        print("PASS scoped detail, account windows and widget selection")
+        print("PASS existing session, scoped detail, account windows and widget selection")
     }
 }

@@ -61,7 +61,8 @@ function show(id) {
   for (const name of ['pair', 'loading', 'board']) $(name).hidden = name !== id;
   if (id === 'pair' && !$('waves').firstChild) drawLines();
 }
-$('device').value = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'Web iPad' : /iPhone/.test(navigator.userAgent) ? 'Web iPhone' : /Android/.test(navigator.userAgent) ? 'Web Android' : /Mac/.test(navigator.platform) ? 'Web Mac' : 'Web 浏览器';
+$('server').value = location.origin;
+const device = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'Web iPad' : /iPhone/.test(navigator.userAgent) ? 'Web iPhone' : /Android/.test(navigator.userAgent) ? 'Web Android' : /Mac/.test(navigator.platform) ? 'Web Mac' : 'Web 浏览器';
 
 async function request(path, body, controller = new AbortController()) {
   const deadline = setTimeout(() => controller.abort(), 18000);
@@ -82,7 +83,7 @@ function reset(message = '') {
   data = null; lastSync = null;
   for (const id of ['pools','accounts','forecast','device-info','notice','exit-error','last-sync']) $(id).replaceChildren();
   for (const dlg of all('dialog[open]')) dlg.close();
-  $('code').value = ''; $('pair-error').textContent = message;
+  $('token').value = ''; $('pair-error').textContent = message;
   $('refresh').disabled = false;
   show('pair');
 }
@@ -102,7 +103,7 @@ async function sync(paired = false) {
   } catch (error) {
     if (controller !== pending) return;
     if (error.status === 401) {
-      reset(paired ? '无法保留配对，请允许此网站使用 Cookie。' : data ? '此浏览器的授权已失效，请重新配对。' : '');
+      reset(paired ? '无法保持登录，请允许此网站使用 Cookie。' : data ? '此浏览器的授权已失效，请重新连接。' : '');
     } else if (data) {
       $('notice').textContent = '暂时无法同步，当前显示上次成功读取的额度。';
       $('last-sync').classList.add('off');
@@ -120,20 +121,34 @@ async function sync(paired = false) {
 $('pair-form').onsubmit = async event => {
   event.preventDefault();
   if ($('connect').dataset.retry) { location.reload(); return; }
-  const code = $('code').value.toUpperCase().replace(/[\s-]/g,'');
-  const device = $('device').value.trim();
   const fail = msg => { $('pair-error').textContent = msg; };
-  if (!/^[A-Z0-9]{16}$/.test(code)) return fail('请输入 16 位配对码，可以保留短横线。');
-  if (!/^[\p{L}\p{N}_ .-]{1,48}$/u.test(device)) return fail('设备名称可使用汉字、字母、数字、空格、点、短横线和下划线。');
+  const address = $('server').value.trim();
+  let url;
+  try { url = new URL(address); } catch {}
+  if (!url || !/^https:\/\/[^/\\?#@\s]+\/?$/i.test(address) || url.protocol !== 'https:' || url.username || url.password) {
+    return fail('请输入 HTTPS 服务器根地址，如 https://quota.example.com');
+  }
+  if (url.origin !== location.origin) {
+    // Each installation owns its login cookie. Never forward a secret between sites.
+    $('token').value = '';
+    const link = document.createElement('a');
+    link.href = url.origin + '/';
+    link.textContent = url.host;
+    link.rel = 'noreferrer';
+    $('pair-error').replaceChildren('请打开 ', link, ' 并在该站输入 Token。');
+    return;
+  }
+  const token = $('token').value.trim();
+  if (!/^[!-~]{1,256}$/.test(token)) return fail('请粘贴完整的 Token，检查是否含有空格。');
   fail(''); $('connect').disabled = true;
   try {
-    await request('pair', {code, device});
-    $('code').value = '';
+    $('token').value = '';
+    await request('pair', {token, device});
     await sync(true);
     channel?.postMessage('changed');
   } catch (error) {
     if (error.status === 409) await sync();
-    else fail(error.status === 401 ? '配对码无效、已使用或已过期，请重新生成。' : '配对未完成，请检查网络后重试。');
+    else fail(error.status === 401 ? 'Token 无效，请检查大小写或联系服务器管理员。' : '连接未完成，请检查网络后重试。');
   } finally { $('connect').disabled = false; }
 };
 $('settings').onclick = () => $('options').showModal();

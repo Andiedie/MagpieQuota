@@ -21,7 +21,7 @@ struct Forecast: Decodable {
     }
 }
 
-// Never forward the invitation or the bearer token on a redirect.
+// Never forward the shared token or the device credential on a redirect.
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -46,9 +46,9 @@ struct Client {
     }
 
     static func validate(status: Int, pairing: Bool) throws {
+        if pairing && [400, 401, 403].contains(status) { throw ServiceError.rejectedToken }
         switch status {
         case 200...299: return
-        case 400...499 where pairing && status != 429: throw ServiceError.invitation
         case 401: throw ServiceError.expired
         case 403: throw ServiceError.forbidden
         default: throw ServiceError.unavailable
@@ -74,11 +74,13 @@ struct Client {
         return value
     }
 
-    func pair(address: String, code: String) async throws -> Session {
+    func connect(address: String, token: String) async throws -> Session {
         let base = try Endpoint.base(address)
-        let (data, status) = try await transport(Endpoint.pair(code).request(base, token: nil))
+        let (data, status) = try await transport(Endpoint.pair(token).request(base, token: nil))
         try Self.validate(status: status, pairing: true)
-        return try Self.session(base: base, response: data)
+        let session = try Self.session(base: base, response: data)
+        guard session.token != token.trimmingCharacters(in: .whitespacesAndNewlines) else { throw ServiceError.incompatible }
+        return session
     }
 
     func get(_ resource: Endpoint, using session: Session) async throws -> Data {

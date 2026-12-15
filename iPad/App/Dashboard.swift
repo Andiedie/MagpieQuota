@@ -39,12 +39,12 @@ import WidgetKit
         } catch { reset(); message = ServiceError.storage.localizedDescription }
     }
 
-    func pair(address: String, code: String) async {
+    func connect(address: String, token: String) async {
         guard !busy else { return }
         busy = true
         message = nil
         do {
-            session = try await repo.pair(address: address, code: code)
+            session = try await repo.connect(address: address, token: token)
             showGuide = true
         } catch { message = explanation(error) }
         busy = false

@@ -9,7 +9,7 @@ import WidgetKit
         WindowGroup {
             Group {
                 if model.session == nil {
-                    PairingView(model: model)
+                    ConnectionView(model: model)
                 } else {
                     DashboardView(model: model)
                 }
@@ -28,12 +28,13 @@ import WidgetKit
     }
 }
 
-struct PairingView: View {
+struct ConnectionView: View {
     @ObservedObject var model: Dashboard
     @State private var address = ""
-    @State private var code = ""
+    @State private var token = ""
     @FocusState private var field: Field?
-    private enum Field { case address, code }
+    private enum Field { case address, token }
+    private var canConnect: Bool { !model.busy && !address.isEmpty && !token.isEmpty }
 
     var body: some View {
         ZStack {
@@ -45,30 +46,30 @@ struct PairingView: View {
                         .frame(width: 68, height: 68).background(.teal.gradient, in: RoundedRectangle(cornerRadius: 18))
                     VStack(alignment: .leading, spacing: 8) {
                         Text("连接 QuotaPace").font(.largeTitle.bold())
-                        Text("在管理端生成一次性配对码，在此查看每周额度、配速和重置时间。")
+                        Text("输入服务器地址和 Token，查看每周额度、配速和重置时间。")
                             .foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("服务地址").font(.headline)
-                        TextField("HTTPS 服务地址", text: $address).keyboardType(.URL)
+                        Text("服务器地址").font(.headline)
+                        TextField("HTTPS 服务器地址", text: $address).keyboardType(.URL)
                             .textInputAutocapitalization(.never).focused($field, equals: .address)
-                            .submitLabel(.next).onSubmit { field = .code }
+                            .submitLabel(.next).onSubmit { field = .token }
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("配对码").font(.headline)
-                        SecureField("16 位大写字母或数字，可含连字符", text: $code)
-                            .textInputAutocapitalization(.characters).focused($field, equals: .code)
-                            .onSubmit(connect)
+                        Text("Token").font(.headline)
+                        SecureField("输入 Token，区分大小写", text: $token).keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never).focused($field, equals: .token)
+                            .submitLabel(.go).onSubmit(connect)
                     }
                     if let message = model.message { Text(message).foregroundStyle(.red).font(.callout) }
                     Button(action: connect) {
                         HStack {
                             if model.busy { ProgressView() }
-                            Text(model.busy ? "正在连接…" : "配对并同步").bold()
+                            Text(model.busy ? "正在连接…" : "连接").bold()
                         }.frame(maxWidth: .infinity, minHeight: 32)
                     }
-                    .buttonStyle(.borderedProminent).disabled(model.busy || address.isEmpty || code.isEmpty)
-                    Label("请先核对服务地址。设备凭证保存在钥匙串中，仅用于读取授权数据。", systemImage: "lock.shield")
+                    .buttonStyle(.borderedProminent).disabled(!canConnect)
+                    Label("请先核对服务器地址。应用不会保存输入的 Token，只将服务器签发的设备凭证存入本机钥匙串。", systemImage: "lock.shield")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .textFieldStyle(.roundedBorder).autocorrectionDisabled().controlSize(.large)
@@ -81,9 +82,10 @@ struct PairingView: View {
     }
 
     private func connect() {
-        guard !model.busy else { return }
+        guard canConnect else { return }
         field = nil
-        Task { await model.pair(address: address, code: code) }
+        Task { [address, token] in await model.connect(address: address, token: token) }
+        token = ""
     }
 }
 
@@ -200,20 +202,20 @@ struct SettingsView: View {
                 Text("轨道始终填充已用量，细线表示匀速进度。红色表示用得快，绿色表示有富余。切换剩余视角会反转配速符号。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("当前服务") {
-                LabeledContent("地址", value: model.session?.base.absoluteString ?? "—")
+            Section("当前连接") {
+                LabeledContent("服务器地址", value: model.session?.base.absoluteString ?? "—")
                 LabeledContent("本机权限", value: permissions(model.session))
                 LabeledContent("服务计算", value: Stamp.time(model.snapshot?.summary.generatedAt))
                 LabeledContent("最近同步", value: Stamp.time(model.snapshot?.receivedAt))
                 Button("添加桌面小组件") { model.showGuide = true }.disabled(model.snapshot == nil)
             }
             Section {
-                Button("解除配对", role: .destructive) { confirm = true }
-            } footer: { Text("更换服务前请先解除配对。此操作仅删除本机凭证和缓存。如需撤销设备权限，请在管理端操作。") }
+                Button("断开连接", role: .destructive) { confirm = true }
+            } footer: { Text("更换服务器前请先断开连接。此操作仅删除本机凭证和缓存。如需撤销设备权限，请在服务器上操作。") }
         }
         .navigationTitle("设置")
-        .confirmationDialog("删除本机的配对和缓存？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("解除配对", role: .destructive) { model.disconnect() }
+        .confirmationDialog("断开连接并删除本机凭证和缓存？", isPresented: $confirm, titleVisibility: .visible) {
+            Button("断开连接", role: .destructive) { model.disconnect() }
             Button("取消", role: .cancel) {}
         }
     }

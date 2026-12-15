@@ -348,7 +348,7 @@ import AppKit
             let w = SettingsWindow(
                 prefs: prefs, snapshot: data, apply: { [weak self] in self?.configure($0) },
                 discover: { [weak self] in self?.request(.discover) },
-                connect: { [weak self] address, code in try await self?.connect(address: address, code: code) },
+                connect: { [weak self] address, token in try await self?.connect(address: address, token: token) },
                 disconnect: { [weak self] in try self?.disconnect() })
             w.window?.delegate = self
             editor = w
@@ -381,12 +381,12 @@ import AppKit
         case .quit: quit()
         }
     }
-    func connect(address: String, code: String) async throws {
-        let pairing = try await serverClient.pair(address: address, code: code)
+    func connect(address: String, token: String) async throws {
+        let pairing = try await serverClient.pair(address: address, token: token)
         try Task.checkCancellation()
         guard !stopped else { throw CancellationError() }
         guard serverKeys.save(pairing.link.keyID, pairing.token) else {
-            throw ReadError("无法保存设备令牌，请检查钥匙串后使用新邀请码。")
+            throw ReadError("无法保存设备凭据，请检查钥匙串后重试。")
         }
         do {
             try switchServer(to: pairing.link)
@@ -424,7 +424,7 @@ import AppKit
         editor?.update(prefs, data, busy: false)
         if persistent || link != nil { request(.discover) } else { schedule() }
         if let old, !serverKeys.save(old.keyID, "") {
-            throw ReadError("已切换来源，但无法移除旧设备令牌。请在服务器撤销旧设备。")
+            throw ReadError("已切换来源，但无法移除旧设备凭据。请在服务器撤销旧设备授权。")
         }
     }
     func configure(_ new: Preferences) {
