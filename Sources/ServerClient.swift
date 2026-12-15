@@ -101,13 +101,25 @@ final class ServerClient {
         }
     }
 
-    private func request<T: Decodable>(_ base: String, body: Data? = nil, token: String? = nil) async throws -> T {
-        let pairing = body != nil
-        guard let url = URL(string: base + (pairing ? "/v1/pair" : "/v1/mac")) else {
+    func settings(_ link: ServerLink, keys: ServerKeys, change: Data? = nil) async throws -> SharedSettings {
+        let address = try Self.base(link.address)
+        guard address == link.address, let token = keys.load(link.keyID), Self.validToken(token) else {
+            throw SettingsFailure.expired
+        }
+        try Task.checkCancellation()
+        return try await request(address, body: change, token: token, settings: true)
+    }
+
+    private func request<T: Decodable>(
+        _ base: String, body: Data? = nil, token: String? = nil, settings: Bool = false
+    ) async throws -> T {
+        let pairing = !settings && body != nil
+        let path = settings ? "/v1/settings" : (pairing ? "/v1/pair" : "/v1/mac")
+        guard let url = URL(string: base + path) else {
             throw ReadError("服务器地址无效。")
         }
         var request = URLRequest(url: url)
-        request.httpMethod = pairing ? "POST" : "GET"
+        request.httpMethod = body != nil ? "POST" : "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -123,11 +135,12 @@ final class ServerClient {
             throw ReadError("无法连接 QuotaPace Server，请检查网络和 HTTPS 地址。")
         }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw ReadError("无效的服务器响应。") }
+        if settings, let failure = SettingsFailure(rawValue: http.statusCode) { throw failure }
         switch http.statusCode {
         case 200..<300: break
         case 300..<400: throw ReadError("不接受重定向，请使用服务器的最终 HTTPS 地址。")
         case 400 where pairing, 401 where pairing, 410 where pairing: throw ReadError("Token 无效，请核对服务器地址和 Token。")
-        case 401: throw AccessError("设备授权已撤销，请在「来源」中重新连接。")
+        case 401: throw AccessError("设备授权已撤销，请在「本机」中重新连接。")
         case 403: throw AccessError("权限不足，请联系管理员检查设备权限。")
         case 429: throw ReadError("请求过于频繁，请稍后重试。")
         default: throw ReadError("服务器返回 HTTP \(http.statusCode)。")
@@ -136,5 +149,72 @@ final class ServerClient {
             throw ReadError("服务器响应格式无效。")
         }
         return value
+    }
+}
+// Shared settings live only in the settings window. In particular, gateway keys are write-only.
+struct SharedSettings: Decodable {
+    struct Gateway: Decodable {
+        let id: String
+        var name, url, prefix: String
+        var enabled: Bool
+        var providers: [String]
+        let hasKey: Bool
+    }
+    struct Member: Decodable {
+        let id, sourceId, provider, label, plan: String
+        var enabled: Bool
+        var caps, weights: [String: Double]
+    }
+    struct Refresh: Codable {
+        var magpieMinutes, geminiMinutes: Int
+        var refreshStale: Bool
+        var staleMinutes: Int
+        var geminiEnabled: Bool
+    }
+    let revision: String
+    let sources: [Gateway]
+    let accounts: [Member]
+    let refresh: Refresh
+
+    func edit(_ source: Gateway, key: String = "", clearKey: Bool = false, test: Bool = false) throws -> Data {
+        let original = sources.first { $0.id == source.id }
+        guard source.id.isEmpty ? sources.count < 8 : original != nil,
+            !source.name.isEmpty, !source.providers.isEmpty,
+            Set(source.providers).isSubset(of: ["claude", "codex"]),
+            !source.prefix.hasPrefix("/"), !source.prefix.hasSuffix("/")
+        else { throw ReadError("请检查名称、转发前缀和供应商。") }
+        if source.id == "local" {
+            guard source.url == Source.local else { throw ReadError("服务器本机地址不可修改。") }
+        } else {
+            guard let url = URLComponents(string: source.url), url.scheme == "https", url.url != nil,
+                url.host?.isEmpty == false, url.user == nil, url.password == nil, url.query == nil,
+                url.fragment == nil, (1...65535).contains(url.port ?? 443),
+                !source.url.contains(where: { $0.isWhitespace || $0 == "\\" })
+            else { throw ReadError("请填写 HTTPS 网关地址，移除账号、查询参数和片段。") }
+        }
+        guard key.isEmpty || !clearKey else { throw ReadError("更换密钥前请取消清除选项。") }
+        if original?.hasKey == true && original?.url != source.url && key.isEmpty && !clearKey {
+            throw ReadError("更换地址时请重新输入密钥，或清除原密钥。")
+        }
+        var value: JSON = ["id": source.id, "name": source.name, "url": source.url, "prefix": source.prefix,
+                           "enabled": source.enabled, "providers": source.providers]
+        if !key.isEmpty { value["key"] = key }
+        if clearKey { value["clearKey"] = true }
+        return try JSONSerialization.data(withJSONObject: ["revision": revision, "action": test ? "test" : "source",
+                                                           "source": value] as JSON)
+    }
+}
+
+enum SettingsFailure: Int, LocalizedError {
+    case invalid = 400, expired = 401, readOnly = 403, unsupported = 404, conflict = 409, gateway = 422
+    var errorDescription: String? {
+        switch self {
+        case .invalid: return "请检查设置内容。"
+        case .expired: return "设备授权已失效，请重新连接。"
+        case .readOnly: return "当前连接只读，无法管理服务器设置。"
+        case .unsupported: return "当前服务器不支持共享设置。"
+        case .conflict: return "服务器设置已更新，请重新载入。"
+        case .gateway: return "网关不可用，请检查地址、前缀和密钥。"
+        }
     }
 }

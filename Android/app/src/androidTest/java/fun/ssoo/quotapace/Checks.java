@@ -62,6 +62,30 @@ public final class Checks extends Instrumentation {
         return count;
     }
 
+    private void settle() throws Exception {
+        for (int round = 0; round < 8; round++) {
+            Sync.await();
+            waitForIdleSync();
+            if (!Sync.busy()) return;
+        }
+        throw new AssertionError("sync did not settle");
+    }
+
+    private void brand(Activity activity) {
+        android.widget.ImageView logo = activity.findViewById(R.id.logo);
+        TextView name = activity.findViewById(R.id.brandName);
+        check(logo.getDrawable() != null && logo.isShown() && name.isShown()
+                && "QuotaPace".contentEquals(name.getText()), "brand");
+        if (logo.isLaidOut()) check(logo.getRight() <= name.getLeft(), "logo precedes name");
+    }
+
+    private static final String SETTINGS = """
+            {"revision":"ui-1","sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","prefix":"",
+            "enabled":true,"providers":["claude","codex"],"hasKey":false}],"accounts":[{"id":"a1","sourceId":"local",
+            "provider":"claude","label":"账号 X","plan":"max","enabled":true,"caps":{"7d":80,"fable/7d":55},"weights":{"7d":5}}],
+            "refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":30,"geminiEnabled":true}}
+            """;
+
     private Store firstLaunch(Context c, String data) throws Exception {
         Vault.clear(c);
         Sync.state = null;
@@ -77,6 +101,9 @@ public final class Checks extends Instrumentation {
                     {"token":"test-device","serviceId":"test","scopes":["summary","detail","wallet"],"deviceId":"id"}
                     """);
             }
+            if (url.getPath().equals("/v1/forecast")) return new Api.Reply(200, "{\"events\":[]}");
+            if (url.getPath().startsWith("/v1/pools/")) return new Api.Reply(200,
+                    "{\"id\":\"" + url.getPath().substring(10) + "\",\"accounts\":[]}");
             check(url.getPath().equals("/v1/summary") && body == null && "Bearer test-device".equals(auth), "first sync");
             return new Api.Reply(200, data);
         });
@@ -86,6 +113,7 @@ public final class Checks extends Instrumentation {
         waitForIdleSync();
         runOnMainSync(() -> {
             View root = a.getWindow().getDecorView();
+            brand(a);
             check(text(root).contains("连接服务器") && inputCount(root) == 2, "connection screen");
             check((a.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0, "screen capture");
             View widget = QuotaWidget.render(c, Sync.state, 123, 150, 155).apply(c, new FrameLayout(c));
@@ -121,11 +149,8 @@ public final class Checks extends Instrumentation {
             find(root, "连接并同步").performClick();
             check(secret.length() == 0, "input retained");
         });
-        // The successful exchange schedules the first summary from its UI callback.
-        Sync.await();
-        waitForIdleSync();
-        Sync.await();
-        waitForIdleSync();
+        // Pair, summary and overview details are scheduled by successive UI callbacks.
+        settle();
         Store saved = Vault.read(c);
         check(saved.summary != null && "test-device".equals(saved.session.token), "Keystore round trip");
         check(!Quota.JSON.toJson(saved).contains("test-Shared"), "server token saved");
@@ -145,6 +170,10 @@ public final class Checks extends Instrumentation {
         Bundle result = new Bundle();
         Context c = getTargetContext();
         try {
+            Prefs.prefs(c).edit().clear().putBoolean("left", true).putBoolean("left123", false)
+                    .putString("fixed123", "codex").commit();
+            check(Prefs.left(c) && !Prefs.left(c, 123) && Prefs.fixed(c, 123).equals("codex"), "legacy widget choices");
+            check(Prefs.theme(c) == 0 && Prefs.counts(c) && Prefs.interval(c) == 10, "display defaults");
             Prefs.prefs(c).edit().clear().commit();
             String data = """
                 {"schemaVersion":1,"revision":"r1","generatedAt":"2026-12-12T08:00:00Z","pools":[
@@ -158,12 +187,29 @@ public final class Checks extends Instrumentation {
                 runOnMainSync(() -> {
                     View v = rv.apply(c, new FrameLayout(c));
                     String content = text(v);
+                    check(content.contains("QuotaPace"), "widget brand");
                     check(content.contains("72%") && content.contains("+14%"), "widget usage");
                     check(content.contains("Gemini") == (size[0] > 200), "widget providers");
                     check(content.contains("25%") == (size[1] > 245), "widget reset");
                 });
             }
+            java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
             Sync.api = new Api((url, auth, body) -> new Api.Reply(200, switch (url.getPath()) {
+                case "/v1/settings" -> {
+                    check("Bearer test-device".equals(auth), "settings authorization");
+                    if (body != null) {
+                        JsonObject request = JsonParser.parseString(body).getAsJsonObject();
+                        check(request.get("revision").getAsString().equals("ui-1"), "settings revision");
+                        check(request.get("action").getAsString().equals("refresh"), "refresh settings");
+                        check(request.getAsJsonObject("refresh").get("magpieMinutes").getAsInt() == 15, "edited interval");
+                        writes.incrementAndGet();
+                    }
+                    yield SETTINGS;
+                }
+                case "/v1/pools/claude" -> """
+                    {"id":"claude","accounts":[],"usableFablePct":20,"fable":{"usedPct":35,"paceUsedPp":-1}}
+                    """;
+                case "/v1/pools/gemini" -> "{\"id\":\"gemini\",\"accounts\":[]}";
                 case "/v1/summary" -> data;
                 case "/v1/pools/codex" -> """
                     {"id":"codex","accounts":[{"label":"账号 A","plan":"Pro","windows":[{"period":"5h","usedPct":33,"rawUsedPct":26,"capPct":80}]}],"wallet":{"credits":314,"expiries":[null]}}
@@ -173,16 +219,49 @@ public final class Checks extends Instrumentation {
             }));
             Intent i = new Intent(c, MainActivity.class).putExtra("pool", "codex").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             Activity a = startActivitySync(i);
-            Sync.await();
-            waitForIdleSync();
+            settle();
             runOnMainSync(() -> {
                 String content = text(a.getWindow().getDecorView());
+                brand(a);
                 check(content.contains("Codex") && content.contains("账号 A") && content.contains("314"), "detail");
                 View decor = a.getWindow().getDecorView();
                 find(decor, "概览").performClick();
-                find(decor, "切到剩余").performClick();
+            });
+            settle();
+            runOnMainSync(() -> {
+                View decor = a.getWindow().getDecorView();
+                brand(a);
+                check(text(decor).contains("可用 20%") && text(decor).contains("35%")
+                        && text(decor).contains("314.00 积分") && text(decor).contains("近期重置"), "overview details");
+                find(decor, "剩余").performClick();
                 check(text(decor).contains("−14%") && text(decor).contains("75%"), "remaining perspective");
+                find(decor, "重置").performClick();
+                brand(a);
+                check(text(decor).contains("七天重置预测"), "calendar");
                 find(decor, "设置").performClick();
+            });
+            settle();
+            runOnMainSync(() -> {
+                View decor = a.getWindow().getDecorView();
+                brand(a);
+                check(text(decor).contains("本机 Magpie"), "loaded server source");
+                find(decor, "编辑").performClick();
+                check(text(decor).contains("编辑来源") && !text(decor).contains("移除来源"), "local gateway");
+                EditText key = (EditText) find(decor, "可选");
+                check(key.getTransformationMethod() instanceof PasswordTransformationMethod
+                        && !key.isSaveEnabled() && !key.isImportantForAutofill(), "gateway key privacy");
+                find(decor, "取消").performClick();
+                find(decor, "账号").performClick();
+                check(text(decor).contains("账号 X") && text(decor).contains("Fable 周"), "account windows");
+                find(decor, "刷新").performClick();
+                ((EditText) find(decor, "10")).setText("15");
+                find(decor, "保存").performClick();
+            });
+            settle();
+            runOnMainSync(() -> {
+                View decor = a.getWindow().getDecorView();
+                check(writes.get() == 1 && text(decor).contains("已保存到服务器"), "server save");
+                find(decor, "本机").performClick();
                 check(text(decor).contains("已连接服务") && !text(decor).contains("test-device")
                         && !text(decor).contains("test-Shared"), "settings");
                 a.finish();

@@ -31,4 +31,26 @@ public class QuotaTest {
         assertEquals("2026-05-01T00:02:00Z",s.oldest());
         assertThrows(IllegalArgumentException.class, () -> Quota.summary(data.replace(":1,",":2,")));
     }
+
+    @Test public void compactMonitorUsesMeasurementTimeAndDistinctFableAvailability() {
+        Quota.Pool p = Quota.JSON.fromJson("""
+            {"usedPct":56,"observedAt":"2026-05-01T10:05:00Z","checkedAt":"2026-05-01T10:25:00Z",
+            "nextResetAt":"2099-05-01T10:00:00Z","afterUsedPct":43}
+            """, Quota.Pool.class);
+        assertEquals(Quota.when(p.observedAt) + " 实测", p.observation());
+        assertTrue(p.reset(false, 0).endsWith("重置 → 43%"));
+        assertTrue(p.reset(true, 0).endsWith("重置 → 57%"));
+        assertEquals("重置待读", p.reset(false, Long.MAX_VALUE));
+        Store.Detail d = Quota.JSON.fromJson("""
+            {"id":"claude","usableFablePct":23,"fable":{"usedPct":36,"estimated":true}}
+            """, Store.Detail.class);
+        assertEquals("≈36%", d.fable.amount(false));
+        assertEquals("≈64%", d.fable.amount(true));
+        assertEquals("可用 23%", d.usable());
+        Store.Wallet w = Quota.JSON.fromJson("{\"credits\":125.5,\"expiries\":[null,null]}", Store.Wallet.class);
+        assertEquals("125.50 积分", w.amount());
+        assertEquals("2 张重置卡", w.cards());
+        assertEquals("56% → 43%", Quota.change(56d, 43d, false));
+        assertEquals("— → 57%", Quota.change(null, 43d, true));
+    }
 }

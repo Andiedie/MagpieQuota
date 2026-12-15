@@ -2,8 +2,10 @@ package fun.ssoo.quotapace;
 
 import java.io.IOException;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** One service per installation. Only the session, summary and forecast persist, encrypted. */
@@ -14,8 +16,7 @@ final class Store {
     long received, forecastTime;
     boolean offline;
     Set<String> denied = new HashSet<>();
-    transient Detail detail;
-    transient long detailTime;
+    private transient Map<String, Detail> details = new HashMap<>();
     transient String message;
     transient Set<String> failed = new HashSet<>();
 
@@ -25,13 +26,16 @@ final class Store {
         Double recoveryPp, afterUsedPct;
     }
     static final class Detail {
-        String id, label;
+        String id, label, observedAt;
         List<Account> accounts;
         Wallet wallet;
         Double usableFablePct;
+        Quota.Pool fable;
+        transient long received;
+        String usable() { return "可用 " + Quota.percent(usableFablePct, false); }
     }
     static final class Account {
-        String label, plan;
+        String label, plan, observedAt;
         List<Window> windows;
         Window week() {
             for (Window w : windows) if ("7d".equals(w.period)) return w;
@@ -40,7 +44,7 @@ final class Store {
     }
     static final class Window {
         String period, resetAt;
-        Double usedPct, rawUsedPct, capPct, expectedUsedPct;
+        Double usedPct, rawUsedPct, capPct, expectedUsedPct, weight;
         Double rawExpected() {
             if (capPct == null || expectedUsedPct == null) return null;
             return capPct * expectedUsedPct / 100;
@@ -52,7 +56,20 @@ final class Store {
             return "7 天";
         }
     }
-    static final class Wallet { Double credits; List<String> expiries; }
+    static final class Wallet {
+        Double credits;
+        List<String> expiries;
+        boolean partial;
+        String amount() {
+            return (credits == null ? "—" : String.format(java.util.Locale.ROOT, "%.2f", credits)) + " 积分";
+        }
+        String cards() { return (expiries == null ? "—" : expiries.size()) + " 张重置卡"; }
+    }
+
+    Detail detail(String id, long now) {
+        Detail d = details.get(id);
+        return d != null && now - d.received < 86_400_000L ? d : null;
+    }
 
     Store copy() {
         Store next = new Store();
@@ -62,8 +79,7 @@ final class Store {
         next.forecast = forecast;
         next.forecastTime = forecastTime;
         next.offline = offline;
-        next.detail = detail;
-        next.detailTime = detailTime;
+        next.details.putAll(details);
         next.denied.addAll(denied);
         next.failed.addAll(failed);
         next.message = message;
@@ -81,7 +97,7 @@ final class Store {
             String text = api.get(session, path);
             if (path.equals("summary")) {
                 Quota.Summary fresh = Quota.summary(text);
-                if (detail != null && fresh.pool(detail.id) == null) detail = null;
+                details.keySet().removeIf(id -> fresh.pool(id) == null);
                 summary = fresh;
                 received = now;
                 offline = false;
@@ -97,13 +113,14 @@ final class Store {
             } else {
                 Detail d = Quota.JSON.fromJson(text, Detail.class);
                 if (!path.equals("pools/" + d.id)) throw new IllegalArgumentException();
+                if (d.fable != null && d.fable.observedAt == null) d.fable.observedAt = d.observedAt;
                 if (!session.has("wallet")) d.wallet = null;
                 if (!session.has("detail")) d.accounts = null;
                 if (d.accounts != null) for (Account a : d.accounts) {
                     if (a.windows == null || a.windows.contains(null)) throw new IllegalArgumentException();
                 }
-                detail = d;
-                detailTime = now;
+                d.received = now;
+                details.put(d.id, d);
             }
             denied.remove(path);
             failed.remove(path);
@@ -113,8 +130,8 @@ final class Store {
                 session = null;
                 summary = null;
                 forecast = null;
-                detail = null;
-                received = forecastTime = detailTime = 0;
+                details.clear();
+                received = forecastTime = 0;
                 offline = false;
                 denied.clear();
                 failed.clear();
@@ -130,8 +147,7 @@ final class Store {
                     forecast = null;
                     forecastTime = 0;
                 } else {
-                    detail = null;
-                    detailTime = 0;
+                    details.remove(path.substring(6));
                 }
             } else failure(path);
         } catch (IOException | RuntimeException ex) {

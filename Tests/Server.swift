@@ -18,6 +18,214 @@ import Foundation
         let reply = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         return (Data(body.utf8), reply)
     }
+    static let shared = #"""
+        {"revision":"r-A","future":1,
+         "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,"prefix":"","providers":["claude","codex"],"hasKey":false},
+                    {"id":"gw-a","name":"主网关","url":"https://gateway.example.invalid","enabled":true,"prefix":"team","providers":["claude"],"hasKey":true}],
+         "accounts":[{"id":"account-A","sourceId":"gw-a","provider":"claude","label":"账号 AAAA","plan":"max","enabled":true,
+                      "caps":{"7d":80,"fable/7d":85},"weights":{"7d":5,"5h":2,"fable/7d":2.5}},
+                     {"id":"account-B","sourceId":"local","provider":"codex","label":"账号 BBBB","plan":"plus","enabled":false,"caps":{},"weights":{}}],
+         "refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":17,"geminiEnabled":true}}
+        """#
+    @MainActor static func checkSettings(_ link: ServerLink) async throws {
+        var requests = [URLRequest](), code = 200
+        let api = ServerClient { request in
+            requests.append(request)
+            return response(request, code, code == 200 ? shared : "untrusted gateway message")
+        }
+        let keys = ServerKeys(load: { $0 == link.keyID ? secret : nil }, save: { _, _ in false })
+        let state = try await api.settings(link, keys: keys)
+        expect(requests.count == 1 && requests[0].httpMethod == "GET" && requests[0].httpBody == nil
+            && requests[0].url?.absoluteString == address + "/v1/settings"
+            && requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer " + secret,
+            "older pairing can request shared settings with its own bearer")
+        expect(state.revision == "r-A" && state.sources[1].hasKey && state.accounts[1].caps.isEmpty,
+               "opaque revision, source key flag and missing windows")
+        var source = state.sources[1]
+        source.prefix = "new"
+        _ = try await api.settings(link, keys: keys, change: state.edit(source, test: true))
+        let outgoing = requests.last!
+        let json = try JSONSerialization.jsonObject(with: outgoing.httpBody!) as! JSON
+        let edited = dictionary(json["source"])
+        expect(outgoing.httpMethod == "POST" && outgoing.url == requests[0].url
+            && outgoing.value(forHTTPHeaderField: "Authorization") == "Bearer " + secret
+            && outgoing.value(forHTTPHeaderField: "Content-Type") == "application/json"
+            && json["revision"] as? String == "r-A" && json["action"] as? String == "test"
+            && edited["prefix"] as? String == "new" && edited["key"] == nil && edited["hasKey"] == nil,
+            "test is separate from save and reuses the stored key only by omission")
+        source.url = "https://new.example.invalid"
+        do {
+            _ = try await api.settings(link, keys: keys, change: state.edit(source))
+            expect(false, "changing host requires an explicit credential decision")
+        } catch { expect(requests.count == 2, "never send the old gateway key to a new host") }
+        _ = try await api.settings(link, keys: keys, change: state.edit(source, clearKey: true))
+        let cleared = try JSONSerialization.jsonObject(with: requests.last!.httpBody!) as! JSON
+        expect(cleared["action"] as? String == "source" && dictionary(cleared["source"])["clearKey"] as? Bool == true,
+               "explicit key deletion is distinct from preserving a key")
+        for (status, reason) in [(400,"检查"), (401,"重新连接"), (403,"只读"), (404,"不支持"), (409,"更新"), (422,"网关")] {
+            code = status
+            do {
+                _ = try await api.settings(link, keys: keys)
+                expect(false, "reject failed settings request")
+            } catch {
+                expect(error.localizedDescription.contains(reason) && !error.localizedDescription.contains("untrusted"),
+                       "safe actionable settings failure \(status)")
+            }
+        }
+    }
+    @MainActor static func manageSettings(_ prefs: Preferences, _ snapshot: Snapshot) async throws {
+        var writes = [JSON](), reads = 0, code = 200
+        var applied = prefs
+        let editor = SettingsWindow(prefs: prefs, snapshot: snapshot, apply: { applied = $0 }, discover: {},
+            manage: { link, data in
+                expect(link == prefs.server, "settings use the active link")
+                if let data { writes.append(try JSONSerialization.jsonObject(with: data) as! JSON) } else { reads += 1 }
+                if let failure = SettingsFailure(rawValue: code) {
+                    if code == 409 { code = 200 }
+                    throw failure
+                }
+                let body = shared.replacingOccurrences(of: "r-A", with: "r-\(writes.count)")
+                return try JSONDecoder().decode(SharedSettings.self, from: Data(body.utf8))
+            })
+        defer { editor.cancelPairing(); editor.close() }
+        func children(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(children) }
+        func controls<T>(_ type: T.Type) -> [T] { children(editor.window!.contentView!).compactMap { $0 as? T } }
+        func labels() -> [String] { controls(NSTextField.self).map(\.stringValue) }
+        func input(_ label: String) -> NSTextField {
+            let field = controls(NSTextField.self).first { $0.isEditable && $0.accessibilityLabel() == label }
+            expect(field != nil, "editable " + label)
+            return field!
+        }
+        func tap(_ label: String) {
+            let action = controls(NSButton.self).first { ($0.title == label || $0.toolTip == label) && $0.isEnabled }
+            expect(action != nil, "available action " + label)
+            action!.performClick(nil)
+        }
+        func show(_ page: String) {
+            let tabs = controls(NSSegmentedControl.self).first { $0.segmentCount == 4 }!
+            let labels = (0..<4).map { tabs.label(forSegment: $0) ?? "" }
+            expect(labels == ["来源", "账号", "刷新", "本机"], "shared and device settings are distinct")
+            tabs.selectedSegment = labels.firstIndex(of: page)!
+            NSApp.sendAction(tabs.action!, to: tabs.target, from: tabs)
+        }
+        func waitFor(_ text: String) async throws {
+            let end = Date() + 2
+            while Date() < end && !labels().contains(where: { $0.contains(text) }) {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            expect(labels().contains { $0.contains(text) }, "settings show " + text)
+        }
+        // The first click from a popover arrives while the initial settings GET is pending.
+        editor.showAccounts("codex")
+        try await waitFor("账号与额度")
+        expect(controls(Choice.self).first { $0.toolTip == "当前账号" }?.selectedItem?.representedObject as? String == "account-B",
+               "detail opens the selected provider even while the initial request is in flight")
+        show("来源")
+        try await waitFor("主网关")
+        expect(labels().contains("QuotaPace") && labels().contains("Gemini CLI") && reads == 1,
+               "branded shared settings load once on open")
+        tap("编辑 主网关")
+        let name = input("显示名称"), key = input("网关密钥")
+        expect(key is NSSecureTextField && key.stringValue.isEmpty, "gateway secrets are never prefilled")
+        name.stringValue = "新网关"
+        editor.update(prefs, snapshot, busy: true)
+        expect(input("显示名称") === name && labels().contains("QuotaPace"), "background sync preserves the draft")
+        tap("检测连接")
+        try await waitFor("连接正常")
+        expect(writes.last?["action"] as? String == "test" && input("显示名称").stringValue == "新网关",
+               "connection check does not commit the draft")
+        tap("保存")
+        try await waitFor("已保存")
+        expect(writes.last?["action"] as? String == "source" && dictionary(writes.last?["source"])["name"] as? String == "新网关"
+               && applied == prefs, "server save never writes device preferences")
+        tap("添加来源")
+        input("显示名称").stringValue = "新来源"
+        input("网关地址").stringValue = "https://two.example.invalid"
+        let newKey = input("网关密钥")
+        newKey.stringValue = "test-value"
+        tap("保存")
+        try await waitFor("已保存")
+        let added = dictionary(writes.last?["source"])
+        expect(added["id"] as? String == "" && added["key"] as? String == "test-value" && newKey.stringValue.isEmpty,
+               "new source sends key once and clears the field")
+        tap("编辑 本机 Magpie")
+        expect(!input("网关地址").isEnabled && !controls(NSButton.self).contains { $0.title == "移除来源" },
+               "local source has a fixed address and cannot be deleted")
+        tap("取消")
+        tap("编辑 主网关")
+        let before = writes.count
+        tap("移除来源")
+        expect(before == writes.count, "removal needs confirmation")
+        tap("确认移除")
+        try await waitFor("已移除")
+        expect(writes.last?["action"] as? String == "remove" && writes.last?["id"] as? String == "gw-a"
+               && writes.last?["revision"] as? String == "r-3", "removal uses current revision and stable source identity")
+        show("账号")
+        tap("管理 claude")
+        expect(input("Fable 周倍率").stringValue == "2.5" && input("5 小时上限").stringValue.isEmpty,
+               "show actual values and leave omitted caps blank")
+        input("7 天上限").stringValue = "0"
+        let beforeInvalid = writes.count
+        tap("保存")
+        expect(writes.count == beforeInvalid && labels().contains { $0.contains("上限") && $0.contains("100") },
+               "invalid cap never sent")
+        input("7 天上限").stringValue = "72.25"
+        input("Fable 周倍率").stringValue = "3.5"
+        tap("计入额度")
+        tap("保存")
+        try await waitFor("已保存")
+        let account = dictionary(writes.last?["account"])
+        expect(writes.last?["action"] as? String == "account" && account["id"] as? String == "account-A"
+               && account["enabled"] as? Bool == false
+               && account["caps"] as? [String: Double] == ["7d":72.25,"fable/7d":85]
+               && account["weights"] as? [String: Double] == ["5h":2,"7d":5,"fable/7d":3.5],
+               "account edit preserves all untouched windows and omitted keys")
+        tap("恢复自动值")
+        try await waitFor("已恢复")
+        expect(writes.last?["action"] as? String == "resetAccount" && writes.last?["id"] as? String == "account-A",
+               "account defaults reset by opaque ID")
+        show("刷新")
+        expect(labels().contains("上次实测") && labels().contains(shortDate(snapshot.group("local|claude").oldest!)),
+               "shared refresh page shows observed time independent of the synchronization time")
+        input("Magpie 缓存").stringValue = "1441"
+        tap("保存")
+        expect(labels().contains { $0.contains("1440") }, "invalid intervals are not saved")
+        input("Magpie 缓存").stringValue = "1440"
+        input("Gemini CLI").stringValue = "1"
+        tap("读数过旧时主动刷新")
+        input("读数超过").stringValue = "42"
+        editor.update(prefs, snapshot, busy: false)
+        tap("保存")
+        try await waitFor("已保存")
+        let policy = dictionary(writes.last?["refresh"])
+        expect(writes.last?["action"] as? String == "refresh" && policy["magpieMinutes"] as? Int == 1440
+               && policy["geminiMinutes"] as? Int == 1 && policy["staleMinutes"] as? Int == 42
+               && policy["refreshStale"] as? Bool == true && policy["geminiEnabled"] as? Bool == true
+               && applied == prefs, "shared refresh policy includes Gemini and preserves local preferences")
+        code = 409
+        let count = writes.count
+        tap("保存")
+
+        try await waitFor("重新载入")
+        expect(writes.count == count + 1 && reads == 2, "conflict reloads without replaying the write")
+        show("来源")
+        tap("编辑 主网关")
+        let discarded = input("网关密钥")
+        discarded.stringValue = "discard-me"
+        show("本机")
+        expect(discarded.stringValue.isEmpty, "switching to local preferences clears the gateway key draft")
+        show("来源")
+        try await waitFor("主网关")
+        code = 403
+        tap("重新载入")
+        try await waitFor("只读")
+        expect(!labels().contains("主网关") && !controls(NSButton.self).contains { $0.title == "添加来源" },
+               "read-only access clears prior editable data")
+        show("本机")
+        expect(controls(Choice.self).contains { $0.toolTip == "外观" } &&
+               controls(NSButton.self).contains { $0.title == "显示账号数" }, "server displays device-only preferences")
+        expect(controls(NSButton.self).contains { $0.title == "开机启动" }, "server mode retains local startup controls")
+    }
     @MainActor static func main() async throws {
         var calls = [URLRequest]()
         var status = 200
@@ -78,6 +286,7 @@ import Foundation
                        "actionable error without response body")
             }
         }
+        try await checkSettings(link)
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let local = Source(id: "local", name: "Local fixture", url: "https://local.invalid", enabled: false)
@@ -98,17 +307,33 @@ import Foundation
         var remote = snap
         remote.groups[claude.id] = claude
         let tray = Tray(prefs: current, data: remote, now: ref)
-        expect(tray.lines.first?.text == "76%" && tray.tooltip.contains("Fable"), "automatic server Fable")
+        expect(tray.lines.first?.text == "40%" && !tray.tooltip.contains("Fable"), "server tray uses the common week")
         expect(tray.tooltip.contains("Codex") && tray.tooltip.contains("Gemini") && !tray.tooltip.contains("Local fixture"),
                "server labels do not come from local preferences")
         let panel = QuotaPanel { _ in }
         panel.display(current, remote, expanded: [.detail(claude.id, "fable/7d")], working: nil, message: nil, now: ref)
         func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+        @MainActor func branded(_ root: NSView) -> Bool {
+            guard let title = root.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == "QuotaPace" }),
+                let logo = root.subviews.compactMap({ $0 as? NSImageView }).first(where: {
+                    $0.image != nil && $0.frame.minX < 26 && $0.frame.minY < 26 && $0.frame.width >= 22
+                }) else { return false }
+            return title.frame.minX >= logo.frame.maxX && title.frame.minX < 65 && title.frame.minY < 26
+                && title.frame.width >= (title.cell?.cellSize.width ?? 0)
+        }
+        expect(branded(panel.view), "app icon and name at top left of account details")
         let labels = views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(labels.contains("Codex") && labels.contains("Gemini") && labels.contains("76%"), "server overview")
+        let meters = views(panel.view).compactMap { $0 as? Meter }
+        expect(meters.first?.used == 60 && labels.contains("Fable") && labels.contains("实际可用 40%"),
+               "common weekly allowance precedes Fable, whose usable amount respects both caps")
+        expect(labels.contains { $0.contains("实测") } && labels.contains { $0.contains("重置 → 100%") },
+               "actual observation and predicted value after reset")
         let actions = views(panel.view).compactMap { $0 as? TapButton }.filter { !($0 is RowButton) }
+        expect(actions.contains { $0.title == "管理账号" }, "shared account controls reachable from expanded detail")
         expect(actions.contains { $0.title == "同步读数" } && !actions.contains { $0.toolTip?.hasPrefix("刷新 ") == true },
                "one read-only sync action without account or provider refreshes")
+        try await manageSettings(current, remote)
         settings.server = nil
         expect(try JSONDecoder().decode(Preferences.self, from: legacy) == settings, "local preferences preserved")
         var store = [String: String]()
@@ -184,7 +409,8 @@ import Foundation
         live.request(.all)
         try await idle(live)
         expect(live.data.groups.isEmpty && live.data.errors["local"]?.contains("撤销") == true
-               && live.data.errors["local"]?.contains("重新连接") == true, "revocation clears data and suggests reconnecting")
+               && live.data.errors["local"]?.contains("本机") == true && live.data.errors["local"]?.contains("重新连接") == true,
+               "revocation clears data and points to the device tab for reconnection")
         status = 200
         delay = true
         live.request(.all)
@@ -217,7 +443,9 @@ import Foundation
             button.performClick(nil)
         }
         editor.render(1)
+        expect(branded(editor.window!.contentView!), "local settings identity")
         tap("连接 QuotaPace Server…")
+        expect(branded(editor.window!.contentView!), "pairing form identity")
         let fields = textFields().filter { $0.isEditable }
         expect(fields.count == 2 && fields[1] is NSSecureTextField, "HTTPS URL and secure token entry")
         expect(fields.allSatisfy { $0.stringValue.isEmpty }, "no preset production URL or token")
@@ -247,6 +475,7 @@ import Foundation
         expect(submitted && fields[1].stringValue.isEmpty, "settings accepts a retry and clears the token")
         editor.update(current, remote, busy: false)
         expect(!buttons().contains { $0.title == "添加来源…" }, "remote view hides local source editing")
+        editor.render(3)
         expect(textFields().contains { $0.stringValue.contains("再次连接") && $0.stringValue.contains("Token") },
                "disconnect explains how to reconnect with a reusable token")
         tap("重新连接…")
@@ -261,7 +490,7 @@ import Foundation
         expect(!buttons().contains { $0.title == "读数过旧时主动刷新" }, "no upstream setting on server")
         editor.render(0)
         expect(!buttons().contains { $0.toolTip?.hasPrefix("上移 ") == true }, "server order fixed")
-        editor.render(1)
+        editor.render(3)
         tap("断开并返回本机")
         expect(returned, "user can revert to local sources")
         print("PASS \(count) QuotaPace Server checks")

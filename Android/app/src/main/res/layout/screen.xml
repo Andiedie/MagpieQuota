@@ -1,0 +1,18 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen" android:orientation="vertical"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:id="@+id/header" android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:minHeight="60dp" android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="8dp">
+        <ImageView android:id="@+id/logo" android:src="@drawable/brand" android:importantForAccessibility="no"
+            android:layout_width="28dp" android:layout_height="28dp" />
+        <TextView android:id="@+id/brandName" android:text="@string/app_name" android:textSize="18sp"
+            android:textStyle="bold" android:paddingStart="8dp" android:paddingEnd="4dp"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" />
+        <LinearLayout android:id="@+id/actions" android:orientation="horizontal" android:gravity="end|center_vertical"
+            android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+    </LinearLayout>
+    <View android:id="@+id/rule" android:layout_width="match_parent" android:layout_height="1px" />
+    <LinearLayout android:id="@+id/page" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+</LinearLayout>

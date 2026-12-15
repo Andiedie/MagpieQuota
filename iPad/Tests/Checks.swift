@@ -47,6 +47,9 @@ struct Checks {
         precondition(Route(url: URL(string: "quotapace://pool/unknown")!) == nil)
         precondition(Route(url: Route.overview.url) == .overview)
         print("PASS timeline, timestamps and links")
+        for destination in [Route.fable, .wallet, .calendar, .settings] {
+            precondition(Route(url: destination.url) == destination)
+        }
         let base = try Endpoint.base("https://example.invalid/prefix/")
         for invalid in ["http://example.invalid", "https://name@example.invalid", "https://example.invalid/?key=value", "https://example.invalid/#fragment"] {
             precondition((try? Endpoint.base(invalid)) == nil)
@@ -96,6 +99,18 @@ struct Checks {
         precondition(forecast.upcoming(at: now.addingTimeInterval(86400)).count == 1)
         precondition((try? Client.parseSummary(Data(raw.replacingOccurrences(of: "Version\":1", with: "Version\":2").utf8))) == nil)
         print("PASS connection errors, forecast and schema")
+        let timeline = Forecast(events: [
+            .init(id: .claude, at: now.addingTimeInterval(60), recoveryPp: 47, afterUsedPct: 25),
+            .init(id: .codex, at: now.addingTimeInterval(120), recoveryPp: nil, afterUsedPct: nil),
+            .init(id: .claude, at: now.addingTimeInterval(604800), recoveryPp: 5, afterUsedPct: 20),
+            .init(id: .claude, at: now.addingTimeInterval(604801), recoveryPp: 1, afterUsedPct: 19)
+        ])
+        let changes = timeline.changes(at: now, pools: [p])
+        precondition(changes.map(\.before) == [72, nil, 25])
+        precondition(changes.map(\.after) == [25, nil, 20])
+        precondition(timeline.changes(at: now, pools: [p], provider: .claude).map(\.after) == [25, 20])
+        precondition(Mode.left.percent(changes.last?.after) == "80%")
+        print("PASS seven-day forecast changes per provider and partial values")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -167,5 +182,106 @@ struct Checks {
         precondition(summary.earliest == p.observedAt)
         precondition(summary.transitions(from: now) == [p.nextResetAt!,p.delayedAt!])
         print("PASS existing session, scoped detail, account windows and widget selection")
+        let claude = Repository(store: store, client: Client { _ in
+            (Data(#"{"id":"claude","label":"Claude","accounts":[{"label":"A","plan":"team-premium","windows":[{"period":"7d","weight":6.25,"usedPct":72,"estimated":false}]}],"fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22,"nextResetAt":null,"afterUsedPct":null,"extra":true},"usableFablePct":28}"#.utf8), 200)
+        })
+        let detail = try await claude.detail(.claude, session: replacement)
+        precondition(detail.fable?.usedPct == 36 && detail.fable?.paceUsedPp == -22 && detail.usableFablePct == 28)
+        precondition(detail.accounts.first?.windows.first?.weight == 6.25 && limited.fable == nil)
+        let walletOnly = Session(id: replacement.id, base: base, serviceId: "dev", token: "existing", scopes: ["wallet"])
+        let hidden = try await claude.detail(.claude, session: walletOnly)
+        precondition(hidden.fable == nil && hidden.usableFablePct == nil && hidden.accounts.isEmpty)
+        print("PASS independent Fable metrics, scope and account weight")
+        let configuration = Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"accounts":[{"id":"opaque","sourceId":"gateway","provider":"claude","label":"A","plan":"max","enabled":true,"caps":{"7d":80,"fable/7d":90,"custom":95},"weights":{"5h":5,"7d":5,"fable/7d":2.5}}],"refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":30,"geminiEnabled":true},"extra":0}"#.utf8)
+        let manager = Repository(store: store, client: Client { request in
+            precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "GET")
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer existing")
+            precondition(request.httpBody == nil && request.cachePolicy == .reloadIgnoringLocalCacheData)
+            return (configuration, 200)
+        })
+        let settings = try await manager.settings(session: replacement)
+        precondition(settings.revision == "rev:x" && settings.sources[0].hasKey)
+        precondition(settings.accounts[0].weights["fable/7d"] == 2.5 && settings.refresh.geminiEnabled)
+        for (status, expected) in [(403, ServiceError.readOnly), (404, .unsupported), (409, .conflict),
+                                   (400, .invalidSettings), (422, .gateway), (503, .unavailable)] {
+            let failing = Repository(store: store, client: Client { _ in (configuration, status) })
+            do { _ = try await failing.settings(session: replacement); preconditionFailure() }
+            catch let failure as ServiceError { precondition(failure == expected) }
+            precondition(vault.value?.id == replacement.id)
+        }
+        precondition(store.snapshot() == nil)
+        print("PASS uncached settings, legacy scope and status handling")
+        var source = settings.sources[0]
+        source.enabled = false
+        let change = settings.change(.source(source))
+        let writer = Repository(store: store, client: Client { request in
+            precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "POST")
+            precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer existing")
+            precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(json["revision"] as? String == "rev:x" && json["action"] as? String == "source")
+            let body = json["source"] as! [String: Any]
+            precondition(body["key"] == nil && body["enabled"] as? Bool == false && body["id"] as? String == "gateway")
+            return (Data(String(decoding: configuration, as: UTF8.self).replacingOccurrences(of: "rev:x", with: "new").utf8), 200)
+        })
+        let updated = try await writer.settings(session: replacement, change: change)
+        precondition(updated.revision == "new")
+        func payload(_ action: ServerSettings.Action) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: settings.change(action).body()) as! [String: Any]
+        }
+        source.url = "https://other.invalid"
+        precondition((try? payload(.source(source))) == nil)
+        let changed = try payload(.source(source, clearKey: true))
+        precondition((changed["source"] as? [String: Any])?["clearKey"] as? Bool == true)
+        let probe = try payload(.source(source, key: "synthetic", test: true))
+        precondition(probe["action"] as? String == "test" && (probe["source"] as? [String: Any])?["key"] as? String == "synthetic")
+        source.providers = [.gemini]
+        precondition((try? payload(.source(source, clearKey: true))) == nil)
+        source.providers = [.claude]
+        source.prefix = "/test/"
+        precondition((try? payload(.source(source, clearKey: true))) == nil)
+        source.prefix = ""
+        source.url = "https://user@host.invalid/"
+        precondition((try? payload(.source(source, clearKey: true))) == nil)
+        precondition((try? payload(.remove("local"))) == nil)
+        let remove = try payload(.remove("gateway"))
+        precondition(remove["id"] as? String == "gateway" && remove["action"] as? String == "remove")
+        print("PASS revisioned source writes, key handling, connection tests and removal")
+        var account = settings.accounts[0]
+        account.enabled = false
+        account.weights["7d"] = 6.25
+        let savedAccount = try payload(.account(account))
+        let fields = savedAccount["account"] as! [String: Any]
+        precondition(savedAccount["action"] as? String == "account" && fields["enabled"] as? Bool == false)
+        precondition(fields["caps"] as? [String: Double] == account.caps && fields["weights"] as? [String: Double] == account.weights)
+        let defaults = try payload(.resetAccount(account.id))
+        precondition(defaults["id"] as? String == "opaque" && defaults["action"] as? String == "resetAccount")
+        account.caps["7d"] = 100.01
+        precondition((try? payload(.account(account))) == nil)
+        account.caps = [:]
+        account.weights["7d"] = 0
+        precondition((try? payload(.account(account))) == nil)
+        account.weights = [:]
+        precondition((try? payload(.account(account))) != nil)
+        var refresh = settings.refresh
+        refresh.magpieMinutes = 1
+        refresh.staleMinutes = 1440
+        refresh.geminiEnabled = false
+        let cadence = try payload(.refresh(refresh))
+        let refreshData = try JSONSerialization.data(withJSONObject: cadence["refresh"]!)
+        let decoded = try JSONDecoder().decode(ServerSettings.Refresh.self, from: refreshData)
+        precondition(cadence["action"] as? String == "refresh" && decoded == refresh)
+        refresh.geminiMinutes = 1441
+        precondition((try? payload(.refresh(refresh))) == nil)
+        let revoked = Repository(store: store, client: Client { _ in (configuration, 401) })
+        do { _ = try await revoked.settings(session: replacement, change: change); preconditionFailure() }
+        catch let failure as ServiceError { precondition(failure == .expired && vault.value == nil) }
+        print("PASS full account windows, reset defaults, refresh bounds and expired authorization")
+        let numbers = try ServerSettings.Account.numbers(["7d": " 6,25 ", "5h": "", "custom": "0.1"], limit: 1000)
+        precondition(numbers == ["7d": 6.25, "custom": 0.1])
+        for invalid in ["-1", "0", "100.1", "NaN", "1,2,3", "--"] {
+            precondition((try? ServerSettings.Account.numbers(["7d": invalid], limit: 100)) == nil)
+        }
+        print("PASS account input decimals, automatic values and limits")
     }
 }

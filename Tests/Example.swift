@@ -8,7 +8,8 @@ import AppKit
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let now = instant("2026-12-14T12:48:00+08:00")!
         func date(_ stamp: String) -> String { "2026-12-" + stamp + ":00+08:00" }
-        let prefs = Preferences.initial(rules: ["remotes": ["demo": "Demo"]])
+        var prefs = Preferences.initial(rules: ["remotes": ["demo": "Demo"]])
+        prefs.perspective = .remaining
         var snap = Snapshot()
         let rows: [(String, [Int], [Int], [String])] = [
             ("pro", [24, 32], [], ["14T18:30", "15T10:00"]),

@@ -84,6 +84,8 @@ prefs.select("local|grok", true)
 check(prefs.visible.count == 3 && prefs.order.count == 4, "first three, no duplicates")
 prefs.move("local|grok", -1)
 check(prefs.visible.last == "local|grok", "fourth item into tray")
+check(prefs.perspective == .used, "fresh overview starts with usage")
+prefs.perspective = .remaining
 let src = prefs.sources[1]
 check(src.accepts("demo/codex") && !src.accepts("codex"), "source isolation")
 check(
@@ -129,6 +131,12 @@ let panel = QuotaPanel { commands.append($0) }
 panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
 func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
 func labelText() -> [String] { views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue } }
+func modeSwitch() -> NSSegmentedControl? { panel.view.subviews.compactMap { $0 as? NSSegmentedControl }.first }
+func selectedMode() -> String? {
+    guard let control = modeSwitch(), control.selectedSegment >= 0 else { return nil }
+    return control.label(forSegment: control.selectedSegment)
+}
+check(selectedMode() == "剩余" && modeSwitch()?.label(forSegment: 0) == "已用", "header reflects preference")
 check(labelText().contains("+64%") && labelText().contains("72%"), "actual home labels")
 check(!labelText().joined().contains("百分点"), "no verbose labels")
 check(views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "全部刷新" }, "all refresh")
@@ -224,6 +232,17 @@ MainActor.assumeIsolated {
     check(dashboard.expanded == [.wallet(shown.id)], "closing provider clears only its children")
     dashboard.handle(.toggle(.wallet(shown.id)))
     check(dashboard.expanded.isEmpty, "toggle again folds section")
+    let connected = QuotaPanel { dashboard.handle($0) }
+    connected.display(dashboard.prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
+    let mode = connected.view.subviews.compactMap { $0 as? NSSegmentedControl }.first!
+    mode.selectedSegment = 0
+    NSApp.sendAction(mode.action!, to: mode.target, from: mode)
+    check(dashboard.prefs.perspective == .used, "popover action updates global preference")
+    views(connected.view).compactMap { $0 as? TapButton }.first { $0.title == "重置日历" }?.performClick(nil)
+    connected.display(dashboard.prefs, uiSnap, expanded: dashboard.expanded, working: nil, message: nil, now: now)
+    let calendar = views(connected.view).compactMap { ($0 as? NSTextField)?.stringValue }
+    check(calendar.contains("七天重置预测") && calendar.contains("28% → 0%") && calendar.contains("QuotaPace"),
+          "calendar presents before/after in the selected perspective")
     var edited = prefs
     edited.remove("demo")
     dashboard.configure(edited)
@@ -231,7 +250,7 @@ MainActor.assumeIsolated {
     dashboard.shutdown()
 }
 panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
-let header = views(panel.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == "OpenAI" }!
+let header = views(panel.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Codex" }!
 check(header.frame.width >= header.cell!.cellSize.width, "provider heading does not truncate")
 let mounted = NSWindow(contentRect: panel.view.bounds, styleMask: .borderless, backing: .buffered, defer: false)
 mounted.contentView = panel.view
@@ -261,7 +280,7 @@ func tapTestButton(_ hint: String) {
 }
 tapTestButton("刷新所有已选供应商")
 check(commands.last == .refresh(.all), "click refresh all")
-tapTestButton("刷新 demo-host · OpenAI")
+tapTestButton("刷新 demo-host · Codex")
 check(commands.last == .refresh(.provider(shown.id)), "click refresh provider")
 panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
 tapTestButton("刷新 " + uiSample.alias)
@@ -363,7 +382,7 @@ check(mixedWallet.countText == "2 张" && mixedWallet.partial, "plain count with
 check(Group(id: shown.id, accounts: [partial]).wallet(now).countText == "未知", "all missing stays unknown")
 panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
 let providerAreas = views(panel.view).compactMap { $0 as? TapButton }.filter {
-    $0.toolTip?.hasPrefix("OpenAI · ") == true
+    $0.toolTip?.hasPrefix("Codex · ") == true
 }
 let firstMeter = views(panel.view).compactMap { $0 as? Meter }.first!
 check(
@@ -371,7 +390,7 @@ check(
         && providerAreas[0].frame.maxX > firstMeter.frame.maxX, "one continuous full-width pressed provider area")
 let firstArea = providerAreas[0]
 let actionRefresh = views(panel.view).compactMap { $0 as? TapButton }.first {
-    $0.toolTip == "刷新 demo-host · OpenAI"
+    $0.toolTip == "刷新 demo-host · Codex"
 }!
 let refreshPt = NSPoint(x: actionRefresh.frame.midX, y: actionRefresh.frame.midY)
 check(
@@ -431,14 +450,14 @@ check(
     "redraw when only signed text changes")
 panel.display(usage, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
 check(
-    labelText().contains("额度概览") && labelText().contains("Claude") && labelText().contains(uiSample.shortName),
+    labelText().contains("QuotaPace") && labelText().contains("Claude") && labelText().contains(uiSample.shortName),
     "expanding details keeps overview and other providers")
 for perspective in [prefs, usage] {
     panel.display(perspective, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
     let text = labelText()
     check(!text.contains { $0.contains("上限内") || $0 == "账号明细" || $0 == "重置后" + perspective.perspective.label },
         "do not repeat the perspective or add a caption above the first account")
-    check(text.contains(perspective.perspective.label) && text.contains("重置后")
+    check(selectedMode() == perspective.perspective.label && text.contains("重置后")
         && text.contains("变化") && text.contains("Pro 200 · 20×"), "retain mode, distinct forecast columns and the plan")
 }
 
@@ -446,7 +465,7 @@ check(
     !views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
     "no help or navigation")
 check(
-    labelText().contains("已用") && labelText().contains("28%") && labelText().contains("-64%")
+    selectedMode() == "已用" && labelText().contains("28%") && labelText().contains("-64%")
         && labelText().contains("-28%") && labelText().contains("0%"),
     "used view covers inline account, pace, and projected usage")
 check(
@@ -454,12 +473,12 @@ check(
     "short names throughout inline account list")
 panel.display(usage, uiSnap, expanded: [.wallet(shown.id)], working: nil, message: nil, now: now)
 check(
-    labelText().contains("额度概览") && labelText().contains("重置卡") && !labelText().joined().contains("@"),
+    labelText().contains("QuotaPace") && labelText().contains("重置卡") && !labelText().joined().contains("@"),
     "inline private wallet")
 let subrow = Disclosure.account(shown.id, "7d", uiSample.id)
 panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d"), subrow], working: nil, message: nil, now: now)
 check(
-    labelText().contains("额度概览") && labelText().contains("Pro 200 · 20×") && labelText().contains("通用倍率")
+    labelText().contains("QuotaPace") && labelText().contains("Pro 200 · 20×") && labelText().contains("通用倍率")
         && labelText().contains(uiSample.alias), "account row reveals additional information in place")
 check(
     views(panel.view).compactMap { $0 as? RowButton }.allSatisfy {
@@ -471,7 +490,7 @@ let namedGroup = Group(id: shown.id, accounts: [longNameSample])
 panel.display(
     prefs, Snapshot(groups: [shown.id: namedGroup]), expanded: [.detail(shown.id, "7d")], working: nil,
     message: nil, now: now)
-let countdownText = relativeTime(namedGroup.pool(now).events.first!.at, now: now)
+let countdownText = shortDate(namedGroup.pool(now).events.first!.at, now: now)
 let countdownField = views(panel.view).compactMap { $0 as? NSTextField }.first {
     $0.stringValue.contains(countdownText)
 }
@@ -681,7 +700,7 @@ check(
 check(
     !views(panel.view).contains { $0 is Choice } && !labelText().contains("自动刷新"),
     "keep automatic sync in settings only")
-check(labelText().contains(where: { $0.hasPrefix("2天后重置") }), "overview uses a short relative reset")
+check(labelText().contains(where: { $0.contains("重置 → 100%") }), "overview shows resulting quota")
 check(
     [
         relativeTime(now + 1, now: now), relativeTime(now + 180, now: now), relativeTime(now + h, now: now),
@@ -949,7 +968,7 @@ for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 }
 // Small timestamp labels should still have at least 4.5:1 contrast in each appearance.
 let countdownLabel = views(legibilityPanel.view).compactMap { $0 as? NSTextField }.first {
-    $0.stringValue.contains("后重置")
+    $0.stringValue.contains("重置 →")
 }!
 for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
     NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
@@ -963,6 +982,22 @@ for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
         check(ratio >= 4.5, "readable reset time on a solid background")
     }
 }
+var legacyDisplay = legacy
+legacyDisplay.removeValue(forKey: "showCount")
+legacyDisplay.removeValue(forKey: "theme")
+let oldDisplay = readSettings(legacyDisplay)
+check(oldDisplay == prefs, "old settings retain account counts and system appearance")
+let displayPrefs = SettingsWindow(prefs: oldDisplay, snapshot: uiSnap, apply: { newPrefs = $0 }, discover: {})
+func appearanceMenu() -> Choice? { controls(displayPrefs).compactMap { $0 as? Choice }.first { $0.toolTip == "外观" } }
+check(appearanceMenu()?.itemTitles == ["跟随系统", "浅色", "深色"], "native theme options")
+appearanceMenu()?.selectItem(withTitle: "深色")
+if let item = appearanceMenu() { NSApp.sendAction(item.action!, to: item.target, from: item) }
+controls(displayPrefs).first { $0.title == "显示账号数" }?.performClick(nil)
+let restoredDisplay = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(newPrefs))
+panel.display(restoredDisplay, uiSnap, expanded: [], working: nil, message: nil, now: now)
+check(panel.view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua &&
+    !labelText().contains { $0.contains("个账号") }, "device appearance and account count survive restart")
+check(controls(displayPrefs).contains { $0.title == "显示账号数" && $0.state == .off }, "saved count setting")
 check(editor.window?.title == "QuotaPace 设置", "new settings window identity")
 check(Tray(prefs: Preferences(sources: [], order: []), data: Snapshot(), now: now).tooltip.hasPrefix("QuotaPace"),
       "empty tray identifies QuotaPace")

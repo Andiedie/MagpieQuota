@@ -5,7 +5,7 @@ from typing import Any
 from unittest.mock import patch
 
 from quota import account_id, iso
-from sources import magpie
+from sources import LocalOnly, magpie
 
 
 class SourcesTest(unittest.TestCase):
@@ -23,6 +23,35 @@ class SourcesTest(unittest.TestCase):
             }
             for p in ("codex", "claude")
         ]
+
+    def test_gateway_declines_redirects_with_urllib_arguments(self):
+        self.assertIsNone(
+            LocalOnly().redirect_request(
+                req=None, fp=None, code=302, msg="Found", headers={}, newurl="https://other.example.org"
+            )
+        )
+
+    def test_refresh_respects_selected_provider_threshold_and_account(self):
+        now = 1800000000
+        for meta in self.limits.values():
+            meta["user"] = "sample"
+        self.limits[account_id("claude", "ignored")] = {"enabled": True, "user": "ignored"}
+        rules = {
+            "source": {"providers": ["claude"], "id": "local", "key": "fixture"},
+            "staleMinutes": 5,
+            "refreshStale": True,
+            "excludedAccounts": [account_id("claude", "ignored")],
+        }
+        rows = [dict(r, readAt=iso(now - 301)) for r in self.rows]
+        with (
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.time.time", return_value=now),
+            patch("sources.gateway", return_value=rows) as gw,
+        ):
+            magpie(rules)
+            self.assertEqual(gw.call_args_list[1].args[1], {"user": "sample", "provider": "claude"})
+            self.assertEqual(gw.call_count, 3)
+            self.assertTrue(all(c.kwargs.get("key") == "fixture" for c in gw.call_args_list))
 
     def test_bad_card_does_not_suppress_healthy_provider(self):
         self.rows[0]["windows"] = None

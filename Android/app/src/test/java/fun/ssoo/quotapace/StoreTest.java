@@ -74,12 +74,12 @@ public class StoreTest {
     @Test public void detailIsEphemeralAndWalletGated() throws Exception {
         Store s = connected();
         s.refresh(api, "pools/codex", 200L);
-        assertEquals(12d, s.detail.accounts.get(0).windows.get(0).usedPct, 0d);
-        assertNull(s.detail.wallet);
+        assertEquals(12d, s.detail("codex", 200L).accounts.get(0).windows.get(0).usedPct, 0d);
+        assertNull(s.detail("codex", 200L).wallet);
         assertFalse(Quota.JSON.toJson(s).contains("windows"));
         status = 403;
         s.refresh(api, "pools/codex", 300L);
-        assertNull(s.detail);
+        assertNull(s.detail("codex", 300L));
         assertNotNull(s.summary);
         assertTrue(s.denied.contains("pools/codex"));
         s.refresh(api, "summary", 400L);
@@ -103,5 +103,38 @@ public class StoreTest {
         s.refresh(api, "forecast", 300L);
         assertEquals("codex", s.forecast.events.get(0).id);
         assertNull(s.forecast.events.get(0).afterUsedPct);
+    }
+
+    @Test public void overviewKeepsSeparateWeeklyFableAndWalletInMemory() throws Exception {
+        Store s = connected();
+        s.session.scopes.add("wallet");
+        s.refresh(new Api((url, auth, body) -> new Api.Reply(200, """
+                {"id":"claude","usableFablePct":27,"accounts":[],"unknown":true,
+                 "fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22,"afterUsedPct":null}}
+                """)), "pools/claude", 120L);
+        Store copy = s.copy();
+        copy.refresh(api, "pools/codex", 150L);
+        assertEquals(36d, copy.detail("claude", 150L).fable.usedPct, 0d);
+        assertEquals(27d, copy.detail("claude", 150L).usableFablePct, 0d);
+        assertEquals(123d, copy.detail("codex", 150L).wallet.credits, 0d);
+        assertNull(s.detail("codex", 150L));
+        assertNull(copy.detail("claude", 120L + 86_400_000L));
+        assertFalse(Quota.JSON.toJson(copy).contains("usableFablePct"));
+        status = 403;
+        copy.refresh(api, "pools/codex", 160L);
+        assertNull(copy.detail("codex", 160L));
+        assertNotNull(copy.detail("claude", 160L));
+        status = 401;
+        copy.refresh(api, "summary", 170L);
+        assertNull(copy.detail("claude", 170L));
+    }
+
+    @Test public void fableUsesProviderMeasurementWhenWindowHasNoOwnTime() throws Exception {
+        Store s = connected();
+        s.refresh(new Api((url, auth, body) -> new Api.Reply(200, """
+                {"id":"claude","observedAt":"2026-12-12T07:05:00Z","checkedAt":"2026-12-12T08:05:00Z",
+                 "fable":{"usedPct":12,"expectedUsedPct":null},"accounts":[]}
+                """)), "pools/claude", 600L);
+        assertEquals("2026-12-12T07:05:00Z", s.detail("claude", 600L).fable.observedAt);
     }
 }

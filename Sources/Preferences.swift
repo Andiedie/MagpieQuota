@@ -42,6 +42,16 @@ enum Perspective: String, Codable, CaseIterable {
     }
     func recovery(_ gain: Double) -> String { (self == .used ? "-" : "+") + percent(gain, precise: true) }
 }
+enum DisplayTheme: String, Codable, CaseIterable {
+    case system, light, dark
+    var title: String {
+        switch self {
+        case .system: return "跟随系统"
+        case .light: return "浅色"
+        case .dark: return "深色"
+        }
+    }
+}
 struct Preferences: Codable, Equatable {
     var sources: [Source]
     var order: [String]
@@ -53,14 +63,16 @@ struct Preferences: Codable, Equatable {
     var staleMinutes = 10
     var perspective: Perspective = .remaining
     var showEmail = true
+    var showCount = true
+    var theme: DisplayTheme = .system
     // Local sources, ordering and polling policy remain intact while the server is active.
     var server: ServerLink? = nil
     private static let serverRows = ["local|claude", "local|codex", "local|agy-cli"]
     func usesFable(_ group: Group) -> Bool {
-        group.hasFable && (server != nil || fable.contains(group.id))
+        group.hasFable && server == nil && fable.contains(group.id)
     }
     func providerName(_ provider: String) -> String {
-        server != nil && provider == "codex" ? "Codex" : brand(provider)
+        provider == "codex" ? "Codex" : brand(provider)
     }
     func sourceName(_ key: String) -> String {
         server == nil ? (source(key)?.name ?? "") : "服务器"
@@ -82,7 +94,8 @@ struct Preferences: Codable, Equatable {
             sources.append(Source(id: id, name: alias, prefix: id, owner: alias))
         }
         let owner = sources.dropFirst().first?.id ?? "local"
-        return Preferences(sources: sources, order: [owner + "|codex", owner + "|claude", "local|agy-cli"])
+        return Preferences(sources: sources, order: [owner + "|codex", owner + "|claude", "local|agy-cli"],
+                           perspective: .used)
     }
     mutating func select(_ id: String, _ flag: Bool) {
         if !flag { order.removeAll { $0 == id } } else if !order.contains(id) { order.append(id) }
@@ -117,6 +130,8 @@ extension Preferences {
         }
         perspective = try box.decodeIfPresent(Perspective.self, forKey: .perspective) ?? .remaining
         showEmail = try box.decodeIfPresent(Bool.self, forKey: .showEmail) ?? true
+        showCount = try box.decodeIfPresent(Bool.self, forKey: .showCount) ?? true
+        theme = (try? box.decode(DisplayTheme.self, forKey: .theme)) ?? .system
         server = try box.decodeIfPresent(ServerLink.self, forKey: .server)
     }
 }

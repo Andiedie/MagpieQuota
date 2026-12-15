@@ -349,7 +349,10 @@ import AppKit
                 prefs: prefs, snapshot: data, apply: { [weak self] in self?.configure($0) },
                 discover: { [weak self] in self?.request(.discover) },
                 connect: { [weak self] address, token in try await self?.connect(address: address, token: token) },
-                disconnect: { [weak self] in try self?.disconnect() })
+                disconnect: { [weak self] in try self?.disconnect() },
+                manage: { [serverClient, serverKeys] link, change in
+                    try await serverClient.settings(link, keys: serverKeys, change: change)
+                })
             w.window?.delegate = self
             editor = w
         }
@@ -376,7 +379,14 @@ import AppKit
             }
             refreshPanel()
             schedule()
+        case .perspective(let mode):
+            var change = prefs
+            change.perspective = mode
+            configure(change)
         case .refresh(let scope): request(scope)
+        case .manage(let provider):
+            settings()
+            editor?.showAccounts(provider)
         case .settings: settings()
         case .quit: quit()
         }

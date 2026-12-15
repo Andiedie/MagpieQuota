@@ -12,7 +12,6 @@ import WidgetKit
     @Published var message: String?
     @Published var route: Route = .overview
     @Published var expanded: Set<String> = []
-    @Published var showGuide = false
     private var loading: Set<Provider> = []
     private let store: SharedStore
     private let repo: Repository
@@ -26,7 +25,39 @@ import WidgetKit
     var pools: [Pool] { snapshot?.summary.pools ?? [] }
     var selection: Provider? {
         if case .pool(let id) = route { return id }
+        if route == .fable { return .claude }
+        if route == .wallet { return .codex }
         return route == .overview ? pools.first?.id : nil
+    }
+
+    @Published private(set) var settingsProvider: Provider?
+    @Published private(set) var savingSettings = false
+    private var previousRoute: Route = .overview
+
+    func manageAccounts(_ provider: Provider? = nil) {
+        if route != .settings { previousRoute = route }
+        settingsProvider = provider
+        route = .settings
+    }
+
+    func closeSettings() {
+        settingsProvider = nil
+        route = previousRoute
+        previousRoute = .overview
+    }
+
+    func settings(_ change: ServerSettings.Change? = nil) async throws -> ServerSettings {
+        guard let session else { throw ServiceError.expired }
+        if change != nil { savingSettings = true }
+        defer { if change != nil { savingSettings = false } }
+        do {
+            let result = try await repo.settings(session: session, change: change)
+            guard self.session?.id == session.id else { throw CancellationError() }
+            return result
+        } catch {
+            if self.session?.id == session.id { _ = expired(error) }
+            throw error
+        }
     }
 
     func restore() {
@@ -45,7 +76,6 @@ import WidgetKit
         message = nil
         do {
             session = try await repo.connect(address: address, token: token)
-            showGuide = true
         } catch { message = explanation(error) }
         busy = false
         if session != nil { await sync() }
@@ -68,9 +98,10 @@ import WidgetKit
     private func reset() {
         clearDetails()
         session = nil
+        settingsProvider = nil
+        previousRoute = .overview
         snapshot = nil
         route = .overview
-        showGuide = false
         message = nil
     }
 
@@ -85,7 +116,12 @@ import WidgetKit
             snapshot = result
             details = details.filter { key, _ in pools.contains { $0.id == key } }
             async let events: Void = loadForecast(session)
-            if let selection { await loadDetail(selection, force: true) }
+            let first = selection
+            if let first { await loadDetail(first, force: true) }
+            for pool in pools where pool.id != first {
+                guard self.session?.id == session.id else { break }
+                await loadDetail(pool.id, force: true)
+            }
             await events
         } catch {
             guard self.session?.id == session.id else { return }

@@ -56,6 +56,37 @@ class WebTest(unittest.TestCase):
         self.cookie = cookie.split(";", 1)[0]
         return result["deviceId"]
 
+    def test_shared_refresh_settings(self):
+        token = secrets.token_urlsafe(32)
+        self.store.server_token_hash = digest(token)
+        self.store.manage = True
+        info, cookie = self.request("/web/pair", {"token": token})
+        self.cookie = cookie.split(";", 1)[0]
+        initial = self.request("/web/settings")[0]
+        body = {
+            "action": "refresh",
+            "deviceId": info["deviceId"],
+            "revision": initial["revision"],
+            "refresh": dict(initial["refresh"], magpieMinutes=17, refreshStale=True),
+        }
+        self.request("/web/settings", body, 403, "https://elsewhere.example")
+        self.request("/web/settings", dict(body, deviceId="another"), 409)
+        for bad in [0, True, 1441, "30", 1.5]:
+            self.request(
+                "/web/settings", dict(body, refresh=dict(body["refresh"], magpieMinutes=bad)), 400
+            )
+        result = self.request("/web/settings", body)[0]
+        self.assertNotEqual(result["revision"], initial["revision"])
+        self.assertEqual(result["refresh"], body["refresh"])
+        self.request("/web/settings", body, 409)
+        self.assertEqual(self.request("/web/settings")[0], result)
+        self.assertEqual(Store(self.store.path).config()["refresh"], body["refresh"])
+        self.assertEqual(self.store.settings.stat().st_mode & 0o777, 0o600)
+        self.cookie = None
+        self.request("/web/settings", body, 401)
+        self.pair(["summary", "detail", "wallet"])
+        self.request("/web/settings", body, 403)
+
     def test_scopes_and_disconnection(self):
         now = int(time.time())
         account = {

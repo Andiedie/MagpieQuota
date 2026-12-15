@@ -30,7 +30,7 @@ public final class WidgetSettings extends Screen {
         android.appwidget.AppWidgetProviderInfo info = AppWidgetManager.getInstance(this).getAppWidgetInfo(id);
         if (info == null || !new ComponentName(this, QuotaWidget.class).equals(info.provider)) { finish(); return; }
         content();
-        heading("QuotaPace · 小组件");
+        heading("桌面小组件");
         note(body, "只更改当前组件。缩小时，自动模式显示排在首位的供应商。");
         heading("供应商");
         String fixed = Prefs.fixed(this, id);

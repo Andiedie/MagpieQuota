@@ -14,18 +14,30 @@ enum Stamp {
     }
 }
 
+struct BrandTitle: View {
+    var compact = false
+    var body: some View {
+        HStack(spacing: compact ? 5 : 10) {
+            Image("QuotaPaceLogo").resizable()
+                .frame(width: compact ? 17 : 30, height: compact ? 17 : 30)
+                .clipShape(RoundedRectangle(cornerRadius: compact ? 4 : 7, style: .continuous))
+                .accessibilityHidden(true)
+            Text("QuotaPace").font(compact ? .caption.bold() : .title3.bold())
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }.accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct ProviderTitle: View {
     let provider: Provider
+    var size: CGFloat = 18
     var body: some View {
-        HStack(spacing: 6) {
-            switch provider {
-            case .claude: Image(systemName: "sun.max.fill").foregroundStyle(.orange)
-            case .codex: Image(systemName: "hexagon").foregroundStyle(.primary)
-            case .gemini: Image(systemName: "sparkle").foregroundStyle(.blue)
-            }
+        HStack(spacing: 7) {
+            Image(provider.rawValue).renderingMode(provider == .codex ? .template : .original)
+                .resizable().scaledToFit().foregroundStyle(.primary)
+                .frame(width: size, height: size).accessibilityHidden(true)
             Text(provider.title).fontWeight(.semibold)
-        }
-        .lineLimit(1).accessibilityElement(children: .combine)
+        }.accessibilityElement(children: .combine)
     }
 }
 
@@ -39,9 +51,9 @@ struct UsageBar: View {
         GeometryReader { proxy in
             let width = proxy.size.width
             ZStack(alignment: .leading) {
-                Capsule().fill(.secondary.opacity(0.22))
+                Capsule().fill(Color(.tertiarySystemFill))
                 if let used {
-                    Capsule().fill(.primary.opacity(0.76)).frame(width: width * fraction(used))
+                    Capsule().fill(Color(.label).opacity(0.82)).frame(width: width * fraction(used))
                 }
                 if let expected { marker(expected, width, .secondary) }
                 if let cap, cap < 100 { marker(cap, width, .purple) }

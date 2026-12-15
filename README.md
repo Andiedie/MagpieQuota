@@ -23,7 +23,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 <p align="center"><em>These screenshots show the earlier macOS 1.4.1 client with sample data.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac.
+**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage gateways, account limits and collection intervals on all four platforms. Existing read-only connections retain their permissions.
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. If you stop using Claude now, the next reset brings the total back to **75%**.
 

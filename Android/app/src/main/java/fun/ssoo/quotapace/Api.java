@@ -76,6 +76,12 @@ final class Api {
         return request(base(session.base), path, "Bearer " + session.token, null);
     }
 
+    Settings settings(Session session, JsonObject change) throws IOException {
+        String body = change == null ? null : Quota.JSON.toJson(change);
+        String raw = request(base(session.base), "settings", "Bearer " + session.token, body);
+        return Quota.JSON.fromJson(raw, Settings.class);
+    }
+
     private String request(String base, String path, String bearer, String body) throws IOException {
         Reply reply = transport.send(new URL(base + "/v1/" + path), bearer, body);
         if (reply.status != 200) throw new Http(reply.status);

@@ -57,6 +57,198 @@ class ServiceTest(unittest.TestCase):
         self.req(token=first["token"], status=401)
         self.req(token=second["token"])
 
+    def test_management_is_opt_in_only_for_new_shared_logins(self):
+        value = secrets.token_urlsafe(24)
+        self.store.server_token_hash = service.digest(value)
+        old = self.req("/v1/pair", data={"token": value})
+        self.store.manage = True
+        user = self.req("/v1/pair", data={"token": value})
+        self.assertIn("manage", user["scopes"])
+        self.req("/v1/settings", status=401)
+        self.req("/v1/settings", old["token"], status=403)
+        opts = self.req("/v1/settings", user["token"])
+        self.assertEqual(opts["sources"][0]["id"], "local")
+        self.assertEqual(opts["refresh"]["magpieMinutes"], 10)
+        self.assertEqual(opts["accounts"], [])
+        self.store.manage = False
+        self.req("/v1/settings", user["token"], status=403)
+
+    def manager(self):
+        value = secrets.token_urlsafe(32)
+        self.store.server_token_hash = service.digest(value)
+        self.store.manage = True
+        return self.req("/v1/pair", data={"token": value})["token"]
+
+    def test_sources_are_shared_and_key_is_write_only(self):
+        token = self.manager()
+        first = self.req("/v1/settings", token)
+        key = secrets.token_urlsafe(32)
+        draft = {
+            "id": "",
+            "name": "Studio",
+            "prefix": "office",
+            "url": "https://studio.example.org",
+            "enabled": True,
+            "providers": ["claude"],
+            "key": key,
+        }
+
+        def write(c, source, status=200):
+            return self.req(
+                "/v1/settings",
+                token,
+                {"action": "source", "revision": c["revision"], "source": source},
+                status,
+            )
+
+        second = write(first, draft)
+        self.assertNotIn(key, json.dumps(second))
+        self.assertTrue(second["sources"][1]["hasKey"])
+        self.assertEqual(self.req("/v1/settings", token), second)
+        source = second["sources"][1]
+        write(second, dict(source, url="https://another.example.org"), 400)
+        write(second, dict(draft, providers=[]), 400)
+        write(second, dict(draft, prefix="/"), 400)
+        write(second, dict(draft, url="http://example.org"), 400)
+        write(second, dict(draft, url="https://name@example.org"), 400)
+        third = write(second, dict(source, name="工作室", enabled=False))
+        self.assertEqual(self.store.config()["sources"][1]["key"], key)
+        self.assertFalse(third["sources"][1]["enabled"])
+        fourth = write(third, dict(third["sources"][1], clearKey=True))
+        self.assertFalse(fourth["sources"][1]["hasKey"])
+        self.assertNotIn(key, self.store.settings.read_text())
+        erase = {"action": "remove", "revision": fourth["revision"], "id": "local"}
+        self.req("/v1/settings", token, erase, 400)
+        response = self.req("/v1/settings", token, dict(erase, id=source["id"]))
+        self.assertEqual(response["sources"], first["sources"])
+
+    def test_gateway_test_uses_draft_without_persisting_or_forwarding_data(self):
+        token = self.manager()
+        initial = self.req("/v1/settings", token)
+        body = {"action": "test", "revision": initial["revision"], "source": initial["sources"][0]}
+        with patch("sources.gateway", return_value=[{"user": "private", "provider": "claude"}]) as api:
+            result = self.req("/v1/settings", token, body)
+            self.assertEqual(result, initial)
+            self.assertEqual(api.call_count, 1)
+        with patch("sources.gateway", side_effect=OSError("sensitive")):
+            result = self.req("/v1/settings", token, body, 422)
+            self.assertNotIn("sensitive", str(result))
+        self.assertFalse(self.store.settings.exists())
+
+    def test_account_rules_apply_at_read_time_and_reset_to_measured_limits(self):
+        token = self.manager()
+        now = int(time.time())
+        account = {
+            "id": "claude-a004",
+            "plan": "max",
+            "read": now,
+            "windows": {
+                "7d": {"cap": 100, "used": 40, "weight": 5, "reset": now + 600},
+                "fable/7d": {"cap": 100, "used": 15, "weight": 2.5, "reset": now + 600},
+            },
+        }
+        service.save(self.store.snapshot, {"claude": {"checked": now, "accounts": [account]}})
+        initial = self.req("/v1/settings", token)
+        entry = initial["accounts"][0]
+        self.assertEqual(entry["label"], "账号 A004")
+        body = {
+            "action": "account",
+            "revision": initial["revision"],
+            "account": {**entry, "caps": {"7d": 80}, "weights": {"7d": 6.25}},
+        }
+        for bad in [0, -1, True, 101]:
+            self.req("/v1/settings", token, {**body, "account": {**entry, "caps": {"7d": bad}}}, 400)
+        s = self.req("/v1/settings", token, body)
+        self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 50)
+        d = self.req("/v1/pools/claude", token)
+        self.assertEqual(d["fable"]["usedPct"], 15)
+        self.assertEqual(d["accounts"][0]["windows"][0]["weight"], 6.25)
+        self.assertEqual(
+            self.req("/v1/mac", token)["groups"]["local|claude"]["accounts"][0]["windows"]["7d"]["cap"],
+            80,
+        )
+        account_body = dict(s["accounts"][0], enabled=False)
+        s = self.req("/v1/settings", token, dict(body, revision=s["revision"], account=account_body))
+        self.assertFalse(s["accounts"][0]["enabled"])
+        self.assertEqual(self.req("/v1/pools/claude", token)["accounts"], [])
+        self.assertEqual(self.req("/v1/forecast", token)["events"], [])
+        self.req(
+            "/v1/settings",
+            token,
+            {"action": "resetAccount", "id": entry["id"], "revision": s["revision"]},
+        )
+        self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 40)
+        self.assertEqual(service.load(self.store.snapshot)["claude"]["accounts"][0], account)
+
+    def test_collector_fans_in_by_origin_and_forgets_paused_measurements(self):
+        token = self.manager()
+        first = self.req("/v1/settings", token)
+        other = {
+            "id": "",
+            "name": "Lab",
+            "prefix": "team",
+            "url": "https://studio.example.org",
+            "enabled": True,
+            "providers": ["claude"],
+            "key": secrets.token_urlsafe(24),
+        }
+        s = self.req(
+            "/v1/settings", token, {"action": "source", "revision": first["revision"], "source": other}
+        )
+        s = self.req(
+            "/v1/settings",
+            token,
+            {
+                "action": "refresh",
+                "revision": s["revision"],
+                "refresh": dict(s["refresh"], magpieMinutes=4, geminiEnabled=False, refreshStale=False),
+            },
+        )
+        uid = service.digest("sample")
+        now = int(time.time())
+        sample = {
+            "id": uid,
+            "plan": "pro",
+            "read": now,
+            "windows": {"7d": {"cap": 100, "weight": 1, "used": 30, "reset": now + 7200}},
+        }
+        row = {
+            "provider": "team/claude",
+            "plan": "pro",
+            "user": "sample@example.org",
+            "readAt": service.iso(now),
+            "windows": [{"name": "7 days", "used": 60, "resetsAt": service.iso(now + 7200)}],
+        }
+        with (
+            patch("service.magpie", return_value={"claude": [sample], "codex": []}),
+            patch("service.gemini", return_value=[]) as agy,
+            patch("sources.remote_gateway", return_value=[row, dict(row, provider="claude")]) as remote,
+        ):
+            collect(self.store)
+            collect(self.store)
+            self.assertEqual(remote.call_count, 1)
+            agy.assert_not_called()
+            snapshot = service.load(self.store.snapshot)
+            self.assertEqual(snapshot["claude"]["next"] - snapshot["claude"]["checked"], 240)
+            self.assertNotIn(other["key"], json.dumps(snapshot))
+            self.assertNotIn(row["user"], json.dumps(snapshot))
+            self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 45)
+            current = self.req("/v1/settings", token)
+            self.assertEqual(
+                [x["sourceId"] for x in current["accounts"]], ["local", s["sources"][1]["id"]]
+            )
+            remote.side_effect = OSError()
+            collect(self.store, True)
+            self.assertEqual(self.req(token=token)["pools"][0]["status"], "stale")
+            self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 45)
+            paused = dict(s["sources"][1], enabled=False)
+            self.req(
+                "/v1/settings", token, {"action": "source", "revision": s["revision"], "source": paused}
+            )
+            self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 30)
+            collect(self.store, True)
+            self.assertEqual(remote.call_count, 2)
+
     def test_auth(self):
         self.req(status=401)
         self.req(token="wrong", status=401)

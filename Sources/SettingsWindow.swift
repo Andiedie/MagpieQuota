@@ -22,7 +22,7 @@ final class OverlayScroll: NSScrollView {
         set { super.scrollerStyle = .overlay }
     }
 }
-private final class Toggle: NSButton {
+final class Toggle: NSButton {
     var change: ((Bool) -> Void)?
     init(
         _ parent: NSView, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ caption: String, _ on: Bool,
@@ -70,6 +70,10 @@ private final class RankRow: NSView {
 final class SettingsWindow: NSWindowController {
     private var prefs: Preferences, snapshot: Snapshot
     private let apply: (Preferences) -> Void, discover: () -> Void
+    private let manage: ServerSettingsView.Request
+    private var shared: ServerSettingsView?
+    private let serverTabs = NSSegmentedControl(
+        labels: ["来源", "账号", "刷新", "本机"], trackingMode: .selectOne, target: nil, action: nil)
     private let tabs = NSSegmentedControl(
         labels: ["菜单栏", "来源", "刷新"], trackingMode: .selectOne, target: nil, action: nil)
     private var scroll = OverlayScroll(), offsets = [Int: CGFloat](), page = 0
@@ -87,13 +91,15 @@ final class SettingsWindow: NSWindowController {
         prefs: Preferences, snapshot: Snapshot, apply: @escaping (Preferences) -> Void,
         discover: @escaping () -> Void, login: LoginItem = .system,
         connect: @escaping @MainActor (String, String) async throws -> Void = { _, _ in throw CancellationError() },
-        disconnect: @escaping @MainActor () throws -> Void = { throw CancellationError() }
+        disconnect: @escaping @MainActor () throws -> Void = { throw CancellationError() },
+        manage: @escaping ServerSettingsView.Request = { _, _ in throw SettingsFailure.readOnly }
     ) {
         self.prefs = prefs
         self.snapshot = snapshot
         self.apply = apply
         self.discover = discover
         self.login = login
+        self.manage = manage
         self.connect = connect
         self.disconnect = disconnect
         let w = NSWindow(
@@ -103,6 +109,10 @@ final class SettingsWindow: NSWindowController {
         w.isReleasedWhenClosed = false
         w.title = "QuotaPace 设置"
         w.center()
+        serverTabs.segmentStyle = .rounded
+        serverTabs.segmentDistribution = .fillEqually
+        serverTabs.target = self
+        serverTabs.action = #selector(switchTab)
         tabs.segmentStyle = .rounded
         tabs.target = self
         tabs.action = #selector(switchTab)
@@ -144,12 +154,24 @@ final class SettingsWindow: NSWindowController {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
-    @objc private func switchTab() { render(tabs.selectedSegment) }
+    @objc private func switchTab() {
+        render(prefs.server == nil ? tabs.selectedSegment : serverTabs.selectedSegment)
+    }
     func update(_ prefs: Preferences, _ snap: Snapshot, busy: Bool) {
+        let changed = prefs.server != self.prefs.server
+        if changed {
+            shared?.cancel()
+            shared = nil
+            offsets = [:]
+            page = 0
+        }
         self.prefs = prefs
         snapshot = snap
+        shared?.updateMeasurements(snap)
         searching = busy
-        if sharedTokenField == nil && window?.attachedSheet == nil { render(page) }
+        if sharedTokenField == nil && window?.attachedSheet == nil && (changed || prefs.server == nil || page == 3) {
+            render(page)
+        }
     }
     private func change(_ adjust: (inout Preferences) -> Void) {
         adjust(&prefs)
@@ -184,17 +206,21 @@ final class SettingsWindow: NSWindowController {
         }
     }
     func cancelPairing() {
+        shared?.cancel()
+        shared = nil
         pairingTask?.cancel()
         pairingTask = nil
         sharedTokenField?.stringValue = ""
         sharedTokenField = nil
     }
     private func pairingForm() {
+        window?.setContentSize(NSSize(width: width, height: height))
         let root = Surface(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        root.bg = .windowBackgroundColor
+        root.bg = Palette.paper
         window?.contentView = root
-        root.text("连接 QuotaPace Server", 26, 26, 450, 19, .semibold)
-        root.text("连接后只读取服务器快照。本机来源会暂停，随时可以切回。", 26, 64, 454, 13)
+        root.brandMark()
+        root.text("连接服务器", 310, 17, 170, 14, .semibold, .labelColor, .right)
+        root.text("连接后暂停本机采集，断开后恢复本机来源。", 26, 64, 454, 13)
         root.text("服务器 HTTPS 地址", 26, 112, 450, 13, .medium)
         let address = NSTextField(string: prefs.server?.address ?? "")
         address.placeholderString = "https://"
@@ -216,7 +242,7 @@ final class SettingsWindow: NSWindowController {
         status.frame.size.height = 66
         root.button(230, 413, 99, "取消") { [weak self] in
             self?.cancelPairing()
-            self?.render(1)
+            if let self { self.render(self.prefs.server == nil ? 1 : 3) }
         }.keyEquivalent = "\u{1b}"
         let submit = root.button(345, 411, 142, "连接", blue: true, h: 32) { [weak self] in
             guard let self, self.pairingTask == nil, let submit = self.submitPairing else { return }
@@ -234,7 +260,7 @@ final class SettingsWindow: NSWindowController {
                     guard !Task.isCancelled, let self else { return }
                     self.pairingTask = nil
                     self.sharedTokenField = nil
-                    self.render(1)
+                    self.render(self.prefs.server == nil ? 1 : 0)
                 } catch {
                     guard !Task.isCancelled, let self else { return }
                     self.pairingTask = nil
@@ -251,21 +277,94 @@ final class SettingsWindow: NSWindowController {
         submitPairing = submit
         window?.makeFirstResponder(address.stringValue.isEmpty ? address : tokenField)
     }
-    private func serverDetails(_ root: Surface, _ list: Surface, _ link: ServerLink) {
-        root.text("QuotaPace Server · 只读", 22, 64, 290, 15, .semibold)
-        root.button(366, 57, 118, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
+    private func deviceDisplay(_ parent: NSView, y: CGFloat) {
+        _ = Toggle(parent, 14, y, 165, "显示账号数", prefs.showCount) { [weak self] on in
+            self?.change { $0.showCount = on }
+        }
+        let right = parent.frame.width - 15
+        parent.text("外观", right - 189, y + 3, 43, 13, .medium)
+        let themes = DisplayTheme.allCases
+        let theme = Choice(NSRect(x: right - 143, y: y - 2, width: 143, height: 27), items: themes.map(\.title),
+                           current: themes.firstIndex(of: prefs.theme) ?? 0, help: "外观") { [weak self] index in
+            self?.change { $0.theme = themes[index] }
+        }
+        parent.addSubview(theme)
+    }
+    func showAccounts(_ provider: String) {
+        guard let link = prefs.server, sharedTokenField == nil, shared?.saving != true else { return }
+        serverPage(1, link: link, provider: provider)
+    }
+    private func serverPage(_ index: Int, link: ServerLink, provider: String? = nil) {
+        page = index
+        let root = Surface(frame: NSRect(x: 0, y: 0, width: 582, height: 616))
+        root.bg = Palette.paper
+        window?.setContentSize(root.frame.size)
+        window?.contentView = root
+        root.brandMark()
+        root.text(index == 3 ? "本机设置" : "服务器设置", 191, 19, 200, 13, .medium, .secondaryLabelColor, .center)
+        root.button(505, 11, 66, "完成", blue: true, h: 30) { [weak self] in self?.doneEditing() }
+        root.line(55)
+        serverTabs.frame = NSRect(x: 18, y: 70, width: 546, height: 31)
+        serverTabs.selectedSegment = index
+        root.addSubview(serverTabs)
+        if index != 3 {
+            let pane = shared ?? ServerSettingsView(link, tabs: serverTabs, request: manage)
+            shared = pane
+            root.addSubview(pane)
+            pane.updateMeasurements(snapshot)
+            pane.show(index, provider: provider)
+            return
+        }
+        shared?.cancel()
+        shared = nil
+        root.text("本机显示", 18, 125, 350, 17, .semibold)
+        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 213))
+        display.border = .separatorColor
+        display.corner = 12
+        root.addSubview(display)
+        display.text("额度视角", 14, 14, 176, 13, .medium)
+        display.addSubview(Choice(NSRect(x: 389, y: 10, width: 143, height: 27), items: ["已用", "剩余"],
+                                  current: prefs.perspective == .used ? 0 : 1, help: "额度视角") { [weak self] index in
+            self?.change { $0.perspective = index == 0 ? .used : .remaining }
+        })
+        display.line(43, 14)
+        display.text("同步间隔", 14, 57, 180, 13, .medium)
+        display.addSubview(Choice(NSRect(x: 389, y: 53, width: 143, height: 27), items: intervals.map(intervalName),
+                                  current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔") { [weak self] i in
+            self?.change { $0.minutes = intervals[i] }
+        })
+        display.line(86, 14)
+        _ = Toggle(display, 12, 97, 209, "显示额度百分比", prefs.numbers) { [weak self] on in
+            self?.change { $0.numbers = on }
+        }
+        let preview = NSImageView(frame: NSRect(x: 350, y: 95, width: 178, height: 28))
+        preview.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
+        display.addSubview(preview)
+        display.line(129, 14)
+        let launch = Toggle(display, 12, 138, 193, "开机启动", false) { [weak self] on in self?.changeLogin(on) }
+        loginToggle = launch
+        loginApproval = display.button(375, 135, 151, "在登录项中允许", blue: true) { [weak self] in
+            self?.login.openSettings()
+        }
+        readLoginStatus()
+        display.line(170, 14)
+        deviceDisplay(display, y: 180)
+        root.text("服务器连接", 18, 400, 200, 16, .semibold)
+        root.button(440, 394, 123, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
             [weak self] in self?.discover()
         }.isEnabled = !searching
-        list.text(link.address, 18, 18, 432, 13, .medium)
+        let list = Surface(frame: NSRect(x: 18, y: 433, width: 546, height: 173))
+        list.border = .separatorColor
+        list.corner = 12
+        root.addSubview(list)
+        list.text(link.address, 14, 15, 518, 14, .medium)
         let error = snapshot.errors["local"]
-        let status = snapshot.checked["local"].map { "上次同步 " + age($0) } ?? "等待读数"
-        list.text(error ?? status, 18, 46, 432, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
-        list.line(82, 16)
-        list.text("Claude、Codex、Gemini", 18, 101, 430, 13, .medium)
-        list.text("只读取服务器快照，不会向供应商发起刷新。本机来源已暂停。", 18, 130, 435, 12, .regular, .secondaryLabelColor)
-        list.text("断开会移除本机的设备凭据。再次连接可使用同一 Token。", 18, 160, 430, 12, .regular, .secondaryLabelColor)
-        list.button(14, 202, 128, "重新连接…", blue: true) { [weak self] in self?.pairingForm() }
-        list.button(290, 202, 164, "断开并返回本机") { [weak self] in
+        let status = snapshot.checked["local"].map { "上次同步 " + shortDate($0) } ?? "等待读数"
+        list.text(error ?? status, 14, 43, 518, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
+        list.line(75, 14)
+        list.text("断开会移除本机的设备凭据。再次连接可使用同一 Token。", 14, 89, 518, 12, .regular, .secondaryLabelColor)
+        list.button(8, 125, 100, "重新连接…", blue: true) { [weak self] in self?.pairingForm() }
+        list.button(375, 125, 158, "断开并返回本机") { [weak self] in
             guard let self else { return }
             do { try self.disconnect() }
             catch {
@@ -277,13 +376,17 @@ final class SettingsWindow: NSWindowController {
         }
     }
     func render(_ index: Int) {
+        window?.appearance = prefs.theme.appearance
+        if let link = prefs.server { serverPage(index, link: link); return }
+        window?.setContentSize(NSSize(width: width, height: height))
         if scroll.documentView != nil { offsets[page] = scroll.contentView.bounds.minY }
         page = index
         tabs.selectedSegment = index
         let root = Surface(frame: NSRect(x: 0, y: 0, width: width, height: height))
-        root.bg = .windowBackgroundColor
+        root.bg = Palette.paper
         window?.contentView = root
-        tabs.frame = NSRect(x: 104, y: 16, width: 298, height: 29)
+        root.brandMark()
+        tabs.frame = NSRect(x: 189, y: 12, width: 298, height: 29)
         root.addSubview(tabs)
         let list = Surface(frame: NSRect(x: 0, y: 0, width: width - 36, height: 348))
         list.bg = .controlBackgroundColor
@@ -291,11 +394,6 @@ final class SettingsWindow: NSWindowController {
         var y: CGFloat = 0
         switch index {
         case 1:
-            if let link = prefs.server {
-                serverDetails(root, list, link)
-                y = 251
-                break
-            }
             root.button(15, 422, 254, "连接 QuotaPace Server…", "link", blue: true) { [weak self] in
                 self?.pairingForm()
             }
@@ -336,7 +434,8 @@ final class SettingsWindow: NSWindowController {
                     let k = s.id + "|" + id
                     list.logo(id, x, y + 3, 16)
                     let caption =
-                        ids.filter { brand($0) == brand(id) }.count > 1 ? brand(id) + " · " + id : brand(id)
+                        ids.filter { prefs.providerName($0) == prefs.providerName(id) }.count > 1
+                        ? prefs.providerName(id) + " · " + id : prefs.providerName(id)
                     let toggle = Toggle(list, x + 21, y, 193, caption, prefs.order.contains(k)) {
                         [weak self] value in self?.change { $0.select(k, value) }
                     }
@@ -359,9 +458,7 @@ final class SettingsWindow: NSWindowController {
                     current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔"
                 ) { [weak self] i in self?.change { $0.minutes = intervals[i] } })
             list.line(50, 16)
-            if prefs.server != nil {
-                list.text("仅同步服务器快照，不会主动刷新供应商。", 18, 66, 435, 12, .regular, .secondaryLabelColor)
-            } else {
+            do {
                 let active = Toggle(list, 15, 64, 282, "读数过旧时主动刷新", prefs.active) { [weak self] v in
                     self?.change { $0.active = v }
                 }
@@ -408,12 +505,8 @@ final class SettingsWindow: NSWindowController {
             _ = Toggle(root, 20, 94, 157, "显示额度百分比", prefs.numbers) { [weak self] v in
                 self?.change { $0.numbers = v }
             }
-            if prefs.server == nil {
-                _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
-                    self?.change { $0.showEmail = v }
-                }
-            } else {
-                root.text("服务器 · 只读", 202, 96, 137, 12, .medium, .secondaryLabelColor)
+            _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
+                self?.change { $0.showEmail = v }
             }
             let im = NSImageView(frame: NSRect(x: 315, y: 60, width: 170, height: 30))
             im.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
@@ -424,26 +517,15 @@ final class SettingsWindow: NSWindowController {
             }
             launch.toolTip = "登录 Mac 时自动打开 QuotaPace"
             loginToggle = launch
-            loginApproval = root.button(344, 120, 138, "在登录项中允许", blue: true) { [weak self] in
+            loginApproval = root.button(344, 153, 138, "在登录项中允许", blue: true) { [weak self] in
                 self?.login.openSettings()
             }
             readLoginStatus()
-            root.text("显示顺序", 22, 127, 250, 13, .medium)
-            if prefs.server != nil {
-                for (i, k) in prefs.visible.enumerated() {
-                    let group = snapshot.group(k)
-                    if i > 0 { list.line(y, 12) }
-                    list.logo(group.provider, 18, y + 15, 20)
-                    let name = prefs.providerName(group.provider) + (prefs.usesFable(group) ? " · Fable" : "")
-                    list.text(name, 54, y + 16, 249, 13, .medium)
-                    list.text("菜单栏 \(i + 1)", 307, y + 16, 140, 12, .regular, .secondaryLabelColor, .right)
-                    y += 50
-                }
-                break
-            }
+            deviceDisplay(root, y: 125)
+            root.text("显示顺序", 22, 158, 250, 13, .medium)
             for (i, k) in prefs.order.enumerated() {
                 let g = snapshot.group(k)
-                let name = brand(g.provider)
+                let name = prefs.providerName(g.provider)
                 let alias = prefs.source(k)?.name ?? ""
                 let label = name + " · " + alias
                 let row = RankRow(frame: NSRect(x: 0, y: y, width: 470, height: 50))
@@ -492,7 +574,7 @@ final class SettingsWindow: NSWindowController {
         }
         list.frame.size.height = y
         scroll = OverlayScroll(
-            frame: NSRect(x: 18, y: index == 0 ? 155 : 98, width: 470, height: min(y, index == 0 ? 252 : 309)))
+            frame: NSRect(x: 18, y: index == 0 ? 186 : 98, width: 470, height: min(y, index == 0 ? 221 : 309)))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -502,7 +584,7 @@ final class SettingsWindow: NSWindowController {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y - scroll.bounds.height), offsets[index] ?? 0)))
         scroll.reflectScrolledClipView(scroll.contentView)
         if index == 0 {
-            root.button(12, 424, 167, prefs.server == nil ? "选择来源和供应商…" : "服务器设置…", "plus", blue: true) { [weak self] in self?.render(1) }
+            root.button(12, 424, 167, "选择来源和供应商…", "plus", blue: true) { [weak self] in self?.render(1) }
         }
         let done = NSButton(title: "完成", target: self, action: #selector(doneEditing))
         done.frame = NSRect(x: 398, y: 420, width: 93, height: 33)

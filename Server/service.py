@@ -16,8 +16,9 @@ from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import preferences
 from quota import LABELS, digest, iso
-from sources import CONFIG, gemini, magpie
+from sources import CONFIG, check_source, forwarded, gemini, magpie
 from views import detail, forecast, mac_snapshot, summary
 
 BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "quotapace"
@@ -64,7 +65,9 @@ def load(path):
 
 
 class Store:
-    def __init__(self, folder, *, server_token_hash=None):
+    def __init__(self, folder, *, server_token_hash=None, manage=False):
+        self.manage = manage
+        self.settings = folder / "settings.json"
         self.server_token_hash = server_token_hash
         self.path = folder
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -79,6 +82,14 @@ class Store:
         with (self.path / (name + ".lock")).open("a") as fp:
             fcntl.flock(fp, fcntl.LOCK_EX)
             yield
+
+    def config(self):
+        if self.settings.exists():
+            return load(self.settings)
+        return preferences.defaults(load(RULES).get("refreshStale") is True)
+
+    def readings(self):
+        return preferences.effective(self.config(), load(self.snapshot))
 
     def apply_token(self):
         # Only the HTTP service owns rotation. Collectors and CLI commands also open this store.
@@ -110,9 +121,10 @@ class Store:
         if not isinstance(device, str) or not re.fullmatch(r"[\w .-]{1,48}", device):
             return None
         with self.lock("devices"):
-            return self.issue(
-                load(self.auth), device, ["summary", "detail", "wallet"], browser, shared=True
-            )
+            scopes = ["summary", "detail", "wallet"]
+            if self.manage:
+                scopes.append("manage")
+            return self.issue(load(self.auth), device, scopes, browser, shared=True)
 
     def pair(self, code, device, *, browser=False):
         if not isinstance(code, str) or not isinstance(device, str):
@@ -206,17 +218,40 @@ def merge(old, items):
 def collect(store, force=False):
     with store.lock("collect"):
         data = load(store.snapshot)
-        rules = load(RULES)
+        config = store.config()
+        refresh = config["refresh"]
+        rules = dict(
+            load(RULES), refreshStale=refresh["refreshStale"], staleMinutes=refresh["staleMinutes"]
+        )
         now = int(time.time())
-        with ThreadPoolExecutor(max_workers=2) as jobs:
+        force = force or data.get("settingsRevision", "initial") != config["revision"]
+        data["settingsRevision"] = config["revision"]
+        active = list(preferences.origins(config))
+        data["extra"] = {tag: data.get("extra", {}).get(tag, {}) for tag, _, _ in active if tag}
+        with ThreadPoolExecutor(max_workers=4) as jobs:
             work = []
-            for names, fetch, interval in [
-                (("claude", "codex"), magpie, 600),
-                (("gemini",), gemini, 1800),
-            ]:
-                if force or any(now >= data.get(p, {}).get("next", 0) for p in names):
-                    work.append((names, jobs.submit(fetch, rules), interval))
-            for names, future, interval in work:
+            for tag, src, names in active:
+                records = data["extra"][tag] if tag else data
+                if not force and all(now < records.get(p, {}).get("next", 0) for p in names):
+                    continue
+                interval = 60 * refresh["geminiMinutes" if src is None else "magpieMinutes"]
+                if src is None:
+                    task = jobs.submit(gemini, rules)
+                elif tag:
+                    task = jobs.submit(forwarded, src, tag, rules)
+                else:
+                    task = jobs.submit(
+                        magpie,
+                        dict(
+                            rules,
+                            source=src,
+                            excludedAccounts=[
+                                uid for uid, item in config["overrides"].items() if not item["enabled"]
+                            ],
+                        ),
+                    )
+                work.append((records, names, task, interval))
+            for records, names, future, interval in work:
                 error = "unavailable"
                 try:
                     result = future.result()
@@ -230,22 +265,27 @@ def collect(store, force=False):
                     print("collect", names[0], type(exc).__name__, flush=True)
                 checked = int(time.time())
                 for p in names:
-                    previous = data.get(p, {})
+                    previous = records.get(p, {})
                     if p in result:
                         accounts = merge(previous.get("accounts", []), result[p])
-                        data[p] = {"checked": checked, "accounts": accounts, "next": checked + interval}
+                        records[p] = {
+                            "checked": checked,
+                            "accounts": accounts,
+                            "next": checked + interval,
+                        }
                     else:
                         failures = min(6, previous.get("failures", 0) + 1)
                         delay = min(3600, 300 * (2 ** (failures - 1)))
-                        data[p] = dict(
+                        records[p] = dict(
                             previous,
                             error=error,
                             failures=failures,
                             checked=checked,
                             next=checked + delay,
                         )
+            if work or force:
                 save(store.snapshot, data)
-    return data
+    return preferences.effective(config, data)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -286,22 +326,27 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self):
-        browser = self.path in {"/web/pair", "/web/logout"}
+        settings = self.path in ("/v1/settings", "/web/settings")
+        browser = self.path in {"/web/pair", "/web/logout", "/web/settings"}
         if browser and not self.web_request():
             return self.send_json(403, {"error": "same_origin_required"})
-        if not browser and self.path != "/v1/pair":
+        if not browser and self.path != "/v1/pair" and not settings:
             return self.send_json(404, {"error": "not_found"})
         if self.headers.get_content_type() != "application/json":
             return self.send_json(415, {"error": "json_required"})
         try:
             size = int(self.headers.get("Content-Length", "-1"))
-            if not 0 < size <= MAX_BODY or self.headers.get("Transfer-Encoding"):
+            if not 0 < size <= (8192 if settings else MAX_BODY) or self.headers.get(
+                "Transfer-Encoding"
+            ):
                 raise ValueError
             payload = json.loads(self.rfile.read(size))
             if not isinstance(payload, dict):
                 return self.send_json(400, {"error": "invalid_request"})
         except (ValueError, RecursionError):
             return self.send_json(400, {"error": "invalid_request"})
+        if settings:
+            return self.settings_request(payload)
         if browser:
             device = self.server.store.web_device(self.headers.get("Cookie", ""))
             if self.path == "/web/logout":
@@ -324,7 +369,50 @@ class Handler(BaseHTTPRequestHandler):
         cookie = pair.pop("token") if browser else None
         self.send_json(200, pair, cookie=cookie)
 
+    def settings_request(self, payload=None):
+        store = self.server.store
+        device = None
+        if self.path == "/web/settings":
+            if not self.web_request():
+                return self.send_json(403, {"error": "same_origin_required"})
+            device = store.web_device(self.headers.get("Cookie", ""))
+            scopes = device["scopes"] if device else []
+        else:
+            scopes = store.permissions(self.headers.get("Authorization", ""))
+        if not scopes:
+            return self.send_json(401, {"error": "device_unauthorized"})
+        if not store.manage or "manage" not in scopes:
+            return self.send_json(403, {"error": "read_only"})
+        if device and payload is not None and payload.get("deviceId") != device["id"]:
+            return self.send_json(409, {"error": "device_changed"})
+        probe = None
+        with store.lock("settings"):
+            config = store.config()
+            data = load(store.snapshot)
+            if payload is not None:
+                if payload.get("revision") != config["revision"]:
+                    return self.send_json(409, {"error": "settings_changed"})
+                try:
+                    if payload.get("action") == "test":
+                        probe = preferences.source_input(config["sources"], payload.get("source"))
+                    else:
+                        preferences.change(config, payload, data)
+                except (ValueError, TypeError, OverflowError):
+                    return self.send_json(400, {"error": "invalid_settings"})
+                if probe is None:
+                    config["revision"] = secrets.token_hex(12)
+                    save(store.settings, config)
+        # A connection check must not keep other clients waiting for the preferences lock.
+        if probe is not None:
+            try:
+                check_source(probe)
+            except Exception:  # noqa: BLE001 - never include gateway messages or credentials
+                return self.send_json(422, {"error": "gateway_unavailable"})
+        self.send_json(200, preferences.public(config, data))
+
     def do_GET(self):
+        if self.path in ("/v1/settings", "/web/settings"):
+            return self.settings_request()
         store = self.server.store
         if self.path == "/healthz":
             return self.send_json(200, {"service": "QuotaPace", "version": 1})
@@ -335,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
             if not device:
                 return self.send_json(401, {"error": "device_unauthorized"})
             now = int(time.time())
-            data = load(store.snapshot)
+            data = store.readings()
             body = {
                 "deviceId": device["id"],
                 "device": device["label"],
@@ -351,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
         if not scopes:
             return self.send_json(401, {"error": "device_unauthorized"})
         now = int(time.time())
-        data = load(store.snapshot)
+        data = store.readings()
         if self.path == "/v1/summary":
             body = summary(data, now)
         elif self.path == "/v1/forecast":
@@ -416,6 +504,7 @@ def main():
             store.server_token_hash = read_server_token(CONFIG / "quotapace/token")
         except (ValueError, OSError):
             raise SystemExit("Check QUOTAPACE_TOKEN or the QuotaPace token file") from None
+        store.manage = os.environ.get("QUOTAPACE_MANAGE") == "1"
         with server(store, args.port) as api:
             api.serve_forever()
     elif args.cmd == "collect":
@@ -429,7 +518,7 @@ def main():
     elif args.cmd == "devices":
         print(json.dumps(store.devices(), ensure_ascii=False))
     elif args.cmd == "status":
-        data = load(store.snapshot)
+        data = store.readings()
         for p in summary(data, int(time.time()))["pools"]:
             print(
                 p["id"],

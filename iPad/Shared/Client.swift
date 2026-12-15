@@ -15,6 +15,22 @@ struct Forecast: Decodable {
     }
     let events: [Event]
 
+    struct Change {
+        let event: Event
+        let before: Double?
+        var after: Double? { event.afterUsedPct }
+    }
+
+    func changes(at now: Date, pools: [Pool], provider: Provider? = nil) -> [Change] {
+        var current: [Provider: Double] = [:]
+        for pool in pools { current[pool.id] = pool.usedPct }
+        return upcoming(at: now, provider: provider).map { event in
+            let change = Change(event: event, before: current[event.id])
+            current[event.id] = event.afterUsedPct
+            return change
+        }
+    }
+
     func upcoming(at now: Date, provider: Provider? = nil) -> [Event] {
         events.filter { $0.at > now && $0.at.timeIntervalSince(now) <= 7 * 86400 && (provider == nil || $0.id == provider) }
             .sorted { $0.at < $1.at }
@@ -85,6 +101,16 @@ struct Client {
 
     func get(_ resource: Endpoint, using session: Session) async throws -> Data {
         let (data, status) = try await transport(resource.request(session.base, token: session.token))
+        if case .settings = resource {
+            switch status {
+            case 400: throw ServiceError.invalidSettings
+            case 403: throw ServiceError.readOnly
+            case 404: throw ServiceError.unsupported
+            case 409: throw ServiceError.conflict
+            case 422: throw ServiceError.gateway
+            default: break
+            }
+        }
         try Self.validate(status: status, pairing: false)
         return data
     }

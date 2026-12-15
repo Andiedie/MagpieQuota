@@ -108,7 +108,8 @@ public final class QuotaWidget extends AppWidgetProvider {
         if (target == null) {
             String hint = s.session == null ? "点按连接" : !empty ? "重新选择" :
                     !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
-            root.setTextViewText(R.id.title, hint);
+            root.setViewVisibility(R.id.empty, View.VISIBLE);
+            root.setTextViewText(R.id.empty, hint);
             if (!empty) {
                 Intent config = new Intent(c, WidgetSettings.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget);
                 root.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(c, widget, config, FLAGS));
@@ -116,7 +117,7 @@ public final class QuotaWidget extends AppWidgetProvider {
             return root;
         }
         String mode = Prefs.mode(left);
-        root.setTextViewText(R.id.title, (s.offline ? "离线 · " : single ? "周" : "周额度 · ") + mode);
+        if (!single) root.setTextViewText(R.id.title, (s.offline ? "离线 · " : "周额度 · ") + mode);
         if (!single) root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
         else root.setOnClickPendingIntent(R.id.widget, open(c, target.id));
         int count = single ? 1 : Math.min(3, s.summary.pools.size());
@@ -124,7 +125,14 @@ public final class QuotaWidget extends AppWidgetProvider {
             Quota.Pool p = single ? target : s.summary.pools.get(i);
             RemoteViews row = new RemoteViews(c.getPackageName(), single ? R.layout.single : R.layout.row);
             String state = p.state(System.currentTimeMillis());
-            String name = Track.symbol(p.id) + p.label;
+            int icon = switch (p.id) {
+                case "claude" -> R.drawable.widget_claude;
+                case "codex" -> R.drawable.widget_codex;
+                default -> R.drawable.widget_gemini;
+            };
+            row.setTextViewCompoundDrawables(R.id.name, icon, 0, 0, 0);
+            String name = p.label;
+            if (single) name += (s.offline ? " 离线 " : " 周") + mode;
             if (!large && !single && !state.isEmpty() && !state.equals("估算")) name = p.label + " !";
             row.setTextViewText(R.id.name, name);
             row.setTextViewText(R.id.amount, p.amount(left));

@@ -88,19 +88,21 @@ struct Snapshot: Codable {
 }
 
 enum Route: Hashable {
-    case overview, calendar, settings, pool(Provider)
+    case overview, calendar, settings, fable, wallet, pool(Provider)
     var url: URL {
         let path: String
         switch self {
         case .pool(let id): path = "pool/" + id.rawValue
         case .overview: path = "overview"
+        case .fable: path = "fable"
+        case .wallet: path = "wallet"
         case .settings: path = "settings"
         case .calendar: path = "calendar"
         }
         return URL(string: "quotapace://" + path)!
     }
     init?(url: URL) {
-        let all: [Route] = [.overview,.settings,.calendar] + Provider.allCases.map(Route.pool)
+        let all: [Route] = [.overview, .settings, .calendar, .fable, .wallet] + Provider.allCases.map(Route.pool)
         guard let match = all.first(where: { $0.url == url }) else { return nil }
         self = match
     }

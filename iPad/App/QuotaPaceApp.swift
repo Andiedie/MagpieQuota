@@ -3,20 +3,48 @@ import WidgetKit
 
 @main struct QuotaPaceApp: App {
     @StateObject private var model = Dashboard()
+    @AppStorage("appearance") private var appearance: Appearance = .system
+    @AppStorage("syncMinutes") private var syncMinutes = 10
+    @AppStorage("perspective") private var mode: Mode = .used
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            Group {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    BrandTitle().layoutPriority(1)
+                    Spacer(minLength: 0)
+                    if model.session != nil {
+                        if model.route == .settings {
+                            Button("完成") { model.closeSettings() }.fontWeight(.semibold).disabled(model.savingSettings)
+                        } else {
+                            DashboardActions(model: model)
+                        }
+                    }
+                }
+                .padding(.horizontal, 20).frame(minHeight: 64).background(Color(.systemBackground))
+                Divider()
                 if model.session == nil {
                     ConnectionView(model: model)
+                } else if model.route == .settings {
+                    SettingsView(model: model, mode: $mode).id(model.session?.id)
                 } else {
                     DashboardView(model: model)
                 }
             }
-            .tint(.teal)
+            .tint(.blue)
+            .preferredColorScheme(appearance.scheme)
+            .task(id: phase == .active && model.session != nil ? syncMinutes : 0) {
+                guard phase == .active && model.session != nil else { return }
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(max(1, syncMinutes) * 60)) }
+                    catch { return }
+                    await model.sync()
+                }
+            }
             .onOpenURL { url in
-                if let route = Route(url: url) { model.route = route }
+                guard !model.savingSettings, let route = Route(url: url) else { return }
+                if route == .settings { model.manageAccounts() } else { model.route = route }
             }
             .onChange(of: phase, initial: true) { _, newValue in
                 guard newValue == .active else { return }
@@ -25,6 +53,28 @@ import WidgetKit
             }
             .onReceive(NotificationCenter.default.publisher(for: .quotaPaceRefresh)) { _ in model.restore() }
         }
+    }
+}
+
+private struct DashboardActions: View {
+    @ObservedObject var model: Dashboard
+    var body: some View {
+        if let snapshot = model.snapshot {
+            ViewThatFits(in: .horizontal) {
+                Text("\(Stamp.time(snapshot.receivedAt, short: true)) \(snapshot.offline ? "离线" : "同步")")
+                    .fixedSize().font(.subheadline).foregroundStyle(snapshot.offline ? Color.orange : .secondary)
+                if snapshot.offline { Image(systemName: "icloud.slash").foregroundStyle(.orange) }
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+        Button { Task { await model.sync() } } label: {
+            Group {
+                if model.busy { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+            }.frame(width: 44, height: 44)
+        }.disabled(model.busy).accessibilityLabel("同步").tint(.secondary)
+        Button { model.manageAccounts() } label: {
+            Image(systemName: "gearshape").frame(width: 44, height: 44)
+        }.accessibilityLabel("设置").tint(.secondary)
     }
 }
 
@@ -38,17 +88,10 @@ struct ConnectionView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [.teal.opacity(0.14), Color(.systemGroupedBackground)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing).ignoresSafeArea()
+            Color(.systemGroupedBackground).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Image(systemName: "chart.bar.xaxis").font(.largeTitle.bold()).foregroundStyle(.white)
-                        .frame(width: 68, height: 68).background(.teal.gradient, in: RoundedRectangle(cornerRadius: 18))
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("连接 QuotaPace").font(.largeTitle.bold())
-                        Text("输入服务器地址和 Token，查看每周额度、配速和重置时间。")
-                            .foregroundStyle(.secondary)
-                    }
+                    Text("连接服务器").font(.title.bold())
                     VStack(alignment: .leading, spacing: 8) {
                         Text("服务器地址").font(.headline)
                         TextField("HTTPS 服务器地址", text: $address).keyboardType(.URL)
@@ -94,85 +137,197 @@ struct DashboardView: View {
     @AppStorage("perspective") private var mode: Mode = .used
     @Environment(\.horizontalSizeClass) private var size
     @State private var column: NavigationSplitViewColumn = .sidebar
-
-    private var selection: Binding<Route?> {
-        Binding(get: {
-            if model.route == .overview {
-                return size == .regular ? model.selection.map(Route.pool) : nil
-            }
-            return model.route
-        }, set: { model.route = $0 ?? .overview })
-    }
+    @State private var visibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $column) {
-            List(selection: selection) {
-                Section {
-                    PerspectivePicker(mode: $mode).listRowBackground(Color.clear)
-                    ForEach(model.pools) { pool in
-                        NavigationLink(value: Route.pool(pool.id)) {
-                            TimelineView(.periodic(from: .now, by: 60)) { context in
-                                PoolRow(pool: pool, mode: mode, now: context.date, layout: .sidebar)
-                                    .padding(.vertical, 7)
-                            }
-                        }
-                    }
-                } footer: {
-                    if let snapshot = model.snapshot {
-                        Text("\(snapshot.offline ? "离线 · 上次同步" : "同步于") \(Stamp.time(snapshot.receivedAt))")
-                    }
-                }
-                Section {
-                    NavigationLink(value: Route.calendar) { Label("重置日历", systemImage: "calendar") }
-                    NavigationLink(value: Route.settings) { Label("设置", systemImage: "slider.horizontal.3") }
-                }
-                if let message = model.message { Text(message).font(.callout).foregroundStyle(.orange) }
-                if model.pools.isEmpty && !model.busy { Button("重新同步") { Task { await model.sync() } } }
-            }
-            .listStyle(.sidebar).navigationTitle("额度概览")
-            .navigationSplitViewColumnWidth(min: 268, ideal: 320, max: 420)
-            .toolbar { syncButton }.refreshable { await model.sync() }
+        NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
+            Overview(model: model, mode: $mode)
+                .navigationSplitViewColumnWidth(min: 300, ideal: 410, max: 470)
+                .toolbar(.hidden, for: .navigationBar)
         } detail: {
-            Group {
-                switch model.route {
-                case .calendar: CalendarView(model: model, mode: mode)
-                case .settings: SettingsView(model: model, mode: $mode)
-                case .overview, .pool:
-                    if let pool = model.pools.first(where: { $0.id == model.selection }) {
-                        DetailView(model: model, pool: pool, mode: $mode).id(pool.id)
-                    } else if model.busy { ProgressView("正在同步…") }
-                    else { ContentUnavailableView("暂无读数", systemImage: "chart.bar", description: Text(model.message ?? "请同步或重新选择供应商。")) }
+            VStack(spacing: 0) {
+                if size == .compact || visibility == .detailOnly {
+                    HStack {
+                        Button {
+                            model.route = .overview
+                            visibility = .all
+                        } label: { Label("概览", systemImage: "chevron.left") }
+                        Spacer()
+                        PerspectivePicker(mode: $mode).frame(maxWidth: 150)
+                    }.padding(.horizontal).frame(minHeight: 50)
                 }
-            }
-            .toolbar { syncButton }
-            .safeAreaInset(edge: .top) {
                 if let message = model.message {
                     Text(message).font(.footnote).padding(8).frame(maxWidth: .infinity).background(.orange.opacity(0.14))
                 }
+                if model.route == .calendar {
+                    CalendarView(model: model, mode: mode)
+                } else if let pool = model.pools.first(where: { $0.id == model.selection }) {
+                    DetailView(model: model, pool: pool, mode: $mode).id(model.route)
+                } else if model.busy { ProgressView("正在同步…") }
+                else { ContentUnavailableView("暂无读数", systemImage: "chart.bar") }
             }
+            .toolbar(.hidden, for: .navigationBar)
         }
         .navigationSplitViewStyle(.balanced)
         .onChange(of: model.route, initial: true) { _, route in
             column = route == .overview ? .sidebar : .detail
-            if case .pool(let id) = route { Task { await model.loadDetail(id) } }
+            if let id = model.selection { Task { await model.loadDetail(id) } }
         }
-        .sheet(isPresented: Binding(get: { model.showGuide && model.snapshot != nil }, set: { model.showGuide = $0 })) {
-            VStack(alignment: .leading, spacing: 18) {
-                Label("已连接 QuotaPace", systemImage: "checkmark.circle.fill").font(.title.bold()).foregroundStyle(.teal)
-                Text(model.session?.base.host ?? "")
-                Text("已授权 · " + permissions(model.session))
-                Text("长按主屏幕空白处，选择「编辑」→「添加小组件」，搜索 QuotaPace。长按小组件可切换供应商和已用／剩余视角。")
-                Button("查看额度") { model.showGuide = false }.buttonStyle(.borderedProminent)
-            }.padding(30).presentationDetents([.medium])
+        .onChange(of: column) { _, value in
+            if size == .compact && value == .sidebar { model.route = .overview }
         }
     }
+}
 
-    private var syncButton: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Button { Task { await model.sync() } } label: {
-                if model.busy { ProgressView() } else { Label("同步", systemImage: "arrow.triangle.2.circlepath") }
-            }.disabled(model.busy).accessibilityLabel("同步")
+struct Overview: View {
+    @ObservedObject var model: Dashboard
+    @Binding var mode: Mode
+    @AppStorage("showCount") private var showCount = true
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ScrollView {
+            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("额度概览").font(.title3.bold())
+                        Spacer()
+                        PerspectivePicker(mode: $mode).frame(maxWidth: 135)
+                    }.padding(.horizontal, 12).padding(.bottom, 18)
+                    if let message = model.message { Text(message).font(.callout).foregroundStyle(.orange) }
+                    if model.pools.isEmpty && !model.busy {
+                        Button("重新同步") { Task { await model.sync() } }.padding()
+                    }
+                    ForEach(model.pools) { pool in
+                        let selected = model.selection == pool.id
+                        let detail = model.details[pool.id]
+                        VStack(spacing: 6) {
+                            Button { model.route = .pool(pool.id) } label: {
+                                WeeklyReading(pool: pool, mode: mode, now: tick.date,
+                                              count: showCount && model.session?.scopes.contains("detail") == true
+                                                ? detail?.accounts.count : nil)
+                            }
+                            if pool.id == .claude, let detail, detail.fable != nil || detail.usableFablePct != nil {
+                                Button { model.route = .fable } label: {
+                                    FableReading(detail: detail, mode: mode, estimated: pool.status == .estimated)
+                                }
+                            }
+                            if let wallet = detail?.wallet {
+                                Button { model.route = .wallet } label: {
+                                    WalletLabel(wallet: wallet).padding(.horizontal, 12).frame(minHeight: 40)
+                                        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain).padding(14)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .fill(scheme == .dark ? Color(.secondarySystemBackground) : .white)
+                                    .stroke(.primary.opacity(0.08))
+                                    .shadow(color: .black.opacity(0.035), radius: 2, y: 2)
+                            }
+                        }
+                        if !selected { Divider().padding(.horizontal, 14) }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("近期重置").font(.headline)
+                            Spacer()
+                            Button("未来七天 ›") { model.route = .calendar }.font(.subheadline.bold())
+                        }.frame(minHeight: 44)
+                        EventsView(model: model, mode: mode, now: tick.date, limit: 3)
+                    }.padding(.horizontal, 14).padding(.top, 10)
+                }.padding(18)
+            }
         }
+        .background(scheme == .dark ? Color(white: 0.14) : Color(red: 0.965, green: 0.969, blue: 0.976))
+        .refreshable { await model.sync() }
+    }
+}
+
+struct WeeklyReading: View {
+    let pool: Pool
+    let mode: Mode
+    let now: Date
+    let count: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack { title; Spacer(minLength: 4); value }.fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading) { title; value }
+            }
+            UsageBar(used: pool.usedPct, expected: pool.expectedUsedPct)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { stamp.fixedSize(); Spacer(minLength: 0); reset.fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { stamp; reset }
+            }.font(.subheadline)
+            if let reason = pool.reason, !reason.isEmpty {
+                Text(reason).font(.footnote).foregroundStyle(.orange)
+            }
+        }.contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+
+    private var title: some View {
+        HStack {
+            ProviderTitle(provider: pool.id, size: 24).font(.title3)
+            if let count { Text("\(count) 个账号").font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+    private var value: some View {
+        Text(mode.percent(pool.usedPct, estimated: pool.status == .estimated))
+            .font(.title.bold()).monospacedDigit().fixedSize()
+    }
+    private var stamp: some View {
+        let state = pool.state(at: now)
+        return HStack(spacing: 7) {
+            Pace(pool: pool, mode: mode)
+            Text("\(Stamp.time(pool.observedAt, now: now, short: true)) \(state == "读数" ? "实测" : state)")
+                .foregroundStyle(state == "读数" ? Color.secondary : .orange)
+        }
+    }
+    @ViewBuilder private var reset: some View {
+        if let date = pool.nextResetAt, date > now {
+            HStack(spacing: 4) {
+                Text("\(Stamp.time(date, now: now)) 重置 →").foregroundStyle(.secondary)
+                Text(mode.percent(pool.afterUsedPct)).fontWeight(.semibold)
+            }
+        }
+    }
+}
+
+struct FableReading: View {
+    let detail: Details
+    let mode: Mode
+    let estimated: Bool
+    var body: some View {
+        let fable = detail.fable
+        HStack(spacing: 10) {
+            Text("Fable")
+            if let fable {
+                UsageBar(used: fable.usedPct, expected: fable.expectedUsedPct, thickness: 4)
+                let pace = fable.paceUsedPp?.rounded() ?? 0
+                Text(mode.pace(fable.paceUsedPp)).fontWeight(.semibold)
+                    .foregroundStyle(pace == 0 ? Color.secondary : (pace > 0 ? .red : .green))
+                Text(mode.percent(fable.usedPct, estimated: estimated)).bold()
+            } else {
+                Spacer()
+                Text("可用 \(Mode.used.percent(detail.usableFablePct))").bold()
+            }
+        }.font(.subheadline).frame(minHeight: 40).contentShape(Rectangle())
+    }
+}
+
+struct WalletLabel: View {
+    let wallet: Details.Wallet
+    var body: some View {
+        HStack {
+            Text("\(wallet.credits?.formatted(.number.precision(.fractionLength(2))) ?? "—") 积分")
+            Spacer()
+            Text("\(wallet.expiries.count) 张重置卡")
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.font(.subheadline.weight(.semibold)).contentShape(Rectangle())
     }
 }
 
@@ -182,41 +337,5 @@ struct PerspectivePicker: View {
         Picker("额度视角", selection: $mode) {
             ForEach(Mode.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
         }.pickerStyle(.segmented)
-    }
-}
-
-private func permissions(_ session: Session?) -> String {
-    [("summary", "汇总与预测"), ("detail", "账号明细"), ("wallet", "积分")]
-        .compactMap { session?.scopes.contains($0.0) == true ? $0.1 : nil }.joined(separator: "、")
-}
-
-struct SettingsView: View {
-    @ObservedObject var model: Dashboard
-    @Binding var mode: Mode
-    @State private var confirm = false
-
-    var body: some View {
-        Form {
-            Section("额度视角") {
-                PerspectivePicker(mode: $mode)
-                Text("轨道始终填充已用量，细线表示匀速进度。红色表示用得快，绿色表示有富余。切换剩余视角会反转配速符号。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("当前连接") {
-                LabeledContent("服务器地址", value: model.session?.base.absoluteString ?? "—")
-                LabeledContent("本机权限", value: permissions(model.session))
-                LabeledContent("服务计算", value: Stamp.time(model.snapshot?.summary.generatedAt))
-                LabeledContent("最近同步", value: Stamp.time(model.snapshot?.receivedAt))
-                Button("添加桌面小组件") { model.showGuide = true }.disabled(model.snapshot == nil)
-            }
-            Section {
-                Button("断开连接", role: .destructive) { confirm = true }
-            } footer: { Text("更换服务器前请先断开连接。此操作仅删除本机凭证和缓存。如需撤销设备权限，请在服务器上操作。") }
-        }
-        .navigationTitle("设置")
-        .confirmationDialog("断开连接并删除本机凭证和缓存？", isPresented: $confirm, titleVisibility: .visible) {
-            Button("断开连接", role: .destructive) { model.disconnect() }
-            Button("取消", role: .cancel) {}
-        }
     }
 }

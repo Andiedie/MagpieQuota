@@ -7,14 +7,19 @@ quota.example {
 		-Server
 	}
 	header /manifest.webmanifest Content-Type "application/manifest+json"
-	request_body {
+	@settings path /web/settings /v1/settings
+	@small not path /web/settings /v1/settings
+	request_body @settings {
+		max_size 8KB
+	}
+	request_body @small {
 		max_size 2KB
 	}
-	@quota path /v1/pair /v1/summary /v1/forecast /v1/mac /v1/pools/claude /v1/pools/codex /v1/pools/gemini /healthz /web/pair /web/logout /web/data
+	@quota path /v1/pair /v1/summary /v1/forecast /v1/mac /v1/pools/claude /v1/pools/codex /v1/pools/gemini /healthz /web/pair /web/logout /web/data /web/settings /v1/settings
 	handle @quota {
 		reverse_proxy 127.0.0.1:3436
 	}
-	@assets path / /app.js /dashboard.js /style.css /dashboard.css /manifest.webmanifest /sw.js /icon-180.png /icon-192.png /icon-512.png /claude.png /codex.png /gemini.png
+	@assets path / /app.js /dashboard.js /style.css /dashboard.css /settings.js /settings.css /manifest.webmanifest /sw.js /icon-180.png /icon-192.png /icon-512.png /claude.png /codex.png /gemini.png
 	handle @assets {
 		root * /srv/quotapace
 		file_server

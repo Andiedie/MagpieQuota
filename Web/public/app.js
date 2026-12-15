@@ -1,4 +1,5 @@
 import { dashboard } from './dashboard.js';
+import { settings } from './settings.js';
 
 const $ = id => document.getElementById(id);
 const all = selector => document.querySelectorAll(selector);
@@ -16,6 +17,10 @@ function remember(key, value) {
 }
 let theme = pref('theme', 'auto');
 let mode = pref('mode', 'used');
+$('counts').checked = pref('showCount','true') !== 'false';
+const interval = pref('syncTime','10');
+$('interval').value = ['5','10','30'].includes(interval) ? interval : '10';
+$('host').textContent = location.origin;
 let data, lastSync, next, pending, installPrompt;
 const channel = window.BroadcastChannel ? new BroadcastChannel('qp-session') : null;
 if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
@@ -25,7 +30,7 @@ if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) {
 function applyTheme() {
   const dark = theme === 'dark' || (theme === 'auto' && systemTheme.matches);
   document.documentElement.classList.toggle('dark', dark);
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#101a20' : '#f3f6f6';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#1c1d20' : '#ffffff';
   for (const b of all('[data-theme]')) b.setAttribute('aria-pressed', b.dataset.theme === theme);
 }
 applyTheme();
@@ -36,30 +41,9 @@ for (const b of all('[data-theme]')) b.onclick = () => {
   applyTheme();
 };
 
-// The pairing panel uses the same mint markers as the app icon.
-function drawLines() {
-  const svg = $('waves');
-  for (let i = 0; i < 40; i++) {
-    const line = document.createElementNS(svg.namespaceURI, 'path');
-    const y = 89 + i * 4.7;
-    line.setAttribute('d', `M-50 ${y} C70 ${y + 90} 122 ${y - 28} 202 ${y - 55} S317 ${y + 35 - i * 3.5} 420 ${y - 61 - i * 2.25}`);
-    line.setAttribute('fill', 'none');
-    line.setAttribute('stroke', '#85ebd7');
-    line.setAttribute('stroke-opacity', i % 14 === 4 ? '0.98' : String(0.12 + 0.3 * Math.sin(Math.PI * i / 40)));
-    line.setAttribute('stroke-width', i % 14 === 4 ? '1.8' : '0.85');
-    svg.append(line);
-    if (i % 14 === 4) {
-      const p = line.getPointAtLength(line.getTotalLength() * (i === 4 ? .53 : i === 18 ? .33 : .69));
-      const dot = document.createElementNS(svg.namespaceURI, 'circle');
-      dot.setAttribute('cx', p.x); dot.setAttribute('cy', p.y); dot.setAttribute('r', 5);
-      dot.setAttribute('stroke', '#183440'); dot.setAttribute('stroke-width', 2);
-      dot.setAttribute('fill', '#acf8e8'); svg.append(dot);
-    }
-  }
-}
 function show(id) {
   for (const name of ['pair', 'loading', 'board']) $(name).hidden = name !== id;
-  if (id === 'pair' && !$('waves').firstChild) drawLines();
+  $('tools').hidden = id !== 'board' || !$('options').hidden;
 }
 $('server').value = location.origin;
 const device = /iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'Web iPad' : /iPhone/.test(navigator.userAgent) ? 'Web iPhone' : /Android/.test(navigator.userAgent) ? 'Web Android' : /Mac/.test(navigator.platform) ? 'Web Mac' : 'Web 浏览器';
@@ -80,8 +64,11 @@ async function request(path, body, controller = new AbortController()) {
 }
 function reset(message = '') {
   pending?.abort(); pending = null; clearTimeout(next);
+  options.close();
   data = null; lastSync = null;
-  for (const id of ['pools','accounts','forecast','device-info','notice','exit-error','last-sync']) $(id).replaceChildren();
+  $('panels').dataset.view = 'overview';
+  $('home').onclick = $('calendar').onclick = $('more').onclick = $('back').onclick = null;
+  for (const id of ['pools','accounts','forecast','recent','device-info','notice','exit-error','last-sync']) $(id).replaceChildren();
   for (const dlg of all('dialog[open]')) dlg.close();
   $('token').value = ''; $('pair-error').textContent = message;
   $('refresh').disabled = false;
@@ -97,6 +84,7 @@ async function sync(paired = false) {
     const result = await request('data', null, controller);
     if (controller !== pending) return;
     if (result.summary?.schemaVersion !== 1 || !Array.isArray(result.summary.pools) || !Array.isArray(result.forecast?.events)) throw Error('Invalid snapshot');
+    if (data && data.deviceId !== result.deviceId) { reset(); return sync(); }
     data = result; lastSync = Date.now();
     $('notice').textContent = '';
     render(); show('board');
@@ -151,7 +139,23 @@ $('pair-form').onsubmit = async event => {
     else fail(error.status === 401 ? 'Token 无效，请检查大小写或联系服务器管理员。' : '连接未完成，请检查网络后重试。');
   } finally { $('connect').disabled = false; }
 };
-$('settings').onclick = () => $('options').showModal();
+function syncAfterSave() {
+  // A previous snapshot can predate a completed edit. Only its replacement may render.
+  pending?.abort();
+  pending = null;
+  return sync();
+}
+const options = settings(request,reset,syncAfterSave,() => data);
+$('mobile-settings').onclick = $('settings').onclick = () => options.open();
+$('done').onclick = options.close;
+$('counts').onchange = () => {
+  remember('showCount', String($('counts').checked));
+  render();
+};
+$('interval').onchange = () => {
+  remember('syncTime', $('interval').value);
+  schedule();
+};
 $('refresh').onclick = () => sync();
 for (const b of all('.dismiss')) b.onclick = () => b.closest('dialog').close();
 for (const b of all('.install-help')) b.onclick = () => $('install-guide').showModal();
@@ -177,7 +181,11 @@ if (channel) channel.onmessage = event => {
   if (event.data === 'changed') sync();
 };
 function render() {
-  dashboard(data, mode, lastSync);
+  dashboard(data, mode, lastSync, $('counts').checked, provider => options.open(provider));
+  for (const id of ['calendar','home']) {
+    const navigate = $(id).onclick;
+    $(id).onclick = () => { options.close(); navigate(); };
+  }
 }
 for (const b of all('[data-mode]')) b.onclick = () => {
   mode = b.dataset.mode;
@@ -194,7 +202,7 @@ function schedule() {
   }
   const first = Math.min(...times.filter(t => t > Date.parse(data.summary.generatedAt)));
   const untilReset = first - Date.parse(data.summary.generatedAt) + 2000;
-  next = setTimeout(() => sync(), failed ? 60000 : Math.max(3000, Math.min(600000, untilReset)));
+  next = setTimeout(() => sync(), failed ? 60000 : Math.max(3000, Math.min(Number($('interval').value) * 60000, untilReset)));
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(next);

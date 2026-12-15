@@ -40,6 +40,28 @@ final class Sync {
         }, () -> { if (state.session != null) fetch(c, "summary", null); });
     }
 
+    // Use the same serialized queue, but never persist settings or coalesce different edits.
+    static void settings(Context context, Api.Session owner, com.google.gson.JsonObject change,
+                         java.util.function.Consumer<Settings.Result> done) {
+        Context c = context.getApplicationContext();
+        queue.execute(() -> {
+            if (state == null || state.session != owner) return;
+            Settings.Result result = Settings.exchange(api, owner, change);
+            if (result.status == 401) {
+                Store expired = new Store();
+                expired.message = result.message;
+                Vault.clear(c);
+                state = expired;
+            }
+            ui.post(() -> {
+                if (result.status == 401) {
+                    notifyScreen();
+                    QuotaWidget.updateAll(c);
+                } else if (state.session == owner) done.accept(result);
+            });
+        });
+    }
+
     static void disconnect(Context c) { enqueue(c, "clear", old -> new Store(), null); }
 
     private static void enqueue(Context context, String path, Task task, Runnable done) {

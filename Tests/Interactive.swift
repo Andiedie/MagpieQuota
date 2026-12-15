@@ -181,7 +181,7 @@ import QuartzCore
         else { exit(1) }
         guard
             let row = all(root).compactMap({ $0 as? RowButton }).first(where: {
-                $0.toolTip?.hasPrefix("OpenAI · ") == true
+                $0.toolTip?.hasPrefix("Codex · ") == true
             })
         else { exit(1) }
         let refresh = row.excluded!
@@ -256,10 +256,10 @@ import QuartzCore
                 }
             }
         }
-        tap("OpenAI · ")
+        tap("Codex · ")
         checkAccountList(key, "7d")
         verify(
-            board.expanded == [.detail(key, "7d")] && titles().contains("Claude") && titles().contains("额度概览"),
+            board.expanded == [.detail(key, "7d")] && titles().contains("Claude") && titles().contains("QuotaPace"),
             "provider stays inline")
         tap(first.alias + " · ")
         verify(titles().contains("通用倍率") && board.expanded.last == .account(key, "7d", first.id), "inline account")
@@ -271,7 +271,7 @@ import QuartzCore
                 && titles().filter { $0 == first.alias }.count >= 2 && titles().contains("重置卡"),
             "wallet opens alongside account list")
         tap("查看 OpenAI")
-        tap("OpenAI · ")
+        tap("Codex · ")
         tap("Claude · 通用 · ")
         verify(board.expanded.count == 1, "Claude expands")
         checkAccountList(claude, "7d")

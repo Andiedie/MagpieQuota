@@ -59,8 +59,21 @@ final class Quota {
         String id, label, period, status, reason, observedAt, checkedAt, nextResetAt;
         Double usedPct, expectedUsedPct, paceUsedPp, recoveryPp, afterUsedPct;
 
+        boolean estimated;
+
+        String observation() {
+            return time(observedAt) == 0 ? "实测 —" : when(observedAt) + " 实测";
+        }
+
+        String reset(boolean left, long now) {
+            long at = time(nextResetAt);
+            if (at == 0) return "重置 —";
+            if (at <= now) return "重置待读";
+            return date(at) + " 重置 → " + percent(afterUsedPct, left);
+        }
+
         String amount(boolean left) {
-            return (usedPct != null && "estimated".equals(status) ? "≈" : "") + percent(usedPct, left);
+            return (usedPct != null && (estimated || "estimated".equals(status)) ? "≈" : "") + percent(usedPct, left);
         }
 
         String state(long now) {
@@ -88,6 +101,13 @@ final class Quota {
         return s;
     }
 
+    static String date(long ms) {
+        String local = when(ms);
+        return local.length() == 5 ? "今天 " + local : local;
+    }
+    static String change(Double before, Double after, boolean left) {
+        return percent(before, left) + " → " + percent(after, left);
+    }
     static String percent(Double x, boolean left) {
         return x == null || !Double.isFinite(x) ? "—" : Math.round(left ? 100-x : x) + "%";
     }

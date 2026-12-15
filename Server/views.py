@@ -91,7 +91,12 @@ def detail(p, data, now, scopes):
             "expiries": [iso(v) for v in sorted(stamps, key=lambda x: x or float("inf"))],
             "partial": len(amounts) != len(entries) or any("quantity" not in a for a in entries),
         }
+    fable = None
+    if p == "claude" and any("fable/7d" in a.get("windows", {}) for a in entries):
+        fable = pool(entries, now, "fable/7d")
+        fable.pop("events")
     return dict(
+        fable=fable,
         id=p,
         label=LABELS[p],
         accounts=accounts,

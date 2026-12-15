@@ -1,7 +1,11 @@
 """Read provider measurements locally. No account login material is copied into snapshots."""
 
+import http.client
+import ipaddress
 import json
 import os
+import socket
+import ssl
 import subprocess
 import time
 import urllib.parse
@@ -18,20 +22,71 @@ PROVIDERS = ("claude", "codex")
 
 
 class LocalOnly(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
 
-def gateway(endpoint, query, method="GET"):
+def gateway(endpoint, query, method="GET", *, key=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly())
     url = "http://127.0.0.1:3425/v1/magpie/quotas/" + endpoint + "?" + urllib.parse.urlencode(query)
+    headers = {"Authorization": "Bearer " + key} if key else {}
     with opener.open(
-        urllib.request.Request(url, method=method), timeout=35 if method == "POST" else 8
+        urllib.request.Request(url, method=method, headers=headers),
+        timeout=35 if method == "POST" else 8,
     ) as response:
         data = response.read(8_000_001)
         if len(data) > 8_000_000:
             raise ValueError("card list too large")
         return json.loads(data)["data"] if method == "GET" else None
+
+
+def remote_gateway(source, endpoint, query, method):
+    """Connect directly to the public HTTPS host, preserving hostname verification."""
+    url = urllib.parse.urlsplit(source["url"])
+    if url.scheme != "https" or not url.hostname:
+        raise ValueError
+    port = url.port or 443
+    answers = socket.getaddrinfo(url.hostname, port, socket.AF_INET, socket.SOCK_STREAM)
+    addresses = [ipaddress.ip_address(row[4][0]) for row in answers]
+    if not addresses or not all(
+        a.is_global and not a.is_multicast and not a.is_reserved for a in addresses
+    ):
+        raise ValueError
+    timeout = 20 if method == "POST" else 8
+    context = ssl.create_default_context()
+    client = http.client.HTTPSConnection(url.hostname, port, timeout=timeout, context=context)
+    headers = {"Accept": "application/json", "Connection": "close"}
+    if source.get("key"):
+        headers["Authorization"] = "Bearer " + source["key"]
+    path = url.path + "/v1/magpie/quotas/" + endpoint + "?" + urllib.parse.urlencode(query)
+    with socket.create_connection((str(addresses[0]), port), timeout=timeout) as stream:
+        client.sock = context.wrap_socket(stream, server_hostname=url.hostname)
+        try:
+            client.request(method, path, headers=headers)
+            with client.getresponse() as response:
+                if response.status != 200:
+                    raise OSError("Gateway unavailable")
+                body = response.read(8_000_001)
+                if len(body) > 8_000_000:
+                    raise ValueError("Card list too large")
+                return json.loads(body)["data"] if method == "GET" else None
+        finally:
+            client.close()
+
+
+def source_request(source, endpoint, query, method="GET"):
+    if source["id"] == "local":
+        if source.get("key"):
+            return gateway(endpoint, query, method, key=source["key"])
+        return gateway(endpoint, query, method)
+    return remote_gateway(source, endpoint, query, method)
+
+
+def check_source(source):
+    rows = source_request(source, "cards", {"kept": 1})
+    if not isinstance(rows, list):
+        raise TypeError
+    return rows
 
 
 def metadata():
@@ -77,7 +132,8 @@ def provider_cards(rows, limits, rules):
 
 def magpie(rules):
     limits = metadata()
-    groups = provider_cards(gateway("cards", {"kept": 1}), limits, rules)
+    source = rules.get("source", {"id": "local", "providers": ["claude", "codex"]})
+    groups = provider_cards(check_source(source), limits, rules)
     # Only the collector can request upstream refresh. Process oldest readings first.
     if rules.get("refreshStale") is True:
         latest = {}
@@ -93,7 +149,9 @@ def magpie(rules):
             if meta.get("enabled")
             and meta.get("user")
             and uid.split("-", 1)[0] in groups
-            and now - latest.get(uid, 0) > 1800
+            and uid.partition("-")[0] in source["providers"]
+            and uid not in rules.get("excludedAccounts", ())
+            and now - latest.get(uid, 0) > 60 * rules.get("staleMinutes", 30)
         )
         if pending:
             # Reserve time for slow in-flight calls and the final cache read within the unit timeout.
@@ -104,14 +162,14 @@ def magpie(rules):
                     return
                 _, provider, user = entry
                 try:
-                    gateway("refresh", {"provider": provider, "user": user}, "POST")
+                    source_request(source, "refresh", {"provider": provider, "user": user}, "POST")
                 except OSError:
                     # The final read still contains valid measurements from the other accounts.
                     return
 
             with ThreadPoolExecutor(max_workers=2) as workers:
                 list(workers.map(refresh, pending))
-            groups = provider_cards(gateway("cards", {"kept": 1}), limits, rules)
+            groups = provider_cards(check_source(source), limits, rules)
     result = {}
     for p, group in groups.items():
         expected = {k for k, v in limits.items() if k.startswith(p + "-") and v.get("enabled")}
@@ -158,3 +216,25 @@ def gemini(rules):
             "failed": False,
         }
     ]
+
+
+def forwarded(source, tag, rules):
+    """Use only the selected provider paths. Never retain a raw upstream identity."""
+    paths = {"/".join(filter(None, [source["prefix"], p])): p for p in source["providers"]}
+    rows = []
+    limits = {}
+    for row in check_source(source):
+        if not isinstance(row, dict) or not isinstance(row.get("user"), str):
+            continue
+        p = paths.get(row.get("provider"))
+        if not p or row.get("enabled") is False or row.get("on") is False:
+            continue
+        uid = account_id(p, row["user"])
+        limits[uid] = {"enabled": True}
+        rows.append(dict(row, provider=p))
+    groups = provider_cards(rows, limits, {"weights": rules.get("weights", {})})
+    for p, group in groups.items():
+        for a in group:
+            a["id"] = account_id(p, tag + "\0" + a["id"])
+            a["sourceId"] = source["id"]
+    return groups

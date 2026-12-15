@@ -17,9 +17,15 @@
 
 首次同步后长按主屏幕，选择「编辑」→「添加小组件」，搜索 QuotaPace。长按组件可以单独选择视角和供应商。小号默认使用服务排序第一项。中号、大号的供应商行可打开详情，右上角按钮可同步。系统决定实际刷新时刻。
 
+## 设置
+
+- 「来源」「账号与额度」「自动刷新」是服务器共享设置。应用通过设备凭证读取 `GET /v1/settings`，使用当前版本提交 `POST /v1/settings`。来源检测不会保存改动。服务器拒绝并发修改时，应用重新载入设置并提示重新编辑。
+- 服务器需要支持设置接口，连接需要 `manage` 权限。旧服务器或只读连接仍可查看已授权的额度和调整本机显示。已有连接和 `perspective` 视角偏好可直接沿用。
+- 「本机显示」中的视角、账号数、外观和前台同步间隔只保存在此设备。桌面小组件保留独立的供应商和视角选择，刷新仍由系统调度。
+
 ## 数据边界
 
-- 输入框隐藏 Token，提交后立即清空。应用不保存共享 Token，也不将它写入日志。设备凭证仅存入本机共享钥匙串。App Group 文件仅保存汇总快照、本地连接标识、接收时间和离线状态。明细、积分及预测只保存在应用内存中。应用重新启动后若处于离线状态，仅能查看汇总。
+- 输入框隐藏 Token，提交后立即清空。应用不保存共享 Token，也不将它写入日志。设备凭证仅存入本机共享钥匙串。App Group 文件仅保存汇总快照、本地连接标识、接收时间和离线状态。明细、积分、预测和共享设置只保存在应用内存中。网关密钥只在更换或检测时按需提交，界面不回显服务器中已保存的密钥。应用重新启动后若处于离线状态，仅能查看汇总。
 - 读数时间来自 `observedAt`。同步时间来自本机。服务返回相同版本时只更新同步时间。超过读数时间 45 分钟标为旧读数，跨重置点且尚无新快照时提示「重置待读」。应用不会自行推算新用量。
 - 首次连接被拒绝时，请核对服务器地址和 Token。已连接后，数据请求返回 401 时清除本机凭证和缓存，需重新连接。返回 403 时隐藏对应内容。断网保留最近汇总。「设置」中的「断开连接」仅清理本机，如需撤销设备权限，请在服务器上操作。
 - 原始轨道始终显示已用比例。整池细线表示匀速进度。账号紫线代表自设上限，匀速刻度按该账号上限折算，重置时间未知时隐藏。Fable 实际可用量包含通用周额度的限制。切换至剩余视角会反转配速与恢复差值的符号，颜色含义保持一致。
@@ -30,10 +36,14 @@
 
 ```sh
 work=$(mktemp -d "${TMPDIR%/}/QuotaPace.XXXXXXXX")
-swiftc -j 2 -warnings-as-errors Shared/*.swift Tests/Checks.swift -o "$work/checks" && "$work/checks"
-xcodebuild -project QuotaPace.xcodeproj -scheme QuotaPace -configuration Debug \
+python3 -B Tests/SurfaceTests.py
+swiftc -j 1 -warnings-as-errors Shared/*.swift Tests/Checks.swift -o "$work/checks" && "$work/checks"
+xcodebuild -jobs 1 -project QuotaPace.xcodeproj -scheme QuotaPace -configuration Debug \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/DerivedData" \
   CODE_SIGNING_ALLOWED=NO build-for-testing
+xcodebuild -jobs 1 -project QuotaPace.xcodeproj -scheme QuotaPace -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$work/Simulator" \
+  CODE_SIGNING_ALLOWED=NO build
 ```
 
 在 Xcode 选择独立 iPad 模拟器，按 ⌘U 执行契约与视图渲染测试。联调时检查首次连接、Token 被拒绝、已有连接恢复、断网、权限变更、旋转与窄分屏，并从每种尺寸的桌面组件逐行验证跳转和刷新。模拟器构建无法验证真机签名和系统调度。

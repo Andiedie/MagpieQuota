@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AFE100000000000000000003 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFE000000000000000000003 /* SettingsView.swift */; };
+		AFE200000000000000000002 /* Logos.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AFE000000000000000000002 /* Logos.xcassets */; };
+		AFE100000000000000000002 /* Logos.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AFE000000000000000000002 /* Logos.xcassets */; };
+		AFE200000000000000000001 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFE000000000000000000001 /* Settings.swift */; };
+		AFE100000000000000000001 /* Settings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFE000000000000000000001 /* Settings.swift */; };
 		0BD62102543DEEEF75CD5C85 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6FC94195842BB2D89E4DA0BB /* Foundation.framework */; };
 		1109C6C68622C2EDAC7AB2CB /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3BE1989FADFA0EDC4D7BE2 /* Dashboard.swift */; };
 		18CF4937866602AA1B48CB04 /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F08196E225959B967283BC6 /* Presentation.swift */; };
@@ -66,6 +71,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AFE000000000000000000003 /* SettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		AFE000000000000000000002 /* Logos.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Logos.xcassets; sourceTree = "<group>"; };
+		AFE000000000000000000001 /* Settings.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
 		116B674500BBCF0706AC964C /* Endpoint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Endpoint.swift; sourceTree = "<group>"; };
 		16813517E143CD0067C6F2AE /* SyncIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncIntent.swift; sourceTree = "<group>"; };
 		255CFE171E91FCBC9B6C00F1 /* QuotaPaceWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuotaPaceWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -120,6 +128,8 @@
 		1E1493774E76218ED86F1DDB /* Shared */ = {
 			isa = PBXGroup;
 			children = (
+				AFE000000000000000000002 /* Logos.xcassets */,
+				AFE000000000000000000001 /* Settings.swift */,
 				A217D6FA6130966BD78EAA4A /* Client.swift */,
 				116B674500BBCF0706AC964C /* Endpoint.swift */,
 				F58EF986E3F5658079B894D7 /* Model.swift */,
@@ -194,6 +204,7 @@
 		C6F44317308FD232D3C21B80 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				AFE000000000000000000003 /* SettingsView.swift */,
 				D1794AEE1EB3CC876DC9460A /* Assets.xcassets */,
 				EF3BE1989FADFA0EDC4D7BE2 /* Dashboard.swift */,
 				3AE7BF5AEAE4161B24A807AE /* DetailView.swift */,
@@ -296,6 +307,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AFE100000000000000000002 /* Logos.xcassets in Resources */,
 				BCDC2DBCE269B08B9DF99650 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -311,6 +323,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AFE200000000000000000002 /* Logos.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -330,6 +343,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AFE100000000000000000003 /* SettingsView.swift in Sources */,
+				AFE100000000000000000001 /* Settings.swift in Sources */,
 				1109C6C68622C2EDAC7AB2CB /* Dashboard.swift in Sources */,
 				44CBE5DCCFC0D03B1CE487C2 /* DetailView.swift in Sources */,
 				226FBF035F97D0E8E6E51597 /* QuotaPaceApp.swift in Sources */,
@@ -347,6 +362,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AFE200000000000000000001 /* Settings.swift in Sources */,
 				3CAB825735DCFE20C18081D3 /* QuotaPaceWidget.swift in Sources */,
 				C9E7F074D8F29A50FCB81670 /* Client.swift in Sources */,
 				2CDC847A918B2FE222140A85 /* Endpoint.swift in Sources */,

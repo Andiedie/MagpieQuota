@@ -28,3 +28,8 @@ func relativeTime(_ time: Date, now: Date) -> String {
     if seconds < 86400 { return "\(Int(seconds / 3600))小时后" }
     return "\(Int(seconds / 86400))天后"
 }
+func stamp(_ date: Date?, now: Date) -> String {
+    guard let date else { return "—" }
+    let value = shortDate(date, now: now)
+    return Calendar.current.isDate(date, inSameDayAs: now) ? String(value.suffix(5)) : value
+}

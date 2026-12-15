@@ -1,40 +1,75 @@
 package fun.ssoo.quotapace;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.function.IntConsumer;
 
 abstract class Screen extends Activity {
-    static final int BG = 0xff1b242d, CARD = 0xff26333e, TEXT = 0xfff2f6fa, MUTED = 0xffb1c2cd,
-            GREEN = 0xff79e3ce, RED = 0xffff8c80, PURPLE = 0xffcfacff, LINE = 0xff3b4b57;
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    LinearLayout root, body;
+    int BG, CARD, TEXT, MUTED, GREEN, RED, PURPLE, LINE, BLUE, INSET;
+    LinearLayout root, body, actions;
     ScrollView scroll;
+
+    @Override protected void attachBaseContext(Context context) {
+        int theme = Prefs.theme(context);
+        if (theme != 0) {
+            Configuration config = new Configuration();
+            config.uiMode = theme == 2 ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+            context = context.createConfigurationContext(config);
+        }
+        super.attachBaseContext(context);
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        root = box(null, false);
-        root.setBackgroundColor(BG);
-        if (Build.VERSION.SDK_INT >= 35) root.setOnApplyWindowInsetsListener((view, insets) -> {
+        BG = getColor(R.color.paper);
+        CARD = getColor(R.color.surface);
+        TEXT = getColor(R.color.ink);
+        MUTED = getColor(R.color.secondary);
+        GREEN = getColor(R.color.good);
+        RED = getColor(R.color.bad);
+        PURPLE = getColor(R.color.limit);
+        LINE = getColor(R.color.rule);
+        BLUE = getColor(R.color.blue);
+        INSET = getColor(R.color.inset);
+        setContentView(R.layout.screen);
+        LinearLayout screen = findViewById(R.id.screen);
+        root = findViewById(R.id.page);
+        actions = findViewById(R.id.actions);
+        ((TextView) findViewById(R.id.brandName)).setTextColor(TEXT);
+        findViewById(R.id.rule).setBackgroundColor(LINE);
+        screen.setBackgroundColor(BG);
+        if (Build.VERSION.SDK_INT >= 35) screen.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets padding = insets.getInsets(WindowInsets.Type.systemBars()
                     | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             view.setPadding(padding.left, padding.top, padding.right, padding.bottom);
             return insets;
         });
-        setContentView(root);
     }
 
     int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    boolean narrow() {
+        Configuration c = getResources().getConfiguration();
+        return c.screenWidthDp < 370 * c.fontScale;
+    }
     LinearLayout box(LinearLayout parent, boolean horizontal) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(horizontal ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
@@ -46,10 +81,16 @@ abstract class Screen extends Activity {
         scroll = new ScrollView(this);
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         body = box(null, false);
-        pad(body, 18, 10);
+        pad(body, narrow() ? 15 : 22, 8);
         scroll.addView(body, MATCH, WRAP);
     }
     void pad(View v, int x, int y) { v.setPadding(dp(x), dp(y), dp(x), dp(y)); }
+    void gap(LinearLayout p, int size) { p.addView(new View(this), dp(size), dp(size)); }
+    void rule(LinearLayout p) {
+        View line = new View(this);
+        line.setBackgroundColor(LINE);
+        p.addView(line, MATCH, Math.max(1, dp(1) / 2));
+    }
     GradientDrawable round(int color, int r) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
@@ -58,8 +99,10 @@ abstract class Screen extends Activity {
     }
     LinearLayout card() {
         LinearLayout l = box(body, false);
-        l.setBackground(round(CARD, 17));
-        pad(l, 13, 10);
+        GradientDrawable border = round(BG, 13);
+        border.setStroke(Math.max(1, dp(1) / 2), LINE);
+        l.setBackground(border);
+        pad(l, 13, 7);
         ((LinearLayout.LayoutParams) l.getLayoutParams()).bottomMargin = dp(12);
         return l;
     }
@@ -70,32 +113,94 @@ abstract class Screen extends Activity {
         t.setTextColor(color);
         t.setTextSize(size);
         t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setIncludeFontPadding(false);
         if (size >= 16) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         pad(t, 0, 4);
         parent.addView(t, WRAP, WRAP);
         return t;
     }
+    TextView strong(LinearLayout parent, String label, int size, int color) {
+        TextView t = text(parent, label, size, color);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
     void note(LinearLayout p, String s) { text(p, s, 13, MUTED); }
-    void heading(String s) { pad(text(body, s, 18, TEXT), 0, 12); }
+    void heading(String s) { pad(strong(body, s, 17, TEXT), 0, 12); }
     Button button(LinearLayout l, String label, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(GREEN);
+        b.setTextColor(BLUE);
         b.setTextSize(15);
         b.setMinWidth(dp(48));
         b.setMinimumWidth(dp(48));
         b.setMinHeight(dp(48));
         b.setMinimumHeight(dp(48));
         b.setBackgroundResource(android.R.drawable.list_selector_background);
-        pad(b, 9, 4);
+        pad(b, 8, 4);
         b.setOnClickListener(v -> action.run());
         l.addView(b, WRAP, WRAP);
         return b;
     }
     void primary(Button b) {
-        b.setBackground(round(GREEN, 14));
+        b.setBackground(round(BLUE, 10));
         b.setTextColor(BG);
         b.setLayoutParams(new LinearLayout.LayoutParams(MATCH, WRAP));
+    }
+    Drawable icon(int resource, int color) {
+        Drawable icon = getDrawable(resource).mutate();
+        icon.setTint(color);
+        return icon;
+    }
+    static int artwork(String id) {
+        return switch (id) {
+            case "claude" -> R.drawable.claude;
+            case "codex" -> R.drawable.codex;
+            case "gemini" -> R.drawable.gemini;
+            default -> R.drawable.brand;
+        };
+    }
+    void logo(LinearLayout row, String id, int size) {
+        ImageView image = new ImageView(this);
+        image.setImageResource(artwork(id));
+        if ("codex".equals(id)) image.setColorFilter(TEXT);
+        row.addView(image, dp(size), dp(size));
+        gap(row, size > 18 ? 8 : 5);
+    }
+    LinearLayout segments(LinearLayout p, String[] labels, int selected, IntConsumer choose) {
+        LinearLayout group = box(p, true);
+        group.setBackground(round(INSET, 10));
+        pad(group, 3, 3);
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            Button item = button(group, labels[i], () -> choose.accept(index));
+            item.setTextColor(i == selected ? TEXT : MUTED);
+            item.setSelected(i == selected);
+            item.setTextSize(14);
+            item.setMinHeight(dp(34));
+            item.setMinimumHeight(dp(34));
+            pad(item, 3, 4);
+            if (i == selected) item.setBackground(round(BG, 8));
+            stretch(item);
+        }
+        return group;
+    }
+    EditText input(LinearLayout parent, String hint, int type) {
+        EditText field = new EditText(this);
+        field.setSingleLine();
+        field.setHint(hint);
+        field.setTextColor(TEXT);
+        field.setHintTextColor(MUTED);
+        field.setTextSize(15);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | type | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        field.setSaveEnabled(false);
+        field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_DONE);
+        if (Build.VERSION.SDK_INT >= 30) field.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        field.setMinHeight(dp(42));
+        field.setBackground(round(CARD, 7));
+        pad(field, 10, 6);
+        parent.addView(field, MATCH, WRAP);
+        return field;
     }
 }

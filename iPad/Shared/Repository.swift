@@ -75,7 +75,13 @@ actor Repository {
         return Details(id: result.id, label: result.label,
                        accounts: session.scopes.contains("detail") ? result.accounts : [],
                        wallet: session.scopes.contains("wallet") ? result.wallet : nil,
+                       fable: session.scopes.contains("detail") ? result.fable : nil,
                        usableFablePct: session.scopes.contains("detail") ? result.usableFablePct : nil)
+    }
+
+    func settings(session: Session, change: ServerSettings.Change? = nil) async throws -> ServerSettings {
+        let data = try await fetch(.settings(change?.body()), session)
+        return try Wire.decode(ServerSettings.self, data)
     }
 
     func forecast(session: Session) async throws -> Forecast {

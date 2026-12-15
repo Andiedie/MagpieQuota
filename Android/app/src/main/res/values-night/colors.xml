@@ -1,0 +1,16 @@
+<resources>
+    <color name="paper">#1C1D20</color>
+    <color name="surface">#232528</color>
+    <color name="inset">#303236</color>
+    <color name="ink">#F3F4F6</color>
+    <color name="secondary">#BABDC4</color>
+    <color name="rule">#393B41</color>
+    <color name="fill">#E3E5E9</color>
+    <color name="track">#464950</color>
+    <color name="tick">#C4C7CB</color>
+    <color name="limit">#CF9EFF</color>
+    <color name="good">#72D6A5</color>
+    <color name="bad">#FF9E90</color>
+    <color name="blue">#68B3FF</color>
+    <color name="enabled">#54C697</color>
+</resources>

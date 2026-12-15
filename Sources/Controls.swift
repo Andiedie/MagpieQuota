@@ -2,6 +2,7 @@ import AppKit
 
 enum Disclosure: Hashable {
     case detail(String, String)
+    case calendar
     case wallet(String)
     case account(String, String, String)
     var parent: Disclosure? {
@@ -12,6 +13,7 @@ enum Disclosure: Hashable {
     }
     var scope: Scope {
         switch self {
+        case .calendar: return .all
         case .detail(let k, _), .wallet(let k): return .provider(k)
         case .account(let k, _, let id): return .account(k, id)
         }
@@ -20,6 +22,8 @@ enum Disclosure: Hashable {
 enum Action: Equatable {
     case toggle(Disclosure)
     case settings
+    case manage(String)
+    case perspective(Perspective)
     case refresh(Scope)
     case quit
 }
@@ -84,7 +88,7 @@ class TapButton: NSButton {
             NSColor.labelColor.withAlphaComponent(isHighlighted ? 0.145 : 0.078).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         }
-        guard let icon = image, !title.isEmpty, let font else {
+        guard let icon = image, imagePosition != .imageOnly, !title.isEmpty, let font else {
             super.draw(dirtyRect)
             return
         }
@@ -143,14 +147,39 @@ final class Choice: NSPopUpButton {
     @objc func choose() { pick?(indexOfSelectedItem) }
     required init?(coder: NSCoder) { fatalError() }
 }
+extension DisplayTheme {
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+enum Palette {
+    static let paper = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.115, green: 0.12, blue: 0.135, alpha: 1) : .white
+    }
+    static let fill = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.9, green: 0.91, blue: 0.92, alpha: 1)
+            : NSColor(srgbRed: 0.22, green: 0.23, blue: 0.25, alpha: 1)
+    }
+}
 final class Surface: NSView {
     override var isFlipped: Bool { true }
     var bg: NSColor?
     var corner: CGFloat = 0
+    var border: NSColor?
     override func draw(_ dirtyRect: NSRect) {
         if let bg {
             bg.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: corner, yRadius: corner).fill()
+        }
+        if let border {
+            border.setStroke()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner).stroke()
         }
     }
 }
@@ -173,9 +202,9 @@ final class Meter: NSView {
             pill(r, dark.withAlphaComponent(0.125))
             pill(
                 NSRect(x: r.minX, y: r.minY, width: r.width * used / 100, height: r.height),
-                dark.withAlphaComponent(0.74))
+                Palette.fill)
             if let tick {
-                mark(tick, on: r, width: 3, inset: 0, color: .windowBackgroundColor)
+                mark(tick, on: r, width: 3, inset: 0, color: Palette.paper)
                 mark(tick, on: r, width: 1.5, inset: 0.5, color: dark.withAlphaComponent(0.73))
             }
         } else {
@@ -226,6 +255,16 @@ extension NSView {
         let sep = Surface(frame: NSRect(x: pad, y: y, width: bounds.width - pad * 2, height: 0.5))
         sep.bg = .separatorColor
         addSubview(sep)
+    }
+    func brandMark() {
+        let path = Bundle.main.path(forResource: "QuotaPace", ofType: "icns")
+            ?? FileManager.default.currentDirectoryPath + "/Resources/QuotaPace.icns"
+        let icon = NSImageView(frame: NSRect(x: 15, y: 11, width: 30, height: 30))
+        icon.image = NSImage(contentsOfFile: path) ?? NSApp.applicationIconImage
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.setAccessibilityElement(false)
+        addSubview(icon)
+        text("QuotaPace", 51, 16, 108, 16, .semibold)
     }
     func logo(_ p: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat) {
         if let im = Logos.get(p, color: true) {

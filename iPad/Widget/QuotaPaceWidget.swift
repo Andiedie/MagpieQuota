@@ -72,10 +72,18 @@ struct QuotaWidgetView: View {
             if family == .systemSmall {
                 if let pool = pools.first {
                     VStack(alignment: .leading, spacing: 2) {
-                        if offline { Text("离线").font(.caption2).foregroundStyle(.orange) }
+                        HStack(spacing: 3) {
+                            BrandTitle(compact: true)
+                            if offline { Image(systemName: "icloud.slash").foregroundStyle(.orange).accessibilityLabel("离线") }
+                        }
                         PoolRow(pool: pool, mode: mode, now: entry.date, layout: .small)
                     }.widgetURL(Route.pool(pool.id).url)
-                } else { empty.widgetURL(Route.overview.url) }
+                } else {
+                    VStack(alignment: .leading) {
+                        BrandTitle(compact: true)
+                        empty.frame(maxHeight: .infinity)
+                    }.frame(maxWidth: .infinity, alignment: .leading).widgetURL(Route.overview.url)
+                }
             } else {
                 VStack(spacing: 0) {
                     header
@@ -98,7 +106,8 @@ struct QuotaWidgetView: View {
         HStack(spacing: 2) {
             Link(destination: Route.overview.url) {
                 HStack {
-                    Text("周额度 · \(mode.rawValue)").font(.subheadline.bold())
+                    BrandTitle(compact: true)
+                    Text(mode.rawValue).font(.caption.bold())
                     Spacer(minLength: 2)
                     if offline { Text("离线").font(.caption).foregroundStyle(.orange) }
                     if !pools.isEmpty {
@@ -116,8 +125,6 @@ struct QuotaWidgetView: View {
 
     private var empty: some View {
         VStack(spacing: 5) {
-            Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(.teal)
-            Text("QuotaPace").font(.headline)
             if !entry.connected { Text("轻点用 Token 连接") }
             else if fixed != nil && entry.snapshot != nil { Text("请长按重新选择供应商") }
             else { Text("暂无读数，轻点查看") }

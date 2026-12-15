@@ -2,7 +2,7 @@ import AppKit
 
 final class QuotaPanel: NSViewController {
     let send: (Action) -> Void
-    private let width: CGFloat = 424, top: CGFloat = 49
+    private let width: CGFloat = 424, top: CGFloat = 53, footer: CGFloat = 40
     private var content = Surface(), prefs = Preferences(sources: [], order: []), snap = Snapshot()
     private var pos: CGFloat = 0, expanded = [Disclosure](), work: Scope?, now = Date()
     private var scroller = OverlayScroll(), anchors = [Disclosure: NSRect]()
@@ -21,7 +21,7 @@ final class QuotaPanel: NSViewController {
     override func loadView() {
         let surface = Surface(frame: NSRect(x: 0, y: 0, width: width, height: 330))
         // Keep the popover's native rim, but shield both the header and the clear scroll view.
-        surface.bg = .windowBackgroundColor
+        surface.bg = Palette.paper
         surface.corner = 12
         view = surface
     }
@@ -41,21 +41,34 @@ final class QuotaPanel: NSViewController {
         work = working
         self.now = now
         let send = self.send
+        view.appearance = prefs.theme.appearance
         view.subviews = []
         content = Surface(frame: NSRect(x: 0, y: 0, width: width, height: 100))
         pos = 0
-        view.text("额度概览", 18, 14, 78, 16, .semibold)
-        if let status = message ?? (working == nil ? nil : (working?.manual == true ? "正在刷新…" : "正在同步…")) {
-            view.text(status, 100, 17, 139, 11.5, .regular, detailInk).toolTip = status
-        }
+        view.brandMark()
+        let picker = NSSegmentedControl(labels: ["已用", "剩余"], trackingMode: .selectOne,
+                                        target: self, action: #selector(pickMode(_:)))
+        picker.frame = NSRect(x: 231, y: 11, width: 110, height: 30)
+        picker.segmentStyle = .rounded
+        picker.selectedSegment = mode == .used ? 0 : 1
+        picker.setAccessibilityLabel("额度视角")
+        view.addSubview(picker)
         let all = view.button(
-            242, 10, 96, prefs.server == nil ? "全部刷新" : "同步读数",
+            345, 10, 32, prefs.server == nil ? "全部刷新" : "同步读数",
             working == .all ? "hourglass" : "arrow.clockwise",
-            prefs.server == nil ? "刷新所有已选供应商" : "读取服务器最新快照", blue: true, h: 29
+            prefs.server == nil ? "刷新所有已选供应商" : "读取服务器最新快照", h: 32, size: 15
         ) { send(.refresh(.all)) }
+        all.imagePosition = .imageOnly
         all.isEnabled = !prefs.selected.isEmpty && working != .all && (prefs.server == nil || working == nil)
-        view.button(344, 10, 69, "设置", "gearshape", "打开设置 ⌘,", h: 29) { send(.settings) }
-        if prefs.selected.isEmpty {
+        view.button(383, 10, 32, "设置", "gearshape", "打开设置 ⌘,", h: 32, size: 15) {
+            send(.settings)
+        }.imagePosition = .imageOnly
+        let calendar = expanded.contains(.calendar)
+        if calendar != self.showingCalendar { offset = 0 }
+        showingCalendar = calendar
+        if calendar {
+            agenda()
+        } else if prefs.selected.isEmpty {
             content.text("选择来源与供应商", 18, 40, 388, 16, .semibold, .labelColor, .center)
             content.button(100, 78, 224, "打开设置", "slider.horizontal.3", blue: true) { send(.settings) }
             pos = 150
@@ -71,22 +84,33 @@ final class QuotaPanel: NSViewController {
         // Give an expanded list room to show its account meters together, without
         // growing indefinitely for large sources or exceeding the current screen.
         let listHeight = listEnds.compactMap { key, end in anchors[key].map { end - $0.minY } }.max() ?? 0
-        let target = max(660, min(840, top + listHeight + 16))
+        let target = max(660, min(900, top + footer + listHeight + 16))
         let maxH = max(220, min(target, available - 58))
-        let height = min(maxH, top + pos)
+        let height = min(maxH, top + footer + pos)
         let size = NSSize(width: width, height: height)
         // A mounted popover must resize its own window before updating the root view.
         if view.window == nil { view.setFrameSize(size) }
         preferredContentSize = size
         view.line(top - 0.5)
         content.setFrameSize(NSSize(width: width, height: pos))
-        scroller = OverlayScroll(frame: NSRect(x: 0, y: top, width: width, height: height - top))
+        scroller = OverlayScroll(frame: NSRect(x: 0, y: top, width: width, height: height - top - footer))
         scroller.drawsBackground = false
         scroller.hasVerticalScroller = true
         scroller.autohidesScrollers = true
         scroller.scrollerStyle = .overlay
         scroller.documentView = content
         view.addSubview(scroller)
+        let bottom = height - footer
+        let strip = Surface(frame: NSRect(x: 0, y: bottom, width: width, height: footer))
+        strip.bg = NSColor.labelColor.withAlphaComponent(0.035)
+        strip.line(0)
+        let checked = prefs.selected.compactMap { data.checked[data.group($0).source] }.min()
+        let synced = checked.map { stamp($0, now: now) + " 同步" } ?? "等待同步"
+        let status = message ?? (working == nil ? synced : (working?.manual == true ? "正在刷新…" : "正在同步…"))
+        strip.text(status, 18, 12, 275, 12, .regular, detailInk).toolTip = status
+        strip.button(309, 5, 104, calendar ? "返回概览" : "重置日历", calendar ? "chevron.left" : "calendar",
+                     blue: true, h: 30) { send(.toggle(.calendar)) }
+        view.addSubview(strip)
         // Keep the clicked row in place. Scroll only enough to expose its first details.
         if let changed, let rect = anchors[changed], let oldRect {
             offset += rect.minY - oldRect.minY
@@ -130,12 +154,43 @@ final class QuotaPanel: NSViewController {
         b.isEnabled = !busy
         return b
     }
+    private var showingCalendar = false
+    @objc private func pickMode(_ picker: NSSegmentedControl) {
+        send(.perspective(picker.selectedSegment == 0 ? .used : .remaining))
+    }
+    private func agenda() {
+        heading("七天重置预测", "按当前用量")
+        var entries: [(group: Group, event: Recovery, before: Double?)] = []
+        for key in prefs.selected {
+            let group = snap.group(key)
+            let pool = group.pool(now)
+            var previous = pool.remaining
+            for event in pool.events {
+                entries.append((group, event, previous))
+                previous = event.after
+            }
+        }
+        if entries.isEmpty {
+            content.text("暂无可以量化的重置", 18, pos + 12, 388, 13, .regular, detailInk, .center)
+            pos += 67
+        }
+        for (group, event, before) in entries.sorted(by: { $0.event.at < $1.event.at }) {
+            content.line(pos, 18)
+            content.text(shortDate(event.at, now: now), 18, pos + 15, 135, 12, .medium, detailInk, .left, true)
+            content.logo(group.provider, 155, pos + 13, 18)
+            content.text(prefs.providerName(group.provider), 181, pos + 13, 96, 13, .semibold).toolTip = source(group)
+            let change = percent(mode.value(before)) + " → " + percent(mode.value(event.after))
+            content.text(change, 278, pos + 13, 128, 13, .medium, .labelColor, .right, true)
+            pos += 44
+        }
+        pos += 8
+    }
     private func next(_ pool: Pool) -> String {
         if pool.rows.contains(where: { $0.reset == nil && $0.remaining != 100 }) { return "重置时间不全" }
         if let ev = pool.events.first {
-            return relativeTime(ev.at, now: now) + "重置" + (ev.gain.map { "  " + mode.recovery($0) } ?? "")
+            return shortDate(ev.at, now: now) + " 重置 → " + percent(mode.value(ev.after))
         }
-        if let t = pool.rows.compactMap(\.reset).min() { return relativeTime(t, now: now) + "重置" }
+        if let t = pool.rows.compactMap(\.reset).min() { return shortDate(t, now: now) + " 重置" }
         return "暂无重置数据"
     }
     private func warnings(_ g: Group, _ pools: [Pool]) {
@@ -152,58 +207,50 @@ final class QuotaPanel: NSViewController {
     }
     private func overview(_ g: Group) {
         pos += 14
-        let main = prefs.usesFable(g) ? "fable/7d" : "7d"
-        let keys = g.hasFable ? [main, main == "7d" ? "fable/7d" : "7d"] : [main]
+        let keys = g.hasFable ? ["7d", "fable/7d"] : ["7d"]
         var pools = [Pool]()
         for (i, key) in keys.enumerated() {
             let p = g.pool(now, key)
             let row = Disclosure.detail(g.id, key)
             let pace = mode.pace(p)
             pools.append(p)
-            let first = i == 0
             let window = key == "7d" ? "通用" : "Fable"
+            let value = (p.estimated ? "≈" : "") + percent(mode.value(p.remaining))
             var reload: TapButton?
-            let start = pos + (first ? 0 : 10)
-            if first {
+            if i > 0 { pos += 10 }
+            let start = pos
+            if i == 0 {
                 content.logo(g.provider, 18, pos + 3, 21)
-                let label = content.text(prefs.providerName(g.provider), 47, pos + 4, 117, 15, .semibold)
+                let label = content.text(prefs.providerName(g.provider), 48, pos + 4, 117, 16, .semibold)
                 let nameWidth = min(117, ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width))
                 label.frame.size.width = nameWidth + 2
-                arrow(row, 49 + nameWidth, pos + 8)
-                let info = [source(g)] + (g.hasFable ? [window] : []) + ["\(g.accounts.count) 个账号"]
-                let infoLine = content.text(
-                    info.joined(separator: " · "), 66 + nameWidth, pos + 7, 195 - nameWidth, 11.5, .regular,
-                    detailInk)
-                infoLine.toolTip = info.joined(separator: " · ") + " · " + age(g.oldest, now: now)
+                arrow(row, 50 + nameWidth, pos + 8)
+                let count = "\(g.accounts.count) 个账号"
+                var items = prefs.server == nil ? [source(g)] : []
+                if prefs.showCount { items.append(count) }
+                let info = items.joined(separator: " · ")
+                let right: CGFloat = prefs.server == nil ? 373 : 406
+                content.text(info, 70 + nameWidth, pos + 7, right - 166 - nameWidth, 12, .regular, detailInk)
+                    .toolTip = info + " · " + age(g.oldest, now: now)
                 if prefs.server == nil {
-                    reload = refresh(content, .provider(g.id), 380, pos, "刷新 " + source(g) + " · " + brand(g.provider))
+                    reload = refresh(content, .provider(g.id), 380, pos,
+                                     "刷新 " + source(g) + " · " + prefs.providerName(g.provider))
                 }
+                content.text(value, right - 90, pos, 90, 22, .bold, .labelColor, .right, true)
+                content.track(p, pos + 34, 7, mode: mode)
+                let time = g.oldest.map { stamp($0, now: now) + (g.accounts.contains { $0.cached } ? " 缓存" : " 实测") }
+                let delta = content.text(pace, 18, pos + 54, 60, 13, .semibold, paceInk(p.surplus), .left, true)
+                let left = min(79, ceil(delta.cell?.cellSize.width ?? 46) + 24)
+                content.text(time ?? "时间未知", left, pos + 55, 198 - left, 12, .regular, detailInk)
+                content.text(next(p), 199, pos + 55, 207, 12, .medium, detailInk, .right, true)
+                pos += 74
             } else {
-                pos += 10
-                let sub = content.text(window + " 周额度", 18, pos + 3, 156, 13, .semibold)
-                arrow(row, 22 + sub.intrinsicContentSize.width, pos + 6)
+                content.text(window, 18, pos + 1, 42, 13, .medium)
+                content.track(p, pos + 3, 4, 65, trailing: 132, mode: mode)
+                content.text(pace, 294, pos, 51, 13, .semibold, paceInk(p.surplus), .right, true)
+                content.text(value, 346, pos, 60, 13, .semibold, .labelColor, .right, true)
+                pos += 21
             }
-            let right: CGFloat = first ? 373 : 405
-            let value = (p.estimated ? "≈" : "") + percent(mode.value(p.remaining))
-            let num = content.text(
-                value, right - 90, pos + (first ? 0 : 2), 90, first ? 21 : 15, .semibold, .labelColor, .right, true
-            )
-            let amountWidth = num.intrinsicContentSize.width
-            content.text(
-                mode.label, right - amountWidth - 33, pos + (first ? 8 : 5), 31, 11.5, .regular,
-                detailInk,
-                .right)
-            pos += first ? 32 : 24
-            content.track(p, pos, first ? 8 : 5, mode: mode)
-            pos += first ? 21 : 17
-            content.text(
-                pace, 18, pos, 63, 13, .semibold, paceInk(p.surplus),
-                .left, true)
-            if first {
-                content.text(age(g.oldest, now: now), 77, pos + 1, 104, 11.5, .regular, detailInk)
-            }
-            content.text(next(p), 174, pos, 232, 12, .regular, detailInk, .right, true)
-            pos += 20
             var hint =
                 "\(prefs.providerName(g.provider)) · " + (g.hasFable ? window + " · " : "")
                 + "\(source(g)) · \(mode.label) \(value) · 配速 \(pace) · \(age(g.oldest,now:now))"
@@ -224,26 +271,22 @@ final class QuotaPanel: NSViewController {
             pos += 20
         }
         warnings(g, pools)
-        pos += 12
+        pos += 14
     }
     private func walletLink(_ g: Group) {
         let w = g.wallet(now)
         let row = Disclosure.wallet(g.id)
         pos += 8
-        content.pillBack(18, pos, 388, 34)
-        content.text(w.balance, 29, pos + 9, 135, 12, .semibold)
-        content.text("重置卡 " + w.countText, 164, pos + 9, 111, 12, .medium)
-        if let d = w.cards.first?.1 {
-            let soon = d.timeIntervalSince(now) < 86400
-            let date = relativeTime(d, now: now)
-            content.text(
-                date + "到期", 274, pos + 9, 107, 12, .medium, soon ? .systemOrange : detailInk, .right)
-        }
-        arrow(row, 387, pos + 11)
+        content.pillBack(18, pos, 388, 31)
+        content.text(w.balance.replacingOccurrences(of: " Credits", with: " 积分"), 29, pos + 8, 181, 12, .semibold)
+        let title = w.cards.isEmpty && w.partial ? "重置卡未知" : w.countText + "重置卡"
+        let soon = w.cards.first?.1.map { $0.timeIntervalSince(now) < 86400 } ?? false
+        content.text(title, 220, pos + 8, 156, 12, .medium, soon ? .systemOrange : .labelColor, .right)
+        arrow(row, 387, pos + 10)
         let hint =
             "查看 OpenAI Credit 与逐张到期日" + (w.cards.first?.1.map { "\n" + shortDate($0, now: now) + " 到期" } ?? "")
-        let open = disclosure(row, NSRect(x: 18, y: pos, width: 388, height: 34), hint)
-        pos += 34
+        let open = disclosure(row, NSRect(x: 18, y: pos, width: 388, height: 31), hint)
+        pos += 31
         if open { bank(g) }
     }
     private func heading(_ t: String, _ right: String = "") {
@@ -385,12 +428,15 @@ final class QuotaPanel: NSViewController {
     }
     private func detail(_ g: Group, _ key: String, _ p: Pool) {
         pos += 9
-        if key == "fable/7d", let available = g.usableFable(now) {
-            let value = content.text("实际可用 " + percent(available, precise: true),
-                18, pos, 388, 12, .medium, detailInk, .right, true)
-            value.toolTip = "计入通用周额度限制后的 Fable 余量"
-            pos += 21
+        if prefs.server != nil {
+            let send = self.send
+            content.button(13, pos - 3, 86, "管理账号", blue: true) { send(.manage(family(g.provider))) }
         }
+        if key == "fable/7d" {
+            content.text("实际可用 " + percent(g.usableFable(now), precise: true),
+                         111, pos + 2, 295, 12, .medium, detailInk, .right, true)
+        }
+        if prefs.server != nil || key == "fable/7d" { pos += 26 }
         for a in g.accounts {
             accountRow(a, in: g, key: key)
         }

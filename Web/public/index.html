@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f3f6f6">
+  <meta name="theme-color" content="#ffffff">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QuotaPace">
@@ -13,28 +13,36 @@
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/dashboard.css">
+  <link rel="stylesheet" href="/settings.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
-    <symbol id="sync" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
-    <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+    <symbol id="sync" viewBox="0 0 24 24"><path d="M12 2l4 4-4 4M15 6h-3a8 8 0 1 0 8 8"/></symbol>
+    <symbol id="tune" viewBox="0 0 24 24"><path d="M10 2.6h4l.5 2.1 2.3 1.4 2.2-.7 2 3.4-1.7 1.7v3l1.7 1.7-2 3.4-2.2-.7-2.3 1.4-.5 2.1h-4l-.5-2.1-2.3-1.4-2.2.7-2-3.4 1.7-1.7v-3L3 8.8l2-3.4 2.2.7 2.3-1.4z"/><circle cx="12" cy="12" r="3.4"/></symbol>
+    <symbol id="overview-icon" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18" stroke-width="2.8" opacity=".3"/><path d="M3 5h9M3 12h15M3 19h6" stroke-width="2.8"/></symbol>
+    <symbol id="calendar-icon" viewBox="0 0 24 24"><rect x="3" y="4.7" width="18" height="16.5" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-9 7h.3m4.5 0h.3m4.5 0h.3M7 17h.3m4.5 0h.3"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
-    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="source-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7.5" rx="2.5"/><rect x="3" y="13.5" width="18" height="7.5" rx="2.5"/><path d="M7 7h1m-1 10h1"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4.2"/><path d="M4 21v-1a8 6 0 0 1 16 0v1z"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="install" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 12H3v8h18v-8h-2"/></symbol>
   </svg>
-  <div id="loading" role="status"><img src="/icon-192.png" width="42" height="42" alt="">QuotaPace<noscript>请启用 JavaScript 查看额度。</noscript></div>
+  <header class="toolbar">
+    <div class="brand"><img src="/icon-192.png" alt="">QuotaPace</div>
+    <div id="tools" hidden>
+      <span id="last-sync" role="status"></span>
+      <button type="button" id="refresh" class="icon" title="立即同步" aria-label="立即同步"><svg><use href="#sync"/></svg></button>
+      <button type="button" id="settings" class="icon" title="设置" aria-label="设置"><svg><use href="#tune"/></svg></button>
+    </div>
+    <button class="quiet" id="done" hidden>完成</button>
+  </header>
+  <div id="loading" role="status">正在连接…<noscript>请启用 JavaScript 查看额度。</noscript></div>
   <main id="pair" hidden>
     <div class="pair-box">
-      <div class="cover">
-        <div class="brand"><img src="/icon-192.png" alt="">QuotaPace</div>
-        <svg id="waves" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
-        <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
-      </div>
       <div class="pair-form">
         <h1>连接服务器</h1>
-        <p class="muted">在你的设备上使用同一个 Token 查看额度。</p>
         <form id="pair-form" autocomplete="off" method="post" novalidate>
           <label for="server">服务器地址</label>
           <input id="server" type="url" required autocapitalize="none" spellcheck="false" autocorrect="off" placeholder="https://quota.example.com" aria-describedby="pair-error">
@@ -43,43 +51,70 @@
           <div id="pair-error" role="alert"></div>
           <button class="primary" id="connect">连接并查看额度 <svg><use href="#arrow"/></svg></button>
         </form>
-        <details class="help"><summary>在哪里找到 Token？</summary>
-          <p>使用服务器启动时读取的 <code>QUOTAPACE_TOKEN</code> 或配置文件 <code>~/.config/quotapace/token</code> 中的值。请只在自己的设备上使用。</p>
-        </details>
+        <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
       </div>
     </div>
   </main>
   <div id="board" hidden>
-    <header><div class="frame toolbar">
-      <div class="brand"><img src="/icon-192.png" alt="">QuotaPace</div>
-      <span id="last-sync" role="status"></span>
-      <button type="button" id="refresh" class="icon" title="立即同步" aria-label="立即同步"><svg><use href="#sync"/></svg></button>
-      <button type="button" id="settings" class="icon" title="设置" aria-label="设置"><svg><use href="#tune"/></svg></button>
-    </div></header>
-    <main class="frame">
-      <div id="notice" role="status"></div>
-      <div class="line heading"><h1>周额度</h1>
-        <div class="seg" aria-label="额度视角" role="group"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div>
+    <div id="notice" role="status"></div>
+    <main id="panels" data-view="overview">
+      <div id="overview">
+        <div class="line heading">
+          <h1>额度概览</h1>
+          <button id="back" class="quiet">‹ 返回概览</button>
+          <div class="seg" aria-label="额度视角" role="group"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div>
+        </div>
+        <div id="pools" aria-label="供应商"></div>
+        <section class="agenda">
+          <div class="line"><h2>近期重置</h2><button class="quiet" id="more">未来七天 <span class="chev"></span></button></div>
+          <div id="recent"></div>
+        </section>
       </div>
-      <div id="pools" aria-label="供应商"></div>
-      <div id="panels"><section id="accounts" class="panel" aria-label="账号明细"></section><section id="forecast" class="panel" aria-label="未来七天重置预测"></section></div>
-      <footer><span>时间按本地时区显示</span><button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button></footer>
+      <div id="stage">
+        <section id="accounts" aria-label="账号明细"></section>
+        <section id="forecast" aria-label="未来七天重置预测"></section>
+      </div>
     </main>
+    <section id="options" hidden aria-label="设置">
+      <nav id="tabs" aria-label="设置分类">
+        <h2>设置</h2>
+        <h3>服务器</h3>
+        <button data-tab="sources"><svg><use href="#source-icon"/></svg>来源</button>
+        <button data-tab="accounts"><svg><use href="#person"/></svg>账号<span>与额度</span></button>
+        <button data-tab="refresh"><svg><use href="#sync"/></svg><span>自动</span>刷新</button>
+        <h3>此设备</h3>
+        <button data-tab="device"><svg><use href="#eye"/></svg>本机<span>显示</span></button>
+      </nav>
+      <div id="settings-body">
+        <div id="shared">
+          <div id="settings-message" role="status"></div>
+          <fieldset id="editor" disabled></fieldset>
+        </div>
+        <div id="device" hidden>
+          <h2>本机显示</h2>
+          <div class="inset">
+            <div class="setting line"><span>额度视角</span><div class="seg" role="group" aria-label="额度视角"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div></div>
+            <label class="setting line">显示账号数<input type="checkbox" role="switch" id="counts"></label>
+            <div class="setting line"><span>外观</span><div class="seg" role="group" aria-label="外观"><button data-theme="auto">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div></div>
+            <label class="setting line">同步间隔<select id="interval"><option value="5">5 分钟</option><option value="10">10 分钟</option><option value="30">30 分钟</option></select></label>
+          </div>
+          <h3>仅此浏览器</h3>
+          <div class="inset">
+            <div class="setting line"><span>服务器地址</span><span id="host"></span></div>
+            <div id="device-info"></div>
+            <button class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+          </div>
+          <div id="exit-error" role="alert"></div>
+          <button id="logout" class="danger">退出此浏览器</button>
+        </div>
+      </div>
+    </section>
+    <nav id="navigation" aria-label="主导航">
+      <button id="home"><svg><use href="#overview-icon"/></svg>概览</button>
+      <button id="calendar"><svg><use href="#calendar-icon"/></svg>重置</button>
+      <button id="mobile-settings"><svg><use href="#tune"/></svg>设置</button>
+    </nav>
   </div>
-  <dialog id="options" aria-labelledby="settings-title">
-    <div class="line"><h2 id="settings-title">设置</h2><button class="icon dismiss" aria-label="关闭设置"><svg><use href="#close"/></svg></button></div>
-    <div class="setting line"><span>外观</span><div class="seg" role="group" aria-label="外观"><button data-theme="auto">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div></div>
-    <div id="device-info"></div>
-    <details class="help"><summary>怎么看配速和进度条？</summary>
-      <p>配速表示当前用量与匀速预期相差的百分点。红色代表用得快，绿色代表有富余。切换到剩余视角时，差值符号随之反转。</p>
-      <p>进度条始终填充已用量。账号进度按原始额度绘制，竖线标出匀速位置，紫线标出自设上限。账号百分比按可用上限计算。</p>
-      <p>前台每 10 分钟同步一次，临近重置时会提早同步。同步只读取服务端快照。读数时间以供应商实测为准。</p>
-    </details>
-    <button class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
-    <p class="muted">退出后可以用同一个 Token 重新连接，其他设备不受影响。</p>
-    <div id="exit-error" role="alert"></div>
-    <button id="logout" class="danger">退出此浏览器</button>
-  </dialog>
   <dialog id="install-guide" aria-labelledby="install-title">
     <div class="line"><h2 id="install-title">添加到主屏幕</h2><button class="icon dismiss" aria-label="关闭安装说明"><svg><use href="#close"/></svg></button></div>
     <h3>iPad 和 iPhone</h3><p>在 Safari 中点共享按钮，选择「添加到主屏幕」，如有「作为网页 App 打开」选项，请打开它。</p>

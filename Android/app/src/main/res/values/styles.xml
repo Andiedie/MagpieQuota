@@ -1,10 +1,15 @@
 <resources>
-    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#1B242D</item>
-        <item name="android:statusBarColor">#1B242D</item>
-        <item name="android:navigationBarColor">#26333E</item>
-        <item name="android:colorAccent">#79E3CE</item>
+    <bool name="lightNavigation">true</bool>
+    <style name="BaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/blue</item>
         <item name="android:fontFamily">sans</item>
+    </style>
+    <style name="AppTheme" parent="BaseTheme">
+        <item name="android:navigationBarColor">#1C1D20</item>
     </style>
     <string name="widget_description">周额度、匀速偏差和重置时间。可固定一家或随尺寸展示三家。</string>
     <style name="Cell">
