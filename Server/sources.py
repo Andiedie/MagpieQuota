@@ -6,6 +6,7 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from quota import account_id, agy_windows, cards, weight
@@ -77,7 +78,7 @@ def provider_cards(rows, limits, rules):
 def magpie(rules):
     limits = metadata()
     groups = provider_cards(gateway("cards", {"kept": 1}), limits, rules)
-    # Only the scheduled collector can request upstream refresh. Cap the work per run.
+    # Only the collector can request upstream refresh. Process oldest readings first.
     if rules.get("refreshStale") is True:
         latest = {}
         for group in groups.values():
@@ -94,12 +95,22 @@ def magpie(rules):
             and uid.split("-", 1)[0] in groups
             and now - latest.get(uid, 0) > 1800
         )
-        for _, p, user in pending[:2]:
-            try:
-                gateway("refresh", {"provider": p, "user": user}, "POST")
-            except OSError:
-                continue
         if pending:
+            # Reserve time for slow in-flight calls and the final cache read within the unit timeout.
+            deadline = time.monotonic() + 90
+
+            def refresh(entry):
+                if time.monotonic() >= deadline:
+                    return
+                _, provider, user = entry
+                try:
+                    gateway("refresh", {"provider": provider, "user": user}, "POST")
+                except OSError:
+                    # The final read still contains valid measurements from the other accounts.
+                    return
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                list(workers.map(refresh, pending))
             groups = provider_cards(gateway("cards", {"kept": 1}), limits, rules)
     result = {}
     for p, group in groups.items():

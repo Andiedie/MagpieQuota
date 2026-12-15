@@ -68,3 +68,42 @@ class SourcesTest(unittest.TestCase):
         ):
             magpie({"refreshStale": True})
         self.assertEqual(http.call_count, 3)
+
+    def test_all_overdue_accounts_are_served_in_one_pass_with_two_in_flight(self):
+        import threading
+        import time
+
+        now = 1800000000
+        fixture = [
+            dict(self.rows[1], user=str(i), readAt=iso(now - age))
+            for i, age in enumerate([2200, 2150, 2100, 2050, 2000, 1810, 1801, 1800, 30])
+        ]
+        limits = {
+            account_id("claude", x["user"]): {"enabled": True, "user": x["user"]} for x in fixture
+        }
+        pending = []
+        lock = threading.Lock()
+        active = peak = 0
+
+        def respond(endpoint, query, method="GET"):
+            nonlocal active, peak
+            if endpoint == "cards":
+                return fixture
+            with lock:
+                active += 1
+                peak = max(active, peak)
+                pending.append(query["user"])
+            time.sleep(0.01)
+            with lock:
+                active -= 1
+            if query["user"] == "1":
+                raise OSError()
+
+        with (
+            patch("sources.time.time", return_value=now),
+            patch("sources.metadata", return_value=limits),
+            patch("sources.gateway", side_effect=respond),
+        ):
+            magpie({"refreshStale": True})
+        self.assertEqual(sorted(pending), list("0123456"))
+        self.assertLessEqual(peak, 2)
