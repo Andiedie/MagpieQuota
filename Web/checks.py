@@ -343,6 +343,21 @@ def recovery(item, mode):
     return f"{sign}{int(item['recoveryPp'] + 0.5)}%"
 
 
+def check_reset_colors(page):
+    colors = page.evaluate("""() => {
+        const color = node => getComputedStyle(node).color;
+        const resets = [...document.querySelectorAll('.gain')];
+        const paces = [...document.querySelectorAll('.pace.fast, .pace.slow')];
+        return {
+            resets: resets.map(node => [node.textContent, color(node), color(node.parentElement)]),
+            paces: paces.map(color),
+        };
+    }""")
+    assert colors["resets"] and colors["paces"]
+    for label, actual, neutral in colors["resets"]:
+        assert actual == neutral and actual not in colors["paces"], (label, actual, neutral)
+
+
 def check_quota(card, data, mode):
     used = data["usedPct"]
     shown = used if mode == "已用" else 100 - used
@@ -362,6 +377,7 @@ def check_quota(card, data, mode):
 
 def check_forecast(page, source, mode):
     expect(page.locator("#forecast")).to_be_visible()
+    check_reset_colors(page)
     expect(page.locator("#forecast :is(svg,canvas,table,.track)")).to_have_count(0)
     events = source["forecast"]["events"]
     assert len(events) == 10
@@ -463,6 +479,7 @@ def check(engine, url, store, out, cert, secret):
         assert not errors, errors
         expect(page.locator(".pool")).to_have_count(3)
         expect(page.locator("#recent .event")).to_have_count(3)
+        check_reset_colors(page)
         expect(page.locator("#pools .logo")).to_have_count(3)
         expect(page.locator(".pool .read").first).to_contain_text("实测")
         assert "刚刚" in page.locator("#last-sync").text_content()
@@ -545,6 +562,7 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#accounts")).to_contain_text(f"可用 {int(usable + 0.5)}%")
         expect(page.locator(".entry")).to_have_count(3)
         check_quota(page.locator("#accounts .submeter"), fable, "已用")
+        check_reset_colors(page)
         if out:
             capture(page, out / f"{engine.name}-fable.png")
         if phone:
@@ -592,13 +610,17 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("html")).to_have_class("dark")
         expect(page.locator('#panels [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator(".pool .count")).to_have_count(0)
+        check_reset_colors(page)
         if out:
             page.mouse.move(0, 0)
             capture(page, out / f"{engine.name}-dark-board.png")
-            page.locator("#calendar" if phone else "#more").click()
+        page.locator("#calendar" if phone else "#more").click()
+        check_forecast(page, source, "剩余")
+        if out:
             capture(page, out / f"{engine.name}-dark-forecast.png")
-            if phone:
-                page.locator("#home").click()
+        if phone:
+            page.locator("#home").click()
+        if out:
             page.locator("#fable").click()
             capture(page, out / f"{engine.name}-dark-fable.png")
             if phone:
@@ -673,7 +695,7 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-5"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-6"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )

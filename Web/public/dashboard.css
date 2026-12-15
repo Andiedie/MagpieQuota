@@ -30,7 +30,7 @@
 .cap {background:var(--cap)}
 .meta,.name {flex-wrap:wrap;row-gap:4px}
 .upcoming,.wallet-link span:first-child {margin-left:auto}
-.gain {color:var(--down);font-weight:600;white-space:nowrap}
+.gain {font-weight:600;white-space:nowrap}
 button.submeter {margin-top:6px}
 .submeter .name {font-size:15px;letter-spacing:0}
 .submeter .pct {font-size:18px;letter-spacing:-.4px}
