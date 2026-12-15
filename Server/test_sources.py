@@ -1,11 +1,13 @@
 """Offline coverage for converting partial Magpie responses into per-provider snapshots."""
 
+import json
 import unittest
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from quota import account_id, iso
-from sources import LocalOnly, magpie
+from sources import LocalOnly, forwarded, gemini, magpie
+from test_quota import report
 
 
 class SourcesTest(unittest.TestCase):
@@ -35,12 +37,10 @@ class SourcesTest(unittest.TestCase):
         now = 1800000000
         for meta in self.limits.values():
             meta["user"] = "sample"
-        self.limits[account_id("claude", "ignored")] = {"enabled": True, "user": "ignored"}
+        self.limits[account_id("claude", "ignored")] = {"enabled": False, "user": "ignored"}
         rules = {
             "source": {"providers": ["claude"], "id": "local", "key": "fixture"},
             "staleMinutes": 5,
-            "refreshStale": True,
-            "excludedAccounts": [account_id("claude", "ignored")],
         }
         rows = [dict(r, readAt=iso(now - 301)) for r in self.rows]
         with (
@@ -53,6 +53,53 @@ class SourcesTest(unittest.TestCase):
             self.assertEqual(gw.call_count, 3)
             self.assertTrue(all(c.kwargs.get("key") == "fixture" for c in gw.call_args_list))
 
+    def test_forwarded_refresh_only_uses_stale_enabled_accounts_under_the_prefix(self):
+        now = 1800000000
+        src = {"id": "office", "prefix": "studio", "providers": ["claude"]}
+        base = dict(
+            self.rows[1], provider="studio/claude", user="old@example.org", readAt=iso(now - 301)
+        )
+        rows = [
+            base,
+            dict(base, user="equal@example.org", readAt=iso(now - 300)),
+            dict(base, user="off@example.org", on=False),
+            dict(base, provider="claude"),
+            dict(base, user="fresh@example.org", readAt=iso(now - 1)),
+        ]
+
+        def respond(source, endpoint, query, method):
+            if endpoint == "refresh":
+                self.assertEqual(method, "POST")
+                self.assertEqual(query, {"user": "old@example.org", "provider": "studio/claude"})
+                rows[0] = dict(base, readAt=iso(now))
+            return rows
+
+        with (
+            patch("sources.remote_gateway", side_effect=respond) as http,
+            patch("sources.time.time", return_value=now),
+        ):
+            value = forwarded(src, "gateway", {"staleMinutes": 5})
+            self.assertEqual(http.call_count, 3)
+            self.assertEqual(
+                {x["email"]: x["read"] for x in value["claude"]},
+                {"old@example.org": now, "equal@example.org": now - 300, "fresh@example.org": now - 1},
+            )
+            forwarded(src, "gateway", {"staleMinutes": 5})
+            self.assertEqual(http.call_count, 4)
+
+    def test_gemini_mail_from_existing_login_status(self):
+        b = {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.2}
+        status = Mock(returncode=0, stdout=b"Signed in as Test <gemini+qa@example.org> (personal)")
+        usage = Mock(returncode=0, stdout=json.dumps(report([b])).encode())
+        with patch("sources.subprocess.run", side_effect=[status, usage]):
+            row = gemini(
+                {"gemini": {"plan": "ultra", "caps": {"7d": 10}, "weights": {"gemini/7d": 3}}}
+            )[0]
+        self.assertEqual(row["windows"]["7d"]["cap"], 100)
+        self.assertEqual(row["windows"]["7d"]["weight"], 20)
+        self.assertEqual(row.get("email"), "gemini+qa@example.org")
+        self.assertNotIn("personal", json.dumps(row))
+
     def test_bad_card_does_not_suppress_healthy_provider(self):
         self.rows[0]["windows"] = None
         with (
@@ -63,6 +110,21 @@ class SourcesTest(unittest.TestCase):
         self.assertNotIn("codex", data)
         self.assertEqual(data["claude"][0]["windows"]["7d"]["used"], 15)
 
+    def test_recent_cache_date_is_not_a_measurement(self):
+        now = 1800000000
+        cached = dict(self.rows[0], readAt=None, asOf=iso(now))
+        self.limits[account_id("codex", "sample")]["user"] = "sample"
+        with (
+            patch("sources.time.time", return_value=now),
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.gateway", side_effect=[[cached], OSError()]) as gw,
+        ):
+            entry = magpie({})["codex"][0]
+        self.assertEqual(gw.call_count, 2)
+        self.assertEqual(gw.call_args.args[0], "refresh")
+        self.assertIsNone(entry["read"])
+        self.assertEqual(entry["windows"]["7d"]["used"], 15)
+
     def test_refresh_enabled_account_without_a_cached_card(self):
         self.limits[account_id("codex", "sample")]["user"] = "sample"
         self.limits[account_id("codex", "off")] = {"enabled": False, "user": "off"}
@@ -71,7 +133,7 @@ class SourcesTest(unittest.TestCase):
             patch("sources.metadata", return_value=self.limits),
             patch("sources.gateway", side_effect=[self.rows[1:], None, self.rows]) as http,
         ):
-            data = magpie({"refreshStale": True})
+            data = magpie({})
         self.assertIn("codex", data)
         self.assertEqual(http.call_count, 3)
         self.assertEqual(
@@ -84,7 +146,7 @@ class SourcesTest(unittest.TestCase):
             patch("sources.metadata", return_value=self.limits),
             patch("sources.gateway", return_value=[None, *self.rows]),
         ):
-            data = magpie({"refreshStale": True})
+            data = magpie({})
         self.assertEqual(set(data), {"codex", "claude"})
 
     def test_missing_weekly_read_is_not_fresh_just_because_the_card_is_new(self):
@@ -95,7 +157,7 @@ class SourcesTest(unittest.TestCase):
             patch("sources.metadata", return_value=self.limits),
             patch("sources.gateway", side_effect=[self.rows, None, self.rows]) as http,
         ):
-            magpie({"refreshStale": True})
+            magpie({})
         self.assertEqual(http.call_count, 3)
 
     def test_all_overdue_accounts_are_served_in_one_pass_with_two_in_flight(self):
@@ -133,6 +195,6 @@ class SourcesTest(unittest.TestCase):
             patch("sources.metadata", return_value=limits),
             patch("sources.gateway", side_effect=respond),
         ):
-            magpie({"refreshStale": True})
+            magpie({})
         self.assertEqual(sorted(pending), list("0123456"))
         self.assertLessEqual(peak, 2)

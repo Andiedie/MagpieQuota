@@ -56,16 +56,13 @@ struct Preferences: Codable, Equatable {
     var sources: [Source]
     var order: [String]
     var fable: Set<String> = []
-    var minutes = 5
     var numbers = true
-    var active = false
     static let staleRange = 1...1440
-    var staleMinutes = 10
+    var staleMinutes = 30
     var perspective: Perspective = .remaining
-    var showEmail = true
     var showCount = true
     var theme: DisplayTheme = .system
-    // Local sources, ordering and polling policy remain intact while the server is active.
+    // Local sources, ordering and threshold remain intact while the server is active.
     var server: ServerLink? = nil
     private static let serverRows = ["local|claude", "local|codex", "local|agy-cli"]
     func usesFable(_ group: Group) -> Bool {
@@ -78,7 +75,7 @@ struct Preferences: Codable, Equatable {
         server == nil ? (source(key)?.name ?? "") : "服务器"
     }
     func shouldRefresh(read: Date?, at now: Date) -> Bool {
-        server == nil && active && minutes > 0 && now.timeIntervalSince(read ?? .distantPast) > Double(staleMinutes) * 60
+        server == nil && now.timeIntervalSince(read ?? .distantPast) > Double(staleMinutes) * 60
     }
     var selected: [String] {
         if server != nil { return Self.serverRows }
@@ -119,17 +116,11 @@ extension Preferences {
             sources: try box.decode([Source].self, forKey: .sources),
             order: try box.decode([String].self, forKey: .order))
         fable = try box.decodeIfPresent(Set<String>.self, forKey: .fable) ?? []
-        minutes = try box.decodeIfPresent(Int.self, forKey: .minutes) ?? 5
         numbers = try box.decodeIfPresent(Bool.self, forKey: .numbers) ?? true
-        active = try box.decodeIfPresent(Bool.self, forKey: .active) ?? false
-        // Migrate the old two-interval rule once, even when active refresh is currently disabled.
         if let saved = try? box.decode(Int.self, forKey: .staleMinutes), Self.staleRange.contains(saved) {
             staleMinutes = saved
-        } else if (1...60).contains(minutes) {
-            staleMinutes = minutes * 2
         }
         perspective = try box.decodeIfPresent(Perspective.self, forKey: .perspective) ?? .remaining
-        showEmail = try box.decodeIfPresent(Bool.self, forKey: .showEmail) ?? true
         showCount = try box.decodeIfPresent(Bool.self, forKey: .showCount) ?? true
         theme = (try? box.decode(DisplayTheme.self, forKey: .theme)) ?? .system
         server = try box.decodeIfPresent(ServerLink.self, forKey: .server)

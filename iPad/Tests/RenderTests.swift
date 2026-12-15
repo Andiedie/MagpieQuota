@@ -24,7 +24,7 @@ private actor TestService {
             body = #"{"schemaVersion":1,"revision":"a","generatedAt":"2026-01-01T10:00:00Z","pools":[{"id":"codex","label":"Codex","period":"7d","usedPct":28,"expectedUsedPct":92,"paceUsedPp":-64,"status":"ok"}]}"#
         case "/v1/pools/codex":
             if detailStatus != 200 { return (Data(), detailStatus) }
-            body = #"{"id":"codex","label":"Codex","accounts":[{"label":"A","plan":"Pro","windows":[{"period":"7d","usedPct":28,"rawUsedPct":28,"capPct":100,"estimated":false}]}],"wallet":{"credits":0,"expiries":[null]}}"#
+            body = #"{"id":"codex","label":"Codex","accounts":[{"label":"账号 0001","email":"long.account.name.for.testing.wrapping.in.split.screen@example.org","plan":"team-premium-enterprise-extended","windows":[{"period":"7d","usedPct":28,"rawUsedPct":28,"capPct":100,"estimated":false}]}],"wallet":{"credits":0,"expiries":[null]}}"#
         case "/v1/forecast":
             body = #"{"events":[{"id":"codex","at":"2026-01-04T10:00:00Z","recoveryPp":12,"afterUsedPct":16}]}"#
         default: return (Data(), 404)
@@ -48,16 +48,26 @@ private actor TestService {
         try store.replace(with: session)
         let client = Client { request in
             XCTAssertEqual(request.url?.path, "/v1/settings")
-            return (Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"accounts":[{"id":"opaque","sourceId":"gateway","provider":"claude","label":"A","plan":"max","enabled":true,"caps":{"7d":80,"fable/7d":90,"custom":95},"weights":{"5h":5,"7d":5,"fable/7d":2.5}}],"refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":30,"geminiEnabled":true},"extra":0}"#.utf8), request.httpMethod == "POST" ? 409 : 200)
+            return (Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"geminiEnabled":true,"refresh":{"staleMinutes":30},"extra":0}"#.utf8), request.httpMethod == "POST" ? 409 : 200)
         }
         let model = Dashboard(store: store, repo: Repository(store: store, client: client))
         model.route = .pool(.claude)
-        model.manageAccounts(.claude)
-        XCTAssertEqual(model.settingsProvider, .claude)
+        model.openSettings()
+        XCTAssertEqual(model.route, .settings)
         let editor = SettingsController()
         await editor.load(model)
         let config = try XCTUnwrap(editor.value)
-        let saved = await editor.apply(.refresh(config.refresh), model: model)
+        XCTAssertTrue(config.geminiEnabled)
+        XCTAssertEqual(config.staleMinutes, 30)
+        for width: CGFloat in [272, 640] {
+            let refresh = RefreshSettings(settings: config).environmentObject(model).environmentObject(editor)
+                .frame(width: width)
+            let controller = UIHostingController(rootView: refresh)
+            let size = controller.sizeThatFits(in: CGSize(width: width, height: 820))
+            XCTAssertEqual(size.width, width, accuracy: 1)
+            XCTAssertGreaterThan(size.height, 100)
+        }
+        let saved = await editor.apply(.refresh(17), model: model)
         XCTAssertFalse(saved)
         XCTAssertEqual(editor.value?.revision, "rev:x")
         XCTAssertTrue(editor.notice?.contains("重新载入") == true)
@@ -121,9 +131,10 @@ private actor TestService {
         model.route = .wallet
         XCTAssertEqual(model.selection, .codex)
         for size in [DynamicTypeSize.large, .accessibility2] {
-            let content = Overview(model: model, mode: .constant(.used))
-                .environment(\.dynamicTypeSize, size).frame(width: 355, height: 820)
-            XCTAssertNotNil(ImageRenderer(content: content).uiImage)
+            let content = OverviewContent(model: model, mode: .constant(.used), now: .now)
+                .environment(\.dynamicTypeSize, size).frame(width: 355)
+            let image = try XCTUnwrap(ImageRenderer(content: content).uiImage)
+            XCTAssertGreaterThan(image.size.height, 250)
         }
     }
 
@@ -140,9 +151,21 @@ private actor TestService {
         XCTAssertEqual(model.selection, .codex)
         XCTAssertEqual(model.details[.codex]?.accounts.first?.windows.first?.usedPct, 28)
         XCTAssertEqual(model.details[.codex]?.wallet?.credits, 0)
-        XCTAssertEqual(model.forecast?.events.first?.afterUsedPct, 16)
-        let detail = DetailView(model: model, pool: pool, mode: .constant(.left)).frame(width: 580, height: 860)
-        XCTAssertNotNil(ImageRenderer(content: detail).uiImage)
+        XCTAssertEqual(model.forecast?.events.first?.recoveryPp, 12)
+        let generated = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        for mode in Mode.allCases {
+            let list = EventsView(model: model, mode: mode, now: generated).frame(width: 250)
+            let image = try XCTUnwrap(ImageRenderer(content: list).uiImage)
+            XCTAssertGreaterThanOrEqual(image.size.height, 44)
+        }
+        XCTAssertEqual(model.details[.codex]?.accounts.first?.displayName,
+                       "long.account.name.for.testing.wrapping.in.split.screen@example.org")
+        for width: CGFloat in [320, 580, 834] {
+            let detail = DetailContent(model: model, pool: pool, mode: .left, wide: width >= 625, now: .now)
+                .frame(width: width)
+            let image = try XCTUnwrap(ImageRenderer(content: detail).uiImage)
+            XCTAssertGreaterThan(image.size.height, 200)
+        }
         await service.setDetailStatus(403)
         await model.sync()
         XCTAssertNil(model.details[.codex])
@@ -168,10 +191,21 @@ private actor TestService {
         }
     }
 
+    func testFableSeparatesQuotaFromPace() throws {
+        let detail = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","accounts":[],"fable":{"usedPct":28,"expectedUsedPct":54,"paceUsedPp":-26,"recoveryPp":17},"usableFablePct":22}"#.utf8))
+        for mode in Mode.allCases {
+            for width: CGFloat in [220, 410] {
+                let view = FableReading(detail: detail, mode: mode, estimated: false).frame(width: width)
+                let image = try XCTUnwrap(ImageRenderer(content: view).uiImage)
+                XCTAssertGreaterThan(image.size.height, 50)
+            }
+        }
+    }
+
     func testProviderLayouts() throws {
         let pool = Pool(id: .claude, label: "Claude", period: "7d", usedPct: 72, expectedUsedPct: 58,
                         paceUsedPp: 14, nextResetAt: Date().addingTimeInterval(3600), recoveryPp: 47,
-                        afterUsedPct: 25, status: .ok, reason: nil, observedAt: Date(), checkedAt: Date())
+                        status: .ok, reason: nil, observedAt: Date(), checkedAt: Date())
         for mode in Mode.allCases {
             for layout in [PoolLayout.small, .medium, .large, .sidebar] {
                 let view = PoolRow(pool: pool, mode: mode, now: Date(), layout: layout)

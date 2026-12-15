@@ -13,7 +13,6 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.google.gson.JsonObject;
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -23,25 +22,23 @@ import java.util.function.Supplier;
 
 /** The editor and its response live only while the settings screen is open. */
 final class SettingsPanel {
-    private static final String[] TABS = {"来源", "账号", "刷新", "本机"};
+    private static final String[] TABS = {"来源", "自动刷新", "本机"};
+    private static final int SOURCES = 0, REFRESH = 1, DEVICE = 2;
     private final MainActivity a;
     final Api.Session owner;
     int section;
-    String provider;
     private Settings data;
     private Settings.Source original;
-    private String accountId;
     private boolean editing, pending;
     private TextView scope, status;
     private LinearLayout tabs;
     private String message = "";
     private boolean error;
 
-    SettingsPanel(MainActivity activity, Api.Session owner, int section, String provider) {
+    SettingsPanel(MainActivity activity, Api.Session owner, int section) {
         a = activity;
         this.owner = owner;
-        this.section = section;
-        this.provider = provider;
+        this.section = section >= 0 && section < TABS.length ? section : SOURCES;
     }
 
     void start() {
@@ -52,7 +49,7 @@ final class SettingsPanel {
         a.pad(tabs, a.narrow() ? 15 : 22, 13);
         a.content();
         draw();
-        if (section != 3) request(null);
+        if (section != DEVICE) request(null);
     }
 
     private void page(int index) {
@@ -60,14 +57,13 @@ final class SettingsPanel {
         section = index;
         editing = false;
         original = null;
-        accountId = null;
         if (data != null) message = "";
         draw();
-        if (index != 3 && data == null && !pending && message.isEmpty()) request(null);
+        if (index != DEVICE && data == null && !pending && message.isEmpty()) request(null);
     }
 
     void draw() {
-        scope.setText(section == 3 ? "此设备" : "服务器");
+        scope.setText(section == DEVICE ? "此设备" : "服务器");
         tabs.removeAllViews();
         a.segments(tabs, TABS, section, this::page);
         a.body.removeAllViews();
@@ -75,16 +71,15 @@ final class SettingsPanel {
         status = a.text(a.body, "", 14, a.MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
-        if (section == 3) { device(); return; }
+        if (section == DEVICE) { device(); return; }
         showStatus(pending ? "正在读取共享设置…" : message, !pending && error);
         if (data == null) {
             if (!pending && !message.isEmpty()) a.button(a.body, "重新加载", () -> request(null));
             return;
         }
-        if (section == 0) {
+        if (section == SOURCES) {
             if (editing) sourceForm(); else sources();
-        } else if (section == 1) accounts();
-        else refresh();
+        } else refresh();
         if (!editing) {
             a.note(a.body, "共享设置");
             LinearLayout group = a.card();
@@ -132,14 +127,14 @@ final class SettingsPanel {
             error = result.status != 200;
             if (result.page != null) data = result.page;
             if (result.status == 403 || result.status == 404) data = null;
-            if (section == 3) return;
+            if (section == DEVICE) return;
             // Testing must leave all unsaved inputs intact, including a just-entered replacement key.
             if (result.status != 409 && editing && data != null && (test || error)) {
                 showStatus(message, error);
                 a.scroll.smoothScrollTo(0, 0);
                 return;
             }
-            if (error && result.status != 409 && section != 0 && data != null) { alert(message); return; }
+            if (error && result.status != 409 && section != SOURCES && data != null) { alert(message); return; }
             editing = false;
             original = null;
             draw();
@@ -148,7 +143,7 @@ final class SettingsPanel {
 
     boolean cancelEdit() {
         if (!editing) return false;
-        if (!pending) page(0);
+        if (!pending) page(SOURCES);
         return true;
     }
     private LinearLayout title(String label) {
@@ -210,10 +205,6 @@ final class SettingsPanel {
         new AlertDialog.Builder(a).setTitle(prompt).setNegativeButton("取消", null)
                 .setPositiveButton(action, (dialog, which) -> run.run()).show();
     }
-    private void jump(String id) {
-        provider = id;
-        page(1);
-    }
     private void chip(LinearLayout parent, String id, boolean enabled) {
         if (!Arrays.asList(Quota.IDS).contains(id)) return;
         LinearLayout chip = a.box(parent, true);
@@ -223,7 +214,6 @@ final class SettingsPanel {
         a.logo(chip, id, 16);
         a.text(chip, Quota.label(id), 14, a.TEXT);
         if (enabled) a.text(chip, " ✓", 13, a.BLUE);
-        chip.setOnClickListener(v -> jump(id));
         a.gap(parent, 6);
     }
     private void edit(Settings.Source source) {
@@ -256,13 +246,11 @@ final class SettingsPanel {
         LinearLayout group = a.card();
         LinearLayout top = a.box(group, true);
         a.stretch(a.strong(top, "Gemini CLI", 16, a.TEXT));
-        Settings.Refresh r = data.refresh;
-        Switch enabled = toggle(top, "Gemini CLI", r.geminiEnabled);
-        enabled.setOnCheckedChangeListener((v, checked) -> submit(() -> data.refresh(r.magpieMinutes, r.geminiMinutes,
-                r.refreshStale, r.staleMinutes, checked)));
+        Switch enabled = toggle(top, "Gemini CLI", data.geminiEnabled);
+        enabled.setOnCheckedChangeListener((v, checked) -> submit(() -> data.gemini(checked)));
         a.note(group, "服务器本机");
         LinearLayout line = a.box(group, true);
-        chip(line, "gemini", r.geminiEnabled);
+        chip(line, "gemini", data.geminiEnabled);
     }
     private void sourceForm() {
         Settings.Source s = original;
@@ -308,98 +296,26 @@ final class SettingsPanel {
     }
     private String value(EditText input) { return input.getText().toString().trim(); }
 
-    private String accountName(Settings.Account account) {
-        String source = account.sourceId.equals("gemini") ? "Gemini CLI" : account.sourceId;
-        for (Settings.Source s : data.sources) if (s.id.equals(account.sourceId)) source = s.name;
-        return account.label + " · " + source;
-    }
-    private void accounts() {
-        title("账号与额度");
-        a.segments(a.body, new String[]{"Claude", "Codex", "Gemini"}, Arrays.asList(Quota.IDS).indexOf(provider),
-                index -> jump(Quota.IDS[index]));
-        a.gap(a.body, 12);
-        List<Settings.Account> matches = new ArrayList<>();
-        for (Settings.Account item : data.accounts) if (provider.equals(item.provider)) matches.add(item);
-        if (matches.isEmpty()) { a.note(a.body, "暂无账号"); return; }
-        int selected = 0;
-        String[] names = new String[matches.size()];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = accountName(matches.get(i));
-            if (matches.get(i).id.equals(accountId)) selected = i;
-        }
-        int current = selected;
-        Settings.Account item = matches.get(current);
-        LinearLayout group = a.card();
-        Button picker = a.button(group, names[current] + "  ›", () -> new AlertDialog.Builder(a).setTitle("当前账号")
-                .setSingleChoiceItems(names, current, (dialog, which) -> {
-                    accountId = matches.get(which).id;
-                    dialog.dismiss();
-                    message = "";
-                    draw();
-                }).show());
-        picker.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        a.rule(group);
-        Switch active = toggle(row(group, "计入额度"), "计入额度", item.enabled);
-        pair(group, "套餐", item.plan == null || item.plan.isEmpty() ? "—" : item.plan);
-        a.note(a.body, "计算上限与倍率");
-        LinearLayout limits = a.card();
-        Map<String, EditText> caps = new LinkedHashMap<>(), weights = new LinkedHashMap<>();
-        LinearLayout columns = a.box(limits, true);
-        for (String label : new String[]{"窗口", "上限 %", "倍率 ×"}) a.stretch(a.text(columns, label, 13, a.MUTED));
-        for (String period : new String[]{"5h", "7d", "fable/7d"}) {
-            if (period.equals("fable/7d") && !item.caps.containsKey(period) && !item.weights.containsKey(period)) continue;
-            String title = period.equals("5h") ? "5 小时" : period.equals("7d") ? "7 天" : "Fable 周";
-            LinearLayout line = a.box(limits, true);
-            line.setMinimumHeight(a.dp(52));
-            a.stretch(a.text(line, title, 14, a.TEXT));
-            caps.put(period, amount(line, title + "上限", item.caps.get(period)));
-            a.gap(line, 8);
-            weights.put(period, amount(line, title + "倍率", item.weights.get(period)));
-        }
-        a.button(a.body, "恢复自动设置", () -> confirm("恢复此账号的自动设置？", "恢复",
-                () -> submit(() -> data.reset(item))));
-        saveBar(() -> page(1), () -> submit(() -> data.account(item, active.isChecked(),
-                numbers(caps, item.caps), numbers(weights, item.weights))));
-    }
-    private EditText amount(LinearLayout row, String label, Double value) {
-        EditText input = a.input(row, "自动", 0);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        input.setContentDescription(label);
-        input.setGravity(Gravity.CENTER);
-        if (value != null) input.setText(BigDecimal.valueOf(value).stripTrailingZeros().toPlainString());
-        a.stretch(input);
-        return input;
-    }
-    private Map<String, Double> numbers(Map<String, EditText> fields, Map<String, Double> existing) {
-        Map<String, Double> values = new LinkedHashMap<>();
-        for (Map.Entry<String, EditText> entry : fields.entrySet()) {
-            String text = value(entry.getValue());
-            if (text.isEmpty() && !existing.containsKey(entry.getKey())) continue;
-            values.put(entry.getKey(), Double.valueOf(text.replace(',', '.')));
-        }
-        return values;
-    }
-    private EditText minutes(LinearLayout parent, String label, int n) {
-        EditText field = field(parent, label, Integer.toString(n), "1–1440", 0);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER);
-        return field;
-    }
     private void refresh() {
-        title("自动刷新");
-        Settings.Refresh r = data.refresh;
-        LinearLayout group = a.card();
-        EditText magpie = minutes(group, "Magpie 缓存（分钟）", r.magpieMinutes);
-        EditText gemini = minutes(group, "Gemini CLI（分钟）", r.geminiMinutes);
-        Switch stale = toggle(row(group, "读数过旧时主动刷新"), "主动刷新", r.refreshStale);
-        EditText age = minutes(group, "读数超过（分钟）", r.staleMinutes);
-        age.setEnabled(stale.isChecked());
-        stale.setOnCheckedChangeListener((v, checked) -> age.setEnabled(checked));
-        saveBar(() -> page(2), () -> submit(() -> data.refresh(Integer.parseInt(value(magpie)),
-                Integer.parseInt(value(gemini)), stale.isChecked(), stale.isChecked() ? Integer.parseInt(value(age)) : r.staleMinutes,
-                r.geminiEnabled)));
-        a.note(a.body, "上次实测");
+        LinearLayout threshold = a.box(a.card(), true);
+        threshold.setMinimumHeight(a.dp(52));
+        TextView before = a.text(threshold, "账号状态超过", 14, a.TEXT);
+        a.stretch(before);
+        before.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        a.gap(threshold, 8);
+        EditText age = a.input(threshold, "30", 0);
+        age.setInputType(InputType.TYPE_CLASS_NUMBER);
+        age.setContentDescription("账号状态超过多少分钟时刷新");
+        age.setText(String.format(java.util.Locale.ROOT, "%d", data.refresh.staleMinutes));
+        age.setGravity(Gravity.CENTER);
+        age.setEms(4);
+        age.setLayoutParams(new LinearLayout.LayoutParams(Screen.WRAP, Screen.WRAP));
+        a.gap(threshold, 8);
+        a.stretch(a.text(threshold, "分钟时刷新", 14, a.TEXT));
+        saveBar(() -> page(REFRESH), () -> submit(() -> data.refresh(Integer.parseInt(value(age)))));
         Quota.Summary summary = Sync.state.summary;
-        if (summary != null) {
+        if (summary != null && !summary.pools.isEmpty()) {
+            a.note(a.body, "上次实测");
             LinearLayout reads = a.card();
             for (Quota.Pool p : summary.pools) {
                 LinearLayout line = a.box(reads, true);
@@ -422,13 +338,6 @@ final class SettingsPanel {
             if (index == Prefs.theme(a)) return;
             Prefs.prefs(a).edit().putInt("theme", index).apply();
             a.recreate();
-        });
-        a.gap(group, 8);
-        a.note(group, "前台同步间隔");
-        List<Integer> intervals = Arrays.asList(5, 10, 30);
-        a.segments(group, new String[]{"5 分钟", "10 分钟", "30 分钟"}, intervals.indexOf(Prefs.interval(a)), index -> {
-            Prefs.prefs(a).edit().putInt("syncMinutes", intervals.get(index)).apply();
-            draw();
         });
         a.gap(group, 8);
         a.pin();

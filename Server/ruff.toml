@@ -3,4 +3,4 @@ line-length = 104
 
 # The macOS client has its own Sources/ directory at the repository root.
 [lint.isort]
-known-first-party = ["preferences", "quota", "service", "sources", "views"]
+known-first-party = ["preferences", "quota", "service", "sources", "test_quota", "views"]

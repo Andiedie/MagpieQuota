@@ -43,17 +43,15 @@ import Foundation
             all.updated == 5 && all.attempts == 5
                 && all.snapshot.group("b|grok").oldest != snap.group("b|grok").oldest,
             "all providers including fourth")
-        prefs.active = true
         prefs.staleMinutes = 90
         let recent = await Gateway().collect(prefs, previous: all.snapshot, scope: .sync)
         expect(recent.attempts == 0, "a longer threshold skips the same hour-old reading")
-        prefs.minutes = 60
         prefs.staleMinutes = 30
         let active = await Gateway().collect(prefs, previous: all.snapshot, scope: .sync)
         expect(active.attempts == 1 && active.updated == 1, "only stale account polled")
-        prefs.minutes = 0
-        let off = await Gateway().collect(prefs, previous: active.snapshot, scope: .sync)
-        expect(off.attempts == 0, "disabled active refresh")
+        let observed = await Gateway().collect(prefs, previous: active.snapshot, scope: .sync)
+        expect(observed.attempts == 1 && observed.updated == 1,
+               "recent cache timestamp cannot substitute for an actual measurement")
         let partial = await Gateway().collect(prefs, previous: active.snapshot, scope: .provider(k))
         expect(
             partial.snapshot.group(k).accounts.count == 2

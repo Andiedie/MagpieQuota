@@ -23,9 +23,9 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 <p align="center"><em>These screenshots show the earlier macOS 1.4.1 client with sample data.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage gateways, account limits and collection intervals on all four platforms. Existing read-only connections retain their permissions.
+**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage individual accounts and limits in Magpie. Existing read-only connections retain their permissions.
 
-**Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. If you stop using Claude now, the next reset brings the total back to **75%**.
+**Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. The next reset restores **47 percentage points** of the combined quota.
 
 ## Install
 
@@ -58,7 +58,6 @@ The download uses an ad hoc signature and hasn’t been notarized by Apple. If m
 
 <p align="center">
   <img width="362" src="docs/images/sources.png" alt="Sources tab with local Gemini and a second Magpie source for OpenAI and Claude">
-  <img width="362" src="docs/images/menu-settings.png" alt="Menu Bar tab with drag handles, email visibility and launch at login">
 </p>
 
 For local account status and custom limits, you need Magpie Desktop or the Magpie CLI and Python 3.9+ at `/usr/bin/python3`. For a remote gateway, provide an SSH alias for the machine holding the accounts, or select **没有 SSH 时，按返回账号的原始额度计算** to use the raw quotas. With raw quotas the app cannot check custom limits or exclude disabled accounts on that host.
@@ -95,11 +94,7 @@ Click OpenAI to compare accounts. Click the Credits row for individual expiry ti
 <details>
 <summary>Why does a reading still look old after a sync?</summary>
 
-In local mode, the app reads Magpie’s stored figures every five minutes by default. To ask a provider for a fresh reading now, click the refresh arrow beside the account or provider.
-
-In **设置 → 刷新** (Settings → Refresh), enable **读数过旧时主动刷新** to check the age of each reading at sync time. With the settings below, only accounts with readings older than 30 minutes or missing timestamps trigger a provider query. Turning off scheduled sync pauses these checks.
-
-<p align="center"><img width="506" src="docs/images/refresh.png" alt="Refresh settings with five-minute sync and a 30-minute age threshold"></p>
+Sync reads the latest stored measurements. Set one age threshold for automatic refresh, 30 minutes by default. The collector requests a fresh reading when an account’s measurement is older than that threshold or missing. Syncing does not change the measurement time.
 
 </details>
 
@@ -117,7 +112,7 @@ QuotaPace adds token sign-in and home screen widgets for iPad and Android in the
 
 ## Privacy and support
 
-Before sharing your screen, turn off **显示账号邮箱** (Show Account Emails) under **菜单栏**. Gateway keys live in macOS Keychain. Local snapshots omit emails and card IDs but contain usage, balances and expiry dates. Refresh requests send the account identifier to your chosen gateway.
+Account details display email addresses. Check what is visible before sharing your screen. Private server snapshots include email addresses, usage, balances and expiry dates. Local Mac snapshots omit emails and card IDs. The server stores gateway keys for managed sources. Local mode uses macOS Keychain.
 
 [Report a problem](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md) or [suggest a feature](https://github.com/Andiedie/QuotaPace/issues/new) in English or Chinese. Include your macOS and app versions, what you did and what you expected to see. Please use fictional numbers and leave out keys, gateway addresses, configuration files and snapshots.
 

@@ -22,10 +22,7 @@ import Foundation
         {"revision":"r-A","future":1,
          "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,"prefix":"","providers":["claude","codex"],"hasKey":false},
                     {"id":"gw-a","name":"主网关","url":"https://gateway.example.invalid","enabled":true,"prefix":"team","providers":["claude"],"hasKey":true}],
-         "accounts":[{"id":"account-A","sourceId":"gw-a","provider":"claude","label":"账号 AAAA","plan":"max","enabled":true,
-                      "caps":{"7d":80,"fable/7d":85},"weights":{"7d":5,"5h":2,"fable/7d":2.5}},
-                     {"id":"account-B","sourceId":"local","provider":"codex","label":"账号 BBBB","plan":"plus","enabled":false,"caps":{},"weights":{}}],
-         "refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":17,"geminiEnabled":true}}
+         "geminiEnabled":true,"refresh":{"staleMinutes":17}}
         """#
     @MainActor static func checkSettings(_ link: ServerLink) async throws {
         var requests = [URLRequest](), code = 200
@@ -34,13 +31,19 @@ import Foundation
             return response(request, code, code == 200 ? shared : "untrusted gateway message")
         }
         let keys = ServerKeys(load: { $0 == link.keyID ? secret : nil }, save: { _, _ in false })
-        let state = try await api.settings(link, keys: keys)
+        guard let state = try? await api.settings(link, keys: keys) else {
+            expect(false, "settings without account or interval fields")
+            return
+        }
         expect(requests.count == 1 && requests[0].httpMethod == "GET" && requests[0].httpBody == nil
             && requests[0].url?.absoluteString == address + "/v1/settings"
             && requests[0].value(forHTTPHeaderField: "Authorization") == "Bearer " + secret,
             "older pairing can request shared settings with its own bearer")
-        expect(state.revision == "r-A" && state.sources[1].hasKey && state.accounts[1].caps.isEmpty,
-               "opaque revision, source key flag and missing windows")
+        expect(state.revision == "r-A" && state.sources[1].hasKey && state.refresh.staleMinutes == 17,
+               "opaque revision, source key flag and threshold")
+        let older = #"{"revision":"old","sources":[],"refresh":{"staleMinutes":37,"geminiEnabled":false}}"#
+        let legacy = try JSONDecoder().decode(SharedSettings.self, from: Data(older.utf8))
+        expect(!legacy.geminiEnabled && legacy.refresh.staleMinutes == 37, "read legacy Gemini switch")
         var source = state.sources[1]
         source.prefix = "new"
         _ = try await api.settings(link, keys: keys, change: state.edit(source, test: true))
@@ -75,7 +78,8 @@ import Foundation
     }
     @MainActor static func manageSettings(_ prefs: Preferences, _ snapshot: Snapshot) async throws {
         var writes = [JSON](), reads = 0, code = 200
-        var applied = prefs
+        var applied = prefs, savedMinutes = 17
+        var geminiEnabled = true
         let editor = SettingsWindow(prefs: prefs, snapshot: snapshot, apply: { applied = $0 }, discover: {},
             manage: { link, data in
                 expect(link == prefs.server, "settings use the active link")
@@ -84,7 +88,13 @@ import Foundation
                     if code == 409 { code = 200 }
                     throw failure
                 }
+                if data != nil, let change = writes.last {
+                    if let value = dictionary(change["refresh"])["staleMinutes"] as? Int { savedMinutes = value }
+                    if let value = change["enabled"] as? Bool { geminiEnabled = value }
+                }
                 let body = shared.replacingOccurrences(of: "r-A", with: "r-\(writes.count)")
+                    .replacingOccurrences(of: #""staleMinutes":17"#, with: "\"staleMinutes\":\(savedMinutes)")
+                    .replacingOccurrences(of: #""geminiEnabled":true"#, with: "\"geminiEnabled\":\(geminiEnabled)")
                 return try JSONDecoder().decode(SharedSettings.self, from: Data(body.utf8))
             })
         defer { editor.cancelPairing(); editor.close() }
@@ -102,9 +112,9 @@ import Foundation
             action!.performClick(nil)
         }
         func show(_ page: String) {
-            let tabs = controls(NSSegmentedControl.self).first { $0.segmentCount == 4 }!
-            let labels = (0..<4).map { tabs.label(forSegment: $0) ?? "" }
-            expect(labels == ["来源", "账号", "刷新", "本机"], "shared and device settings are distinct")
+            let tabs = controls(NSSegmentedControl.self).first!
+            let labels = (0..<tabs.segmentCount).map { tabs.label(forSegment: $0) ?? "" }
+            expect(labels == ["来源", "自动刷新", "本机"], "no account editor in server settings")
             tabs.selectedSegment = labels.firstIndex(of: page)!
             NSApp.sendAction(tabs.action!, to: tabs.target, from: tabs)
         }
@@ -115,12 +125,6 @@ import Foundation
             }
             expect(labels().contains { $0.contains(text) }, "settings show " + text)
         }
-        // The first click from a popover arrives while the initial settings GET is pending.
-        editor.showAccounts("codex")
-        try await waitFor("账号与额度")
-        expect(controls(Choice.self).first { $0.toolTip == "当前账号" }?.selectedItem?.representedObject as? String == "account-B",
-               "detail opens the selected provider even while the initial request is in flight")
-        show("来源")
         try await waitFor("主网关")
         expect(labels().contains("QuotaPace") && labels().contains("Gemini CLI") && reads == 1,
                "branded shared settings load once on open")
@@ -160,48 +164,42 @@ import Foundation
         try await waitFor("已移除")
         expect(writes.last?["action"] as? String == "remove" && writes.last?["id"] as? String == "gw-a"
                && writes.last?["revision"] as? String == "r-3", "removal uses current revision and stable source identity")
-        show("账号")
-        tap("管理 claude")
-        expect(input("Fable 周倍率").stringValue == "2.5" && input("5 小时上限").stringValue.isEmpty,
-               "show actual values and leave omitted caps blank")
-        input("7 天上限").stringValue = "0"
-        let beforeInvalid = writes.count
-        tap("保存")
-        expect(writes.count == beforeInvalid && labels().contains { $0.contains("上限") && $0.contains("100") },
-               "invalid cap never sent")
-        input("7 天上限").stringValue = "72.25"
-        input("Fable 周倍率").stringValue = "3.5"
-        tap("计入额度")
-        tap("保存")
+        let gemini = controls(NSSwitch.self).first { $0.accessibilityLabel() == "Gemini CLI" }!
+        expect(gemini.state == .on, "Gemini is a source")
+        gemini.state = .off
+        NSApp.sendAction(gemini.action!, to: gemini.target, from: gemini)
         try await waitFor("已保存")
-        let account = dictionary(writes.last?["account"])
-        expect(writes.last?["action"] as? String == "account" && account["id"] as? String == "account-A"
-               && account["enabled"] as? Bool == false
-               && account["caps"] as? [String: Double] == ["7d":72.25,"fable/7d":85]
-               && account["weights"] as? [String: Double] == ["5h":2,"7d":5,"fable/7d":3.5],
-               "account edit preserves all untouched windows and omitted keys")
-        tap("恢复自动值")
-        try await waitFor("已恢复")
-        expect(writes.last?["action"] as? String == "resetAccount" && writes.last?["id"] as? String == "account-A",
-               "account defaults reset by opaque ID")
-        show("刷新")
-        expect(labels().contains("上次实测") && labels().contains(shortDate(snapshot.group("local|claude").oldest!)),
-               "shared refresh page shows observed time independent of the synchronization time")
-        input("Magpie 缓存").stringValue = "1441"
-        tap("保存")
-        expect(labels().contains { $0.contains("1440") }, "invalid intervals are not saved")
-        input("Magpie 缓存").stringValue = "1440"
-        input("Gemini CLI").stringValue = "1"
-        tap("读数过旧时主动刷新")
-        input("读数超过").stringValue = "42"
+        expect(writes.last?["action"] as? String == "gemini" && writes.last?["enabled"] as? Bool == false
+               && writes.last?["revision"] as? String == "r-4" && writes.last?.count == 3,
+               "Gemini write is separate from refresh")
+        show("自动刷新")
+        expect(labels().contains("上次实测") && labels().contains(age(snapshot.group("local|claude").oldest)),
+               "the observed age is independent of synchronization time")
+        expect(controls(NSTextField.self).filter(\.isEditable).count == 1 && controls(Toggle.self).isEmpty
+               && controls(Choice.self).isEmpty && labels().contains("账号状态超过") && labels().contains("分钟时刷新"),
+               "single shared threshold")
+        let field = input("账号状态超过多少分钟时刷新")
+        expect(field.stringValue == "17", "use server threshold")
+        var justCached = snapshot
+        justCached.groups["local|claude"]?.accounts[0].read = Date()
+        justCached.groups["local|claude"]?.accounts[0].cached = true
+        editor.update(prefs, justCached, busy: true)
+        expect(labels().contains("缺少实测时间"), "never present cache age as measured age")
+        let beforeInvalid = writes.count
+        for invalid in ["", "0", "1441", "1.5", "+4", "1e1"] {
+            field.stringValue = invalid
+            tap("保存")
+            expect(labels().contains { $0.contains("1440") } && writes.count == beforeInvalid,
+                   "invalid minutes are not sent")
+        }
+        field.stringValue = "42"
         editor.update(prefs, snapshot, busy: false)
         tap("保存")
         try await waitFor("已保存")
-        let policy = dictionary(writes.last?["refresh"])
-        expect(writes.last?["action"] as? String == "refresh" && policy["magpieMinutes"] as? Int == 1440
-               && policy["geminiMinutes"] as? Int == 1 && policy["staleMinutes"] as? Int == 42
-               && policy["refreshStale"] as? Bool == true && policy["geminiEnabled"] as? Bool == true
-               && applied == prefs, "shared refresh policy includes Gemini and preserves local preferences")
+        expect(writes.last?["action"] as? String == "refresh" && writes.last?["revision"] as? String == "r-5"
+               && writes.last?["refresh"] as? [String: Int] == ["staleMinutes": 42] && writes.last?.count == 3
+               && applied == prefs, "send only stale minutes with latest revision")
+        expect(input("账号状态超过多少分钟时刷新").stringValue == "42", "display acknowledged value")
         code = 409
         let count = writes.count
         tap("保存")
@@ -209,6 +207,8 @@ import Foundation
         try await waitFor("重新载入")
         expect(writes.count == count + 1 && reads == 2, "conflict reloads without replaying the write")
         show("来源")
+        expect(controls(NSSwitch.self).first { $0.accessibilityLabel() == "Gemini CLI" }?.state == .off,
+               "Gemini stays disabled after saving threshold and conflict reload")
         tap("编辑 主网关")
         let discarded = input("网关密钥")
         discarded.stringValue = "discard-me"
@@ -224,6 +224,8 @@ import Foundation
         show("本机")
         expect(controls(Choice.self).contains { $0.toolTip == "外观" } &&
                controls(NSButton.self).contains { $0.title == "显示账号数" }, "server displays device-only preferences")
+        expect(!controls(Choice.self).contains { $0.toolTip?.contains("间隔") == true }
+               && !controls(NSButton.self).contains { $0.title.contains("邮箱") }, "no local polling or email preference")
         expect(controls(NSButton.self).contains { $0.title == "开机启动" }, "server mode retains local startup controls")
     }
     @MainActor static func main() async throws {
@@ -269,6 +271,18 @@ import Foundation
         expect(get.url?.absoluteString == address + "/v1/mac" && get.httpMethod == "GET" && get.httpBody == nil,
                "server read uses snapshot endpoint")
         expect(get.value(forHTTPHeaderField: "Authorization") == "Bearer " + secret, "device authorization")
+        let email = String(repeating: "w", count: 54) + "+qa@example.org"
+        let member: JSON = ["id": "claude-abcd", "plan": "max", "cached": false, "failed": false,
+                            "windows": JSON(), "excluded": [String](), "expiries": [Double](), "email": email]
+        let wire: JSON = ["groups": ["local|claude": ["id": "local|claude", "accounts": [member]] as JSON],
+                          "checked": JSON(), "errors": JSON(), "catalog": JSON()]
+        payload = String(decoding: try JSONSerialization.data(withJSONObject: wire), as: UTF8.self)
+        let identified = try await client.read(link, token: secret)
+        expect(identified.group("local|claude").accounts.first?.alias == email, "decode live server email")
+        let cache = try JSONEncoder().encode(identified)
+        expect(!String(decoding: cache, as: UTF8.self).contains("@"), "omit server email from encoded snapshot")
+        let restoredSnapshot = try JSONDecoder().decode(Snapshot.self, from: cache)
+        expect(restoredSnapshot.group("local|claude").accounts.first?.alias == "账号 ABCD", "fallback without email")
         payload = pairReply
         for value in ["!", String(repeating: "~", count: 256)] {
             _ = try await client.pair(address: address, token: " " + value + "\n")
@@ -290,7 +304,7 @@ import Foundation
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let local = Source(id: "local", name: "Local fixture", url: "https://local.invalid", enabled: false)
-        var settings = Preferences(sources: [local], order: ["local|codex"], active: true)
+        var settings = Preferences(sources: [local], order: ["local|codex"])
         let legacy = try JSONEncoder().encode(settings)
         expect(try JSONDecoder().decode(Preferences.self, from: legacy).server == nil, "local by default")
         settings.server = link
@@ -306,6 +320,7 @@ import Foundation
         let claude = Group(id: "local|claude", accounts: [account])
         var remote = snap
         remote.groups[claude.id] = claude
+        remote.groups[claude.id]?.accounts[0].email = identified.group(claude.id).accounts[0].email
         let tray = Tray(prefs: current, data: remote, now: ref)
         expect(tray.lines.first?.text == "40%" && !tray.tooltip.contains("Fable"), "server tray uses the common week")
         expect(tray.tooltip.contains("Codex") && tray.tooltip.contains("Gemini") && !tray.tooltip.contains("Local fixture"),
@@ -327,10 +342,11 @@ import Foundation
         let meters = views(panel.view).compactMap { $0 as? Meter }
         expect(meters.first?.used == 60 && labels.contains("Fable") && labels.contains("实际可用 40%"),
                "common weekly allowance precedes Fable, whose usable amount respects both caps")
-        expect(labels.contains { $0.contains("实测") } && labels.contains { $0.contains("重置 → 100%") },
-               "actual observation and predicted value after reset")
+        expect(labels.contains("刚刚") && labels.contains { $0.hasSuffix(" 重置 +60%") }
+               && !labels.contains { $0.contains("→") }, "relative observation and signed recovery")
         let actions = views(panel.view).compactMap { $0 as? TapButton }.filter { !($0 is RowButton) }
-        expect(actions.contains { $0.title == "管理账号" }, "shared account controls reachable from expanded detail")
+        expect(!actions.contains { $0.title.contains("管理") } && labels.contains(email),
+               "the single server account is read-only and shows its full address")
         expect(actions.contains { $0.title == "同步读数" } && !actions.contains { $0.toolTip?.hasPrefix("刷新 ") == true },
                "one read-only sync action without account or provider refreshes")
         try await manageSettings(current, remote)
@@ -475,7 +491,7 @@ import Foundation
         expect(submitted && fields[1].stringValue.isEmpty, "settings accepts a retry and clears the token")
         editor.update(current, remote, busy: false)
         expect(!buttons().contains { $0.title == "添加来源…" }, "remote view hides local source editing")
-        editor.render(3)
+        editor.render(2)
         expect(textFields().contains { $0.stringValue.contains("再次连接") && $0.stringValue.contains("Token") },
                "disconnect explains how to reconnect with a reusable token")
         tap("重新连接…")
@@ -486,11 +502,9 @@ import Foundation
         expect(reconnect[1].stringValue.isEmpty, "cancel clears the secure field")
         tap("同步读数")
         expect(reloads == 1, "server sync action")
-        editor.render(2)
-        expect(!buttons().contains { $0.title == "读数过旧时主动刷新" }, "no upstream setting on server")
         editor.render(0)
         expect(!buttons().contains { $0.toolTip?.hasPrefix("上移 ") == true }, "server order fixed")
-        editor.render(3)
+        editor.render(2)
         tap("断开并返回本机")
         expect(returned, "user can revert to local sources")
         print("PASS \(count) QuotaPace Server checks")

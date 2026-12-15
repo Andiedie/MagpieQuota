@@ -41,6 +41,7 @@ func brand(_ provider: String) -> String {
     }
 }
 func planID(_ family: String, _ raw: String, _ meta: JSON) -> String {
+    guard !raw.contains("@") else { return "" }
     let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(
         of: "×", with: "x"
     ).replacingOccurrences(of: "[ _]+", with: "-", options: .regularExpression)
@@ -70,10 +71,10 @@ func planID(_ family: String, _ raw: String, _ meta: JSON) -> String {
     default: return cleaned
     }
 }
-func multiplier(_ f: String, _ plan: String, _ key: String, _ overrides: JSON, _ rules: JSON) -> Double? {
-    for row in [dictionary(overrides["weights"]), dictionary(dictionary(dictionary(rules["weights"])[f])[plan])] {
-        if let x = row[key] ?? row["*"] { return num(x).flatMap { $0 > 0 ? $0 : nil } }
-    }
+func multiplier(_ f: String, _ plan: String, _ key: String, _ rules: JSON = [:]) -> Double? {
+    // Keep legacy provider-wide tier definitions separate from the CLI's account settings.
+    let row = dictionary(dictionary(dictionary(rules["weights"])[f])[plan])
+    if let x = row[key] ?? row["*"] { return num(x).flatMap { $0 > 0 ? $0 : nil } }
     switch f {
     case "codex": return ["plus": 1.0, "pro-100": 10, "pro-200": 20, "pro-500": 50][plan]
     case "claude":
@@ -128,6 +129,7 @@ struct Account: Codable {
     let id, plan: String
     var read: Date?
     var cached: Bool
+    var measuredAt: Date? { cached ? nil : read }
     var failed: Bool
     var windows: [String: Window]
     var excluded: [String]
@@ -145,7 +147,7 @@ struct Account: Codable {
 
     func planTitle(_ provider: String) -> String {
         // Keep the label independent of the user's email and opaque workspace identifiers.
-        guard !plan.isEmpty, plan.count <= 48,
+        guard !plan.isEmpty, plan.count <= 128,
             plan.range(of: #"^[\p{L}\p{N} ._+()$-]+$"#, options: .regularExpression) != nil
         else { return "套餐未知" }
         switch (family(provider), plan) {
@@ -159,7 +161,7 @@ struct Account: Codable {
         guard let weight = windows[window]?.weight, weight.isFinite, weight > 0 else { return nil }
         let f = family(provider)
         let key = f == "gemini" ? "gemini/" + window : window
-        let standard = multiplier(f, plan, key, [:], [:])
+        let standard = multiplier(f, plan, key)
         let estimate = weight != standard || (f == "gemini" && plan == "pro")
         let number = String(weight)
         let formatted = number.hasSuffix(".0") ? String(number.dropLast(2)) : number
@@ -187,14 +189,13 @@ struct Account: Codable {
         let user = item["user"] as? String ?? ""
         let f = family(provider)
         let id = f + "-" + hashID(source + "\0" + identity(provider, user)).prefix(12)
-        let custom = dictionary(dictionary(rules["accounts"])[id])
-        let plan = custom["plan"] as? String ?? planID(f, item["plan"] as? String ?? "", meta ?? [:])
-        var excluded = custom["not_applicable"] as? [String] ?? []
+        let plan = planID(f, item["plan"] as? String ?? "", meta ?? [:])
+        var excluded = [String]()
         var windows = [String: Window]()
         for row in item["windows"] as? [JSON] ?? [] {
             guard let key = rangeKey(row, provider) else { continue }
             let weightKey = f == "gemini" ? "gemini/" + key : key
-            if row["unlimited"] as? Bool == true || excluded.contains(weightKey) {
+            if row["unlimited"] as? Bool == true {
                 excluded.append(key)
                 continue
             }
@@ -203,7 +204,7 @@ struct Account: Codable {
                 awaiting || !(row["text"] as? String ?? "").isEmpty || row["balance"] != nil
                 ? nil : num(row["used"])
             windows[key] = Window(
-                id: id, weight: multiplier(f, plan, weightKey, custom, rules), cap: ceiling(row, meta), used: used,
+                id: id, weight: multiplier(f, plan, weightKey, rules), cap: ceiling(row, meta), used: used,
                 reset: instant(row["resetsAt"]), since: instant(row["notReadSince"]),
                 duration: key == "5h" ? 5 * 3600 : week)
         }
@@ -231,6 +232,27 @@ struct Account: Codable {
             expiries: exp, email: displayEmail(user))
     }
 }
+// The API includes an optional live address. Keep it out of the synthesized snapshot encoder.
+extension Account {
+    private enum LiveKeys: String, CodingKey { case email }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        let live = try decoder.container(keyedBy: LiveKeys.self)
+        let plan = try box.decode(String.self, forKey: .plan)
+        self.init(
+            id: try box.decode(String.self, forKey: .id), plan: plan.contains("@") ? "" : plan,
+            read: try box.decodeIfPresent(Date.self, forKey: .read), cached: try box.decode(Bool.self, forKey: .cached),
+            failed: try box.decode(Bool.self, forKey: .failed),
+            windows: try box.decode([String: Window].self, forKey: .windows),
+            excluded: try box.decode([String].self, forKey: .excluded),
+            credits: try box.decodeIfPresent(Decimal.self, forKey: .credits),
+            balance: try box.decodeIfPresent(String.self, forKey: .balance),
+            quantity: try box.decodeIfPresent(Int.self, forKey: .quantity),
+            expiries: try box.decode([Date?].self, forKey: .expiries),
+            email: (try? live.decode(String.self, forKey: .email)).flatMap(Self.displayEmail))
+    }
+}
 struct Wallet {
     let balance: String
     let cards: [(String, Date?)]
@@ -244,6 +266,11 @@ struct Group: Codable {
     var source: String { String(id.split(separator: "|").first ?? "") }
     var provider: String { String(id.split(separator: "|").last ?? "") }
     var oldest: Date? { accounts.contains { $0.read == nil } ? nil : accounts.compactMap(\.read).min() }
+    var measurementAge: String {
+        guard !accounts.isEmpty else { return "—" }
+        guard accounts.allSatisfy({ $0.measuredAt != nil }) else { return "缺少实测时间" }
+        return age(oldest)
+    }
     var hasFable: Bool { provider == "claude" && accounts.contains { $0.windows["fable/7d"] != nil } }
     func pool(_ now: Date, _ key: String = "7d") -> Pool {
         Pool(

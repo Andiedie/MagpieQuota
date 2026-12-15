@@ -36,7 +36,7 @@ struct Window: Codable, Equatable {
     }
 }
 struct Recovery {
-    let at: Date, ids: [String], gain: Double?, after: Double?
+    let at: Date, ids: [String], gain: Double?
 }
 struct Pool {
     let rows: [Window]
@@ -76,7 +76,6 @@ struct Pool {
                 && ($0.reset ?? .distantPast) > now
         }
         let groups = Dictionary(grouping: entries, by: { $0.reset! })
-        var sum = items.allSatisfy({ $0.remaining == 100 || $0.reset != nil }) ? current : nil
         events = groups.keys.sorted().map { t in
             let group = groups[t] ?? []
             var gain: Double?
@@ -85,8 +84,7 @@ struct Pool {
             } else if items.count == 1 {
                 gain = current.map { 100 - $0 }
             }
-            if let g = gain { sum = sum.map { min(100, $0 + g) } } else { sum = nil }
-            return Recovery(at: t, ids: group.map(\.id), gain: gain, after: sum)
+            return Recovery(at: t, ids: group.map(\.id), gain: gain)
         }
     }
 }

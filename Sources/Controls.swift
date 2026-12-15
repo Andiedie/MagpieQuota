@@ -22,13 +22,47 @@ enum Disclosure: Hashable {
 enum Action: Equatable {
     case toggle(Disclosure)
     case settings
-    case manage(String)
     case perspective(Perspective)
     case refresh(Scope)
     case quit
 }
-let intervals = [0, 1, 2, 5, 10, 15, 30, 60]
-func intervalName(_ n: Int) -> String { n == 0 ? "关闭" : "\(n) 分钟" }
+final class CommitButton: NSButton {
+    private let save: () -> Void
+    init(frame: NSRect, save: @escaping () -> Void) {
+        self.save = save
+        super.init(frame: frame)
+        title = "保存"
+        bezelStyle = .rounded
+        keyEquivalent = "\r"
+        target = self
+        action = #selector(commit)
+    }
+    @objc private func commit() { save() }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+final class RefreshThreshold: NSTextField {
+    init(_ parent: NSView, value: Int) {
+        super.init(frame: NSRect(x: 111, y: 15, width: 68, height: 28))
+        parent.text("账号状态超过", 16, 21, 90, 14, .medium)
+        parent.text("分钟时刷新", 189, 21, 110, 14, .medium)
+        bezelStyle = .roundedBezel
+        alignment = .center
+        font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+        setAccessibilityLabel("账号状态超过多少分钟时刷新")
+        stringValue = String(value)
+        placeholderString = "30"
+        parent.addSubview(self)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    var minutes: Int? {
+        let value = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.allSatisfy({ (48...57).contains($0) }), let minutes = Int(value),
+              Preferences.staleRange.contains(minutes) else { return nil }
+        return minutes
+    }
+    static let invalid = "请输入 1–1440 分钟的整数。"
+}
 class TapButton: NSButton {
     var tapped: (() -> Void)?
     @objc func performTap() { tapped?() }
@@ -181,6 +215,24 @@ final class Surface: NSView {
             border.setStroke()
             NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: corner, yRadius: corner).stroke()
         }
+    }
+}
+// A passive list item highlights under the pointer without offering a button action.
+final class HoverRow: NSView {
+    override var isFlipped: Bool { true }
+    private var hovered = false { didSet { needsDisplay = true } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovered else { return }
+        NSColor.labelColor.withAlphaComponent(0.048).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
     }
 }
 final class Meter: NSView {

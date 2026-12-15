@@ -160,21 +160,23 @@ struct SharedSettings: Decodable {
         var providers: [String]
         let hasKey: Bool
     }
-    struct Member: Decodable {
-        let id, sourceId, provider, label, plan: String
-        var enabled: Bool
-        var caps, weights: [String: Double]
-    }
-    struct Refresh: Codable {
-        var magpieMinutes, geminiMinutes: Int
-        var refreshStale: Bool
-        var staleMinutes: Int
-        var geminiEnabled: Bool
+    struct Refresh: Decodable {
+        let staleMinutes: Int
+        fileprivate let geminiEnabled: Bool? // Older servers nested this flag in refresh.
     }
     let revision: String
     let sources: [Gateway]
-    let accounts: [Member]
     let refresh: Refresh
+    let geminiEnabled: Bool
+
+    private enum CodingKeys: CodingKey { case revision, sources, refresh, geminiEnabled }
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        revision = try box.decode(String.self, forKey: .revision)
+        sources = try box.decode([Gateway].self, forKey: .sources)
+        refresh = try box.decode(Refresh.self, forKey: .refresh)
+        geminiEnabled = try box.decodeIfPresent(Bool.self, forKey: .geminiEnabled) ?? refresh.geminiEnabled ?? true
+    }
 
     func edit(_ source: Gateway, key: String = "", clearKey: Bool = false, test: Bool = false) throws -> Data {
         let original = sources.first { $0.id == source.id }

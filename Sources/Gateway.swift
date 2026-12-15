@@ -257,7 +257,7 @@ final class Gateway {
                     for a in group.accounts {
                         guard
                             scope.matches(key, a.id)
-                                || (scope == .sync && prefs.shouldRefresh(read: a.read, at: checkedAt))
+                                || (scope == .sync && prefs.shouldRefresh(read: a.measuredAt, at: checkedAt))
                         else { continue }
                         if Date().timeIntervalSince(attempts[a.id] ?? .distantPast) < 30 {
                             out.recent += 1
@@ -271,7 +271,7 @@ final class Gateway {
                                 return a.id == family(group.provider) + "-" + hashID(s.id + "\0" + h).prefix(12)
                             })
                         else { continue }
-                        jobs.append((group.id, a.id, row["user"] as? String ?? "", a.read))
+                        jobs.append((group.id, a.id, row["user"] as? String ?? "", a.measuredAt))
                     }
                 }
                 var failed = Set<String>()
@@ -373,7 +373,7 @@ final class Gateway {
                             failed.insert(id)
                             continue
                         }
-                        if (a.read ?? .distantPast) > (before ?? .distantPast) {
+                        if (a.measuredAt ?? .distantPast) > (before ?? .distantPast) {
                             out.updated += 1
                         } else {
                             out.recent += 1

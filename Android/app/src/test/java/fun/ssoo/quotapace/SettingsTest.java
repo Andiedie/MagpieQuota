@@ -12,9 +12,7 @@ public class SettingsTest {
             {"revision":"opaque/1","unknown":{},"sources":[
             {"id":"local","name":"本机","url":"http://127.0.0.1:3425","prefix":"","enabled":true,"providers":["claude"],"hasKey":false},
             {"id":"external","name":"团队","url":"https://gw.example.org","prefix":"team","enabled":true,"providers":["codex"],"hasKey":true,"key":"must-not-roundtrip"}],
-            "accounts":[{"id":"a1","provider":"claude","sourceId":"local","label":"账号 X","plan":"max","enabled":true,
-              "caps":{"5h":100,"7d":80,"fable/7d":64,"future":77},"weights":{"7d":5,"fable/7d":2.5}}],
-            "refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":45,"geminiEnabled":true}}
+            "geminiEnabled":true,"refresh":{"staleMinutes":30}}
             """;
     private final Api.Session session = Quota.JSON.fromJson("""
             {"base":"https://example.org/root","token":"device-test","scopes":["summary"]}
@@ -24,7 +22,8 @@ public class SettingsTest {
         assertEquals("https://example.org/root/v1/settings", url.toString());
         assertEquals("Bearer device-test", bearer);
         if (body != null) posts.add(JsonParser.parseString(body).getAsJsonObject());
-        return new Api.Reply(200, body == null ? DATA : DATA.replace("opaque/1", "opaque/2"));
+        return new Api.Reply(200, body == null ? DATA : DATA.replace("opaque/1", "opaque/2")
+                .replace("\"staleMinutes\":30", "\"staleMinutes\":17"));
     });
 
     @Test public void readThenTestSourceWithoutLeakingOrSavingKey() throws Exception {
@@ -73,35 +72,45 @@ public class SettingsTest {
         assertThrows(IllegalArgumentException.class, () -> page.source(null, "新", item.url, "", true, item.providers, "", false, false));
     }
 
-    @Test public void editsMergeSparseAccountWindowsAndUseReturnedRevisionForRefresh() throws Exception {
+    @Test public void settingsDiscardLegacyAccountConfiguration() {
+        String legacy = """
+                {"revision":"old","sources":[],"accounts":[{"label":"old","caps":{"7d":80}}],
+                 "refresh":{"staleMinutes":45,"geminiEnabled":false}}
+                """;
+        Settings.Result result = Settings.exchange(new Api((u, a, b) -> new Api.Reply(200, legacy)), session, null);
+        assertEquals(200, result.status);
+        JsonObject page = Quota.JSON.toJsonTree(result.page).getAsJsonObject();
+        assertFalse(page.has("accounts"));
+        assertFalse(page.get("geminiEnabled").getAsBoolean());
+        assertEquals(45, result.page.refresh.staleMinutes);
+    }
+
+    @Test public void refreshSavesJustOneThresholdAndReadsBackTheServerValue() {
+        Settings.Result read = Settings.exchange(api, session, null);
+        assertEquals(200, read.status);
+        Settings page = read.page;
+        assertTrue(page.geminiEnabled);
+        assertEquals(30, page.refresh.staleMinutes);
+        Settings.Result saved = Settings.exchange(api, session, page.refresh(17));
+        assertEquals(200, saved.status);
+        assertEquals(17, saved.page.refresh.staleMinutes);
+        assertEquals("opaque/2", saved.page.revision);
+        assertEquals(JsonParser.parseString("""
+                {"action":"refresh","revision":"opaque/1","refresh":{"staleMinutes":17}}
+                """), posts.get(0));
+        for (int n : new int[]{1, 1440})
+            assertEquals(n, page.refresh(n).getAsJsonObject("refresh").get("staleMinutes").getAsInt());
+        for (int n : new int[]{-1, 0, 1441})
+            assertThrows(IllegalArgumentException.class, () -> page.refresh(n));
+    }
+
+    @Test public void geminiIsAnIndependentSourceWriteUsingLatestRevision() throws Exception {
         Settings page = api.settings(session, null);
-        Settings.Account account = page.accounts.get(0);
-        JsonObject edit = page.account(account, false, java.util.Map.of("7d", 65d), java.util.Map.of("5h", 6.25));
-        Settings updated = api.settings(session, edit);
-        JsonObject row = posts.get(0).getAsJsonObject("account");
-        assertEquals("account", edit.get("action").getAsString());
-        assertEquals("a1", row.get("id").getAsString());
-        assertFalse(row.get("enabled").getAsBoolean());
-        assertEquals(65, row.getAsJsonObject("caps").get("7d").getAsInt());
-        assertEquals(77, row.getAsJsonObject("caps").get("future").getAsInt());
-        assertEquals(2.5, row.getAsJsonObject("weights").get("fable/7d").getAsDouble(), 0d);
-        assertEquals(6.25, row.getAsJsonObject("weights").get("5h").getAsDouble(), 0d);
-        assertEquals(80d, account.caps.get("7d"), 0d);
-        for (double bad : new double[]{-1, 0, 100.01, Double.NaN})
-            assertThrows(IllegalArgumentException.class, () -> page.account(account, true, java.util.Map.of("7d", bad), account.weights));
-        assertThrows(IllegalArgumentException.class, () -> page.account(account, true, account.caps, java.util.Map.of("7d", 1001d)));
-        assertEquals("resetAccount", updated.reset(account).get("action").getAsString());
-        api.settings(session, updated.refresh(1, 1440, true, 17, false));
-        JsonObject request = posts.get(1);
-        assertEquals("opaque/2", request.get("revision").getAsString());
-        assertEquals("refresh", request.get("action").getAsString());
-        JsonObject times = request.getAsJsonObject("refresh");
-        assertEquals(5, times.size());
-        assertEquals(17, times.get("staleMinutes").getAsInt());
-        assertFalse(times.get("geminiEnabled").getAsBoolean());
-        assertTrue(times.get("refreshStale").getAsBoolean());
-        assertThrows(IllegalArgumentException.class, () -> page.refresh(0, 10, false, 1, true));
-        assertThrows(IllegalArgumentException.class, () -> page.refresh(1, 10, false, 1441, true));
+        Settings updated = api.settings(session, page.refresh(17));
+        api.settings(session, updated.gemini(false));
+        assertEquals(JsonParser.parseString("""
+                {"action":"gemini","enabled":false,"revision":"opaque/2"}
+                """), posts.get(1));
     }
 
     @Test public void conflictReloadsOnceWithoutReplayingOrEchoingInput() throws Exception {
@@ -111,7 +120,7 @@ public class SettingsTest {
             return body == null ? new Api.Reply(200, DATA.replace("opaque/1", "changed"))
                     : new Api.Reply(409, "sensitive");
         });
-        JsonObject save = api.settings(session, null).refresh(10, 10, true, 10, true);
+        JsonObject save = api.settings(session, null).refresh(10);
         Settings.Result result = Settings.exchange(conflict, session, save);
         assertEquals(List.of("POST", "GET"), methods);
         assertEquals("changed", result.page.revision);
@@ -129,10 +138,12 @@ public class SettingsTest {
         assertNull(Settings.exchange(new Api((u,b,d) -> new Api.Reply(200, DATA.replace("\"providers\"", "\"invalid\""))), session, null).page);
     }
 
-    @Test public void incompleteSettingsCannotBecomeSuccessfulZeroMinuteSave() {
-        Settings.Result malformed = Settings.exchange(new Api((url, auth, body) -> new Api.Reply(200,
-                DATA.replace("\"magpieMinutes\":10,", ""))), session, null);
-        assertNull(malformed.page);
-        assertNotEquals(200, malformed.status);
+    @Test public void invalidThresholdCannotBecomeASuccessfulSave() {
+        for (String invalid : new String[]{"0", "1441", "1.5"}) {
+            Settings.Result malformed = Settings.exchange(new Api((url, auth, body) -> new Api.Reply(200,
+                    DATA.replace("\"staleMinutes\":30", "\"staleMinutes\":" + invalid))), session, null);
+            assertNull(malformed.page);
+            assertNotEquals(200, malformed.status);
+        }
     }
 }

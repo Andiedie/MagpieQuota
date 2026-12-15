@@ -10,13 +10,15 @@
 .block + .block:before {content:'';position:absolute;inset:0 15px auto;height:1px;background:var(--border)}
 .selected + .block:before,.block.selected:before {display:none}
 .block.selected {background:var(--panel);border-radius:12px;box-shadow:0 0 0 1px #82899a20,0 2px 6px -1px #1d28430d}
-.pool {display:block;text-align:left;width:100%}
-.name,.vendor,.meta,.measurement,.submeter {display:flex;align-items:center;gap:9px}
+.pool,button.submeter {display:block;text-align:left;border-radius:11px;width:calc(100% + 24px);padding:10px 12px;margin:-10px -12px}
+.name,.vendor,.meta,.measurement {display:flex;align-items:center;gap:9px}
 .name {font-size:18px;font-weight:650;letter-spacing:-.5px}
 .logo {width:24px;height:24px;object-fit:contain;flex:none}
 .dark .codex {filter:invert(1)}
-.read,.count,.meta,.labels,.axis,.hint,.event,.empty,.pace {font-size:13px;color:var(--sub);font-weight:400;letter-spacing:normal}
+.read,.count,.meta,.labels,.hint,.event,.empty,.pace {font-size:13px;color:var(--sub);font-weight:400;letter-spacing:normal}
 .warning {display:block;color:var(--warn);font-size:13px;margin-top:5px}
+.quota {white-space:nowrap}
+.quota small,.usable {color:var(--sub);font-size:13px;font-weight:400;letter-spacing:normal}
 .pct {font-size:25px;line-height:1.25;font-weight:650;letter-spacing:-.8px}
 .pace {font-weight:600;white-space:nowrap}
 .fast {color:var(--up)} .slow {color:var(--down)}
@@ -28,9 +30,11 @@
 .cap {background:var(--cap)}
 .meta,.name {flex-wrap:wrap;row-gap:4px}
 .upcoming,.wallet-link span:first-child {margin-left:auto}
-.upcoming strong,.jump strong {color:var(--ink);font-weight:600}
-.submeter {font-size:14px;min-height:36px;margin:10px 0 -5px;width:100%}
-.submeter .track {height:4px} .usable {font-size:12px;color:var(--sub);margin-left:auto}
+.gain {color:var(--down);font-weight:600;white-space:nowrap}
+button.submeter {margin-top:6px}
+.submeter .name {font-size:15px;letter-spacing:0}
+.submeter .pct {font-size:18px;letter-spacing:-.4px}
+.submeter .track {height:5px;margin:10px 0}
 .wallet-link {background:var(--hover);border-radius:9px;width:100%;padding:0 13px;font-size:13px;min-height:36px;font-weight:550;margin-top:17px}
 .wallet-link span:first-child {border-left:1px solid var(--border);padding-left:12px}
 .chev {display:inline-block;width:7px;height:7px;border-top:1.5px solid var(--muted);border-right:1.5px solid var(--muted);transform:rotate(45deg);margin:1px 4px 1px 1px}
@@ -38,16 +42,30 @@
 details[open]>summary .chev {transform:rotate(135deg)}
 .agenda {margin:21px 15px 0;border-top:1px solid var(--border);padding-top:10px}
 .agenda h2 {font-size:15px}
-.event {display:grid;grid-template-columns:minmax(90px,26%) auto 1fr;width:100%;text-align:left;gap:6px;align-items:center;min-height:43px}
-.event .logo {width:16px;height:16px} .vendor {color:var(--ink);font-weight:550;gap:7px}
-.jump {text-align:right;white-space:nowrap;word-spacing:3px}
-#forecast .event {min-height:57px;border-bottom:1px solid var(--border);font-size:15px}
+.events {list-style:none;padding:6px 0;margin:0}
+#recent .events {margin-inline:-14px}
+.event {display:grid;grid-template-columns:minmax(86px,31%) minmax(0,1fr) auto;gap:10px;align-items:center;min-height:48px;width:100%;text-align:left;border-radius:10px;padding:10px 14px}
+.event .logo {width:17px;height:17px}
+.vendor {color:var(--ink);font-weight:550;gap:7px;font-size:14px}
+#forecast .event {min-height:56px;font-size:14px;padding-inline:18px}
+#forecast .vendor,#forecast strong {font-size:16px}
+#forecast .logo {width:20px;height:20px}
 .empty {padding:16px 0}
 .section-title {min-height:44px;margin-bottom:5px} .section-title h2 {font-size:23px;letter-spacing:-.7px}
 .section-title .logo {width:28px;height:28px}
-.columns {display:grid;grid-template-columns:1.1fr 1fr minmax(116px,1fr) minmax(105px,.84fr) 12px;gap:18px;align-items:center;padding:0 10px;min-height:60px;overflow-wrap:anywhere}
-.labels {min-height:36px;border-bottom:1px solid var(--border)}
-.entry {border-bottom:1px solid var(--border)}
+.columns {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(105px,1fr) 110px 12px;
+  grid-template-areas:"owner usage when arrow" "tier usage when arrow";align-items:center;
+  gap:3px 18px;padding:12px 18px;overflow-wrap:anywhere}
+.owner {grid-area:owner;min-width:0;font-weight:550}
+.tier {grid-area:tier;min-width:0}
+.measurement {grid-area:usage}
+.columns .when {grid-area:when}
+.columns .chev {grid-area:arrow}
+.labels {grid-template-areas:". usage when arrow";padding-block:8px;border-bottom:1px solid var(--border)}
+.labels>span:nth-child(2) {grid-area:usage}
+.entry {padding-block:4px}
+.entry + .entry {border-top:1px solid var(--border)}
+.entry summary {border-radius:11px}
 summary {list-style:none} summary::-webkit-details-marker {display:none}
 .tier,.when {color:var(--sub);font-size:14px}
 .when,.amount {text-align:right}
@@ -57,24 +75,13 @@ summary {list-style:none} summary::-webkit-details-marker {display:none}
 .wallet div {padding:10px 0;border-top:1px solid var(--border);font-size:14px}
 .window {display:grid;grid-template-columns:65px 1fr 50px 113px;align-items:center;font-size:14px;gap:2px 12px;padding:8px 0}
 .hint {grid-column:2/-1;font-size:12px}
-#trend {margin:10px 0 20px}
-#trend button {font-size:17px;font-weight:600}
-#trend svg {display:block;width:93%;margin:0 auto;stroke:var(--accent);stroke-width:2;fill:none}
-#trend .area {stroke:none;fill:var(--wash);opacity:.72}
-#trend .guide {stroke:var(--border);stroke-width:1;stroke-dasharray:4 3}
-#trend circle {fill:var(--panel)}
-.axis {margin-inline:6.6477%;gap:0;font-size:12px}
-.axis span {width:38px;margin-inline:-19px;text-align:center}
 @media (hover:hover) {
-  .entry summary:hover,.event:hover,.wallet-link:hover,.submeter:hover {background:var(--hover)}
-  button.pool:hover .name,#trend button:hover {color:var(--accent)}
-}
-@media (min-width:1091px) and (max-width:1279px) {
-  .columns {grid-template-columns:.92fr minmax(166px,1.3fr) 1.1fr 110px 14px;gap:14px}
+  .entry summary:hover,button.event:hover,button.pool:hover,button.submeter:hover {background:var(--hover)}
+  button.pool:hover .name {color:var(--accent)}
 }
 @media (min-width:801px) and (max-width:1090px) {
   #overview {padding:22px 12px} #stage {padding:22px 17px}
-  .columns {grid-template-columns:1fr 1.1fr minmax(90px,1fr) 94px 8px;gap:9px;font-size:13px;padding:0 4px}
+  .columns {grid-template-columns:minmax(0,1.75fr) minmax(82px,1fr) 85px 8px;column-gap:10px;font-size:13px;padding-inline:12px}
   .tier,.when {font-size:12px} .measurement .amount {min-width:37px}
   .meta,.read,.count {font-size:12px}
 }
@@ -88,22 +95,20 @@ summary {list-style:none} summary::-webkit-details-marker {display:none}
   #panels:not([data-view=overview]) #back {display:inline-flex}
   .heading {margin:0;min-height:57px;border-bottom:1px solid var(--border)}
   .name .chev {display:inline-block}
-  .block,.block.selected {padding:17px 0;box-shadow:none;border-bottom:1px solid var(--border);border-radius:0}
+  .block,.block.selected {padding:15px 0;box-shadow:none;border-bottom:1px solid var(--border);border-radius:0}
   .block + .block:before {display:none}
   .pool>.track {margin:12px 0}
-  .submeter,.wallet-link,.event,.wallet summary {min-height:44px}
-  .submeter {margin:6px 0 -9px}
+  .wallet-link,.event,.wallet summary {min-height:44px}
+  .agenda {padding-top:6px}
   .agenda {border:0;margin:0}
   .agenda h2 {font-size:16px}
   .section-title h2 {font-size:20px} .section-title .logo {width:24px;height:24px}
   .labels,.columns .when {display:none}
-  .columns {grid-template-columns:1fr minmax(115px,1fr) 10px;gap:2px 12px;padding:10px 0}
-  .measurement,.columns .chev {grid-row:1/3;grid-column:2}.columns .chev {grid-column:3}
-  .tier {font-size:12px;grid-column:1}
+  .columns {grid-template-columns:minmax(0,1.4fr) minmax(94px,1fr) 10px;
+    grid-template-areas:"owner owner arrow" "tier usage arrow";gap:5px 10px;padding-inline:12px}
+  .tier {font-size:12px}
   .expanded {padding:10px} .window {grid-template-columns:56px 1fr 39px 90px;column-gap:6px}
   .window,.when {font-size:12px} .window .track {height:5px}
-  .axis span:nth-child(even):not(:last-child),.axis span:nth-child(7) {visibility:hidden}
-  #forecast .event {font-size:14px}
   #navigation {display:flex;flex:none;border-top:1px solid var(--border);padding:7px 0 9px}
   #navigation button {flex:1;flex-direction:column;gap:4px;font-size:12px;color:var(--sub)}
   #navigation [aria-pressed=true] {color:var(--accent);font-weight:600}
@@ -111,7 +116,6 @@ summary {list-style:none} summary::-webkit-details-marker {display:none}
 @media (max-width:360px) {
   #overview,#stage {padding-inline:14px}
   .event,#forecast .event,.meta,.read,.count {font-size:12px;gap:5px}
-  .name {gap:6px} .jump {word-spacing:0} .event {grid-template-columns:82px auto 1fr}
+  .name {gap:6px}
   .window {grid-template-columns:54px 1fr 43px} .window .when {grid-column:2/-1;text-align:left}
-  #trend button {font-size:15px}
 }

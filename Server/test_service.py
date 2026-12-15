@@ -68,8 +68,9 @@ class ServiceTest(unittest.TestCase):
         self.req("/v1/settings", old["token"], status=403)
         opts = self.req("/v1/settings", user["token"])
         self.assertEqual(opts["sources"][0]["id"], "local")
-        self.assertEqual(opts["refresh"]["magpieMinutes"], 10)
-        self.assertEqual(opts["accounts"], [])
+        self.assertEqual(opts["refresh"], {"staleMinutes": 30})
+        self.assertTrue(opts["geminiEnabled"])
+        self.assertNotIn("accounts", opts)
         self.store.manage = False
         self.req("/v1/settings", user["token"], status=403)
 
@@ -78,6 +79,23 @@ class ServiceTest(unittest.TestCase):
         self.store.server_token_hash = service.digest(value)
         self.store.manage = True
         return self.req("/v1/pair", data={"token": value})["token"]
+
+    def test_account_email_is_only_in_authenticated_details(self):
+        token = self.manager()
+        now = int(time.time())
+        email = "user+one@example.org"
+        account = {"id": "claude-a004", "plan": "max", "read": now, "windows": {}, "email": email}
+        other = {"id": "claude-a005", "plan": "pro", "read": now, "windows": {}}
+        service.save(self.store.snapshot, {"claude": {"checked": now, "accounts": [account, other]}})
+        for path in ("/v1/settings", "/v1/summary", "/v1/forecast", "/healthz"):
+            self.assertNotIn(email, json.dumps(self.req(path, token)))
+        rows = self.req("/v1/pools/claude", token)["accounts"]
+        self.assertEqual(rows[0].get("email"), email)
+        self.assertEqual(rows[0]["label"], email)
+        self.assertEqual(rows[1]["label"], "账号 A005")
+        self.assertEqual(
+            self.req("/v1/mac", token)["groups"]["local|claude"]["accounts"][0]["email"], email
+        )
 
     def test_sources_are_shared_and_key_is_write_only(self):
         token = self.manager()
@@ -135,49 +153,57 @@ class ServiceTest(unittest.TestCase):
             self.assertNotIn("sensitive", str(result))
         self.assertFalse(self.store.settings.exists())
 
-    def test_account_rules_apply_at_read_time_and_reset_to_measured_limits(self):
+    def test_magpie_owns_account_rules_even_for_legacy_settings(self):
         token = self.manager()
         now = int(time.time())
         account = {
             "id": "claude-a004",
             "plan": "max",
             "read": now,
-            "windows": {
-                "7d": {"cap": 100, "used": 40, "weight": 5, "reset": now + 600},
-                "fable/7d": {"cap": 100, "used": 15, "weight": 2.5, "reset": now + 600},
-            },
+            "windows": {"7d": {"cap": 80, "used": 40, "weight": 5, "reset": now + 600}},
         }
         service.save(self.store.snapshot, {"claude": {"checked": now, "accounts": [account]}})
-        initial = self.req("/v1/settings", token)
-        entry = initial["accounts"][0]
-        self.assertEqual(entry["label"], "账号 A004")
-        body = {
-            "action": "account",
-            "revision": initial["revision"],
-            "account": {**entry, "caps": {"7d": 80}, "weights": {"7d": 6.25}},
+        old = self.store.config()
+        old["overrides"] = {account["id"]: {"enabled": False, "caps": {"7d": 60}, "weights": {"7d": 1}}}
+        old["refresh"] = {
+            "magpieMinutes": 10,
+            "geminiMinutes": 30,
+            "staleMinutes": 17,
+            "geminiEnabled": False,
+            "refreshStale": False,
         }
-        for bad in [0, -1, True, 101]:
-            self.req("/v1/settings", token, {**body, "account": {**entry, "caps": {"7d": bad}}}, 400)
-        s = self.req("/v1/settings", token, body)
+        old.pop("geminiEnabled", None)
+        service.save(self.store.settings, old)
+        cfg = self.req("/v1/settings", token)
+        self.assertNotIn("accounts", cfg)
+        self.assertEqual(cfg["refresh"], {"staleMinutes": 17})
+        self.assertFalse(cfg["geminiEnabled"])
         self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 50)
-        d = self.req("/v1/pools/claude", token)
-        self.assertEqual(d["fable"]["usedPct"], 15)
-        self.assertEqual(d["accounts"][0]["windows"][0]["weight"], 6.25)
-        self.assertEqual(
-            self.req("/v1/mac", token)["groups"]["local|claude"]["accounts"][0]["windows"]["7d"]["cap"],
-            80,
+        for action in ("account", "resetAccount"):
+            self.req(
+                "/v1/settings",
+                token,
+                {
+                    "action": action,
+                    "revision": cfg["revision"],
+                    "id": account["id"],
+                    "account": {"id": account["id"], "enabled": False},
+                },
+                400,
+            )
+        for invalid in (1, None, "false"):
+            self.req(
+                "/v1/settings",
+                token,
+                {"action": "gemini", "revision": cfg["revision"], "enabled": invalid},
+                400,
+            )
+        cfg = self.req(
+            "/v1/settings", token, {"action": "gemini", "revision": cfg["revision"], "enabled": True}
         )
-        account_body = dict(s["accounts"][0], enabled=False)
-        s = self.req("/v1/settings", token, dict(body, revision=s["revision"], account=account_body))
-        self.assertFalse(s["accounts"][0]["enabled"])
-        self.assertEqual(self.req("/v1/pools/claude", token)["accounts"], [])
-        self.assertEqual(self.req("/v1/forecast", token)["events"], [])
-        self.req(
-            "/v1/settings",
-            token,
-            {"action": "resetAccount", "id": entry["id"], "revision": s["revision"]},
-        )
-        self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 40)
+        self.assertEqual(cfg["refresh"], {"staleMinutes": 17})
+        self.assertTrue(cfg["geminiEnabled"])
+        self.assertNotIn("overrides", service.load(self.store.settings))
         self.assertEqual(service.load(self.store.snapshot)["claude"]["accounts"][0], account)
 
     def test_collector_fans_in_by_origin_and_forgets_paused_measurements(self):
@@ -199,9 +225,9 @@ class ServiceTest(unittest.TestCase):
             "/v1/settings",
             token,
             {
-                "action": "refresh",
+                "action": "gemini",
                 "revision": s["revision"],
-                "refresh": dict(s["refresh"], magpieMinutes=4, geminiEnabled=False, refreshStale=False),
+                "enabled": False,
             },
         )
         uid = service.digest("sample")
@@ -229,14 +255,15 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(remote.call_count, 1)
             agy.assert_not_called()
             snapshot = service.load(self.store.snapshot)
-            self.assertEqual(snapshot["claude"]["next"] - snapshot["claude"]["checked"], 240)
+            self.assertEqual(snapshot["claude"]["next"] - snapshot["claude"]["checked"], 60)
             self.assertNotIn(other["key"], json.dumps(snapshot))
-            self.assertNotIn(row["user"], json.dumps(snapshot))
+            self.assertIn(
+                row["user"], [r.get("email") for r in self.req("/v1/pools/claude", token)["accounts"]]
+            )
             self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 45)
             current = self.req("/v1/settings", token)
-            self.assertEqual(
-                [x["sourceId"] for x in current["accounts"]], ["local", s["sources"][1]["id"]]
-            )
+            self.assertNotIn("accounts", current)
+            self.assertFalse(current["geminiEnabled"])
             remote.side_effect = OSError()
             collect(self.store, True)
             self.assertEqual(self.req(token=token)["pools"][0]["status"], "stale")
@@ -248,6 +275,92 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(self.req(token=token)["pools"][0]["usedPct"], 30)
             collect(self.store, True)
             self.assertEqual(remote.call_count, 2)
+
+    def test_legacy_cache_date_cannot_hide_a_measurement(self):
+        old = {"id": "sample", "read": 1800000000, "cached": True}
+        fresh = {"id": "sample", "read": 1799999940, "cached": False}
+        merged = merge([old], [fresh])[0]
+        self.assertEqual(merged["read"], 1799999940)
+        self.assertFalse(merged["cached"])
+
+    def test_slow_card_read_does_not_skip_the_next_timer_tick(self):
+        start = 1800000000
+        now = start
+        cfg = self.store.config()
+        cfg["geminiEnabled"] = False
+        service.save(self.store.settings, cfg)
+
+        def slow_read(rules):
+            nonlocal now
+            now += 3
+            return {"claude": [], "codex": []}
+
+        with (
+            patch("service.time.time", side_effect=lambda: now),
+            patch("service.magpie", side_effect=slow_read) as mp,
+        ):
+            collect(self.store)
+            collect(self.store)
+            self.assertEqual(mp.call_count, 1)
+            now = start + 60
+            collect(self.store)
+            self.assertEqual(mp.call_count, 2)
+
+    def test_one_age_for_cached_magpie_and_direct_gemini(self):
+        token = self.manager()
+        start = 1800000000
+        now = start
+        config = self.store.config()
+        config["refresh"] = {"staleMinutes": 5}
+        service.save(self.store.settings, config)
+
+        def sample(t):
+            return {
+                "id": "codex-13",
+                "read": t,
+                "plan": "pro",
+                "windows": {"7d": {"used": 32, "reset": start + 50000, "cap": 100, "weight": 1}},
+            }
+
+        with (
+            patch("service.time.time", side_effect=lambda: now),
+            patch("service.magpie", return_value={"claude": [], "codex": [sample(start - 240)]}) as mp,
+            patch("service.gemini", return_value=[sample(start)]) as gg,
+        ):
+            collect(self.store)
+            self.assertEqual(mp.call_args.args[0]["staleMinutes"], 5)
+            now += 60
+            collect(self.store)
+            self.assertEqual(mp.call_count, 2)
+            self.assertEqual(gg.call_count, 1)
+            self.assertEqual(self.req(token=token)["pools"][1]["status"], "ok")
+            now += 1
+            self.assertEqual(self.req(token=token)["pools"][1]["status"], "stale")
+            now = start + 300
+            collect(self.store)
+            self.assertEqual(gg.call_count, 1)
+            now += 1
+            gg.return_value = [sample(now)]
+            collect(self.store)
+            self.assertEqual(gg.call_count, 2)
+            cfg = self.req("/v1/settings", token)
+            self.req(
+                "/v1/settings",
+                token,
+                {"action": "refresh", "revision": cfg["revision"], "refresh": {"staleMinutes": 120}},
+            )
+            now += 2700
+            collect(self.store)
+            self.assertEqual(gg.call_count, 2)
+            self.assertEqual(self.req(token=token)["pools"][1]["status"], "ok")
+            cfg = self.req("/v1/settings", token)
+            self.req(
+                "/v1/settings",
+                token,
+                {"action": "refresh", "revision": cfg["revision"], "refresh": {"staleMinutes": 1}},
+            )
+            collect(self.store)
+            self.assertEqual(gg.call_count, 3)
 
     def test_auth(self):
         self.req(status=401)
@@ -278,6 +391,27 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(merge([earlier], [rollover])[0]["read"], 180)
         unlimited = dict(earlier, read=180, windows={}, excluded=["7d"])
         self.assertEqual(merge([earlier], [unlimited])[0]["windows"], {})
+
+    def test_recovery_is_independent_of_other_accounts_and_unknown_after_value(self):
+        token = self.manager()
+        now = int(time.time())
+
+        def sample(uid, used, reset):
+            return {
+                "id": uid,
+                "plan": "max",
+                "read": now,
+                "windows": {"7d": {"used": used, "reset": reset, "cap": 100, "weight": 5}},
+            }
+
+        for used, reset in [(100, now + 400), (80, now + 400), (60, None)]:
+            rows = [sample("A001", 34, now + 200), sample("A002", used, reset)]
+            service.save(self.store.snapshot, {"claude": {"checked": now, "accounts": rows}})
+            first = self.req("/v1/forecast", token)["events"][0]
+            self.assertEqual(first["recoveryPp"], 17)
+            self.assertEqual(self.req(token=token)["pools"][0]["recoveryPp"], 17)
+            if reset is None:
+                self.assertIsNone(first["afterUsedPct"])
 
     def test_partial(self):
         token = self.req(

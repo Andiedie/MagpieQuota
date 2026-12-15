@@ -100,6 +100,14 @@ public final class QuotaWidget extends AppWidgetProvider {
         boolean single = WidgetPlan.rows(width, height, scale, fixed) == 1;
         boolean large = WidgetPlan.large(height, scale);
         RemoteViews root = new RemoteViews(c.getPackageName(), R.layout.widget);
+        boolean compact = width < 139 * Math.max(1, scale);
+        int side = Math.round((compact ? 5 : 12) * c.getResources().getDisplayMetrics().density);
+        int vertical = Math.round(5 * c.getResources().getDisplayMetrics().density);
+        root.setViewPadding(R.id.widget, side, vertical, side, vertical);
+        root.setTextViewTextSize(R.id.brandName, TypedValue.COMPLEX_UNIT_SP, compact ? 10 : 12);
+        root.setViewVisibility(R.id.title, single ? View.GONE : View.VISIBLE);
+        root.setTextViewText(R.id.oldest, "");
+        root.setViewVisibility(R.id.empty, View.GONE);
         root.removeAllViews(R.id.rows);
         root.setOnClickPendingIntent(R.id.widget, open(c, ""));
         root.setOnClickPendingIntent(R.id.refresh, sync(c));
@@ -117,14 +125,19 @@ public final class QuotaWidget extends AppWidgetProvider {
             return root;
         }
         String mode = Prefs.mode(left);
-        if (!single) root.setTextViewText(R.id.title, (s.offline ? "离线 · " : "周额度 · ") + mode);
-        if (!single) root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
-        else root.setOnClickPendingIntent(R.id.widget, open(c, target.id));
+        boolean inlineMode = single || width >= 270 * Math.max(1, scale);
+        if (single) root.setOnClickPendingIntent(R.id.widget, open(c, target.id));
+        else {
+            String title = s.offline ? "离线" : "周额度";
+            root.setTextViewText(R.id.title, inlineMode ? title : title + " · " + mode);
+            if (inlineMode) root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
+        }
+        long now = System.currentTimeMillis();
         int count = single ? 1 : Math.min(3, s.summary.pools.size());
         for (int i = 0; i < count; i++) {
             Quota.Pool p = single ? target : s.summary.pools.get(i);
             RemoteViews row = new RemoteViews(c.getPackageName(), single ? R.layout.single : R.layout.row);
-            String state = p.state(System.currentTimeMillis());
+            String state = p.state(now);
             int icon = switch (p.id) {
                 case "claude" -> R.drawable.widget_claude;
                 case "codex" -> R.drawable.widget_codex;
@@ -132,22 +145,25 @@ public final class QuotaWidget extends AppWidgetProvider {
             };
             row.setTextViewCompoundDrawables(R.id.name, icon, 0, 0, 0);
             String name = p.label;
-            if (single) name += (s.offline ? " 离线 " : " 周") + mode;
+            if (single && s.offline) name += " 离线";
+            else if (single && width >= 180 * scale) name += " 周额度";
             if (!large && !single && !state.isEmpty() && !state.equals("估算")) name = p.label + " !";
             row.setTextViewText(R.id.name, name);
+            if (inlineMode) row.setTextViewText(R.id.mode, mode);
+            else row.setViewVisibility(R.id.mode, View.GONE);
             row.setTextViewText(R.id.amount, p.amount(left));
             row.setTextViewText(R.id.pace, Quota.pace(p.paceUsedPp, left));
             row.setTextColor(R.id.pace, Track.paceColor(p.paceUsedPp));
             row.setImageViewBitmap(R.id.track, Track.bitmap(p));
-            if (single && (height < 142 * scale || width < 139 * scale)) {
+            if (single && (height < 142 * scale || compact)) {
                 row.setTextViewTextSize(R.id.amount, TypedValue.COMPLEX_UNIT_SP, 17);
                 row.setTextViewTextSize(R.id.pace, TypedValue.COMPLEX_UNIT_SP, 12);
             }
             String read = "读数 " + Quota.when(p.observedAt);
-            String reset = "重置 " + Quota.when(p.nextResetAt);
-            String info = read + (state.isEmpty() ? "" : " · " + state);
-            if (large) info += "\n" + reset + " 后" + mode + " " + Quota.percent(p.afterUsedPct, left);
-            else if (single && height >= 130 * scale) info += "\n" + reset;
+            boolean showReset = large || (single && height >= 130 * scale);
+            String info = read;
+            if (!state.isEmpty() && !(showReset && state.equals("重置待读"))) info += " · " + state;
+            if (showReset) info += "\n" + p.reset(left, now);
             if (single || large) row.setTextViewText(R.id.info, info);
             else row.setViewVisibility(R.id.info, View.GONE);
             row.setContentDescription(R.id.row, p.label + "，" + mode + p.amount(left) + "，" +

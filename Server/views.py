@@ -1,4 +1,4 @@
-"""Serve all views from a single private snapshot. Never include upstream identities."""
+"""Serve all views from a single private snapshot. Account emails belong only in authorized detail responses."""
 
 from quota import LABELS, PERIODS, digest, iso, number, pool, window
 
@@ -12,7 +12,7 @@ def state(record, now):
         status, reason = "auth", "采集端需重新登录"
     elif not accounts:
         status, reason = "missing", "暂无已启用的额度读数"
-    elif record.get("error") or not observed or now - observed > 2400:
+    elif record.get("error") or not observed or now - observed > 60 * record.get("staleMinutes", 30):
         status, reason = "stale", "上次读数已过期或同步失败"
     elif metrics["estimated"]:
         status, reason = "estimated", "部分账号重置后待读"
@@ -65,7 +65,8 @@ def detail(p, data, now, scopes):
         ws = [window(a["windows"][k], k, now) for k in PERIODS if k in a["windows"]]
         accounts.append(
             {
-                "label": "账号 " + a["id"][-4:].upper(),
+                "label": a.get("email") or "账号 " + a["id"][-4:].upper(),
+                "email": a.get("email"),
                 "plan": a["plan"],
                 "windows": ws,
                 "observedAt": iso(a.get("read")),
@@ -124,6 +125,7 @@ def mac_snapshot(data, now, scopes):
             uid = a["id"]
             acc = {
                 "id": uid,
+                "email": a.get("email"),
                 "plan": a["plan"],
                 "read": apple(a.get("read")),
                 "cached": a.get("cached", False),

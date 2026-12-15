@@ -11,25 +11,9 @@ struct Forecast: Decodable {
     struct Event: Decodable {
         let id: Provider
         let at: Date
-        let recoveryPp, afterUsedPct: Double?
+        let recoveryPp: Double?
     }
     let events: [Event]
-
-    struct Change {
-        let event: Event
-        let before: Double?
-        var after: Double? { event.afterUsedPct }
-    }
-
-    func changes(at now: Date, pools: [Pool], provider: Provider? = nil) -> [Change] {
-        var current: [Provider: Double] = [:]
-        for pool in pools { current[pool.id] = pool.usedPct }
-        return upcoming(at: now, provider: provider).map { event in
-            let change = Change(event: event, before: current[event.id])
-            current[event.id] = event.afterUsedPct
-            return change
-        }
-    }
 
     func upcoming(at now: Date, provider: Provider? = nil) -> [Event] {
         events.filter { $0.at > now && $0.at.timeIntervalSince(now) <= 7 * 86400 && (provider == nil || $0.id == provider) }

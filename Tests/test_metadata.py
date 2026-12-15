@@ -25,7 +25,7 @@ class MetadataTest(unittest.TestCase):
             self.assertEqual(cli.call_args.args[0][0], '/Applications/magpie.app/Contents/MacOS/magpie')
 
     def test_summary_uses_only_synthetic_accounts(self):
-        account = 'test@example.invalid'
+        account = 'test@example.org'
         providers = [{'id': 'claude', 'accountWindowCaps': {account: {'7 days': 80}}}]
         logins = [{'agent': 'claude', 'user': account, 'hidden': True,
                    'auth': {'claudeAiOauth': {'rateLimitTier': 'default_claude_max_20x', 'other': 'omit-me'}}}]

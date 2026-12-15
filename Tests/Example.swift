@@ -2,7 +2,7 @@ import AppKit
 
 // Public screenshot fixture. Never read the user's snapshot for this export.
 @main struct Example {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let app = NSApplication.shared
         app.appearance = NSAppearance(named: .aqua)
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
@@ -30,7 +30,7 @@ import AppKit
                 }
                 if i == 1 { windows.append(["name": "7 days · Fable", "used": row.2[j], "resetsAt": expiry]) }
                 var card: JSON = [
-                    "provider": source.path(g.provider), "plan": row.0, "user": "quota+\(i)-\(j)@example.com",
+                    "provider": source.path(g.provider), "plan": row.0, "user": "quota+\(i)-\(j)@example.org",
                     "windows": windows, "readAt": date(j == 0 && i == 1 ? "14T12:45" : "14T12:46"),
                 ]
                 if i == 0 {
@@ -43,6 +43,7 @@ import AppKit
                 g.accounts.append(Account.parse(card, source: source.id, meta: meta, rules: [:])!)
             }
             snap.groups[k] = g
+            snap.checked[source.id] = now - 60
         }
         let tray = Tray(prefs: prefs, data: snap, now: now)
         precondition(tray.lines.map(\.pace) == ["+64%", "-14%", "+0%"])
@@ -58,6 +59,17 @@ import AppKit
                 let b = children(view).compactMap { $0 as? RowButton }.first!
                 b.highlight(true)
                 precondition(b.isHighlighted)
+            }
+            if name.contains("-hover") {
+                let rows = children(view)
+                let row: NSView = name.hasPrefix("calendar") ? rows.compactMap { $0 as? HoverRow }[1]
+                    : rows.compactMap { $0 as? RowButton }.first { $0.toolTip?.contains("@example.org") == true }!
+                let point = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+                let event = NSEvent.enterExitEvent(with: .mouseEntered, location: point, modifierFlags: [],
+                    timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    trackingNumber: 0, userData: nil)!
+                row.mouseEntered(with: event)
+                if let button = row as? RowButton { precondition(button.hovering) }
             }
             view.displayIfNeeded()
             let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -84,17 +96,68 @@ import AppKit
             try save(panel.view, name, pressed: name == "pressed")
         }
         app.appearance = NSAppearance(named: .aqua)
-        var refreshDemo = prefs
-        refreshDemo.active = true
-        refreshDemo.staleMinutes = 30
         let editor = SettingsWindow(
-            prefs: refreshDemo, snapshot: snap, apply: { _ in }, discover: {},
+            prefs: prefs, snapshot: snap, apply: { _ in }, discover: {},
             login: LoginItem(status: { .notRegistered }, set: { _ in }, openSettings: {}))
         for tab in 0...2 {
             editor.render(tab)
             let surface = editor.window!.contentView!
             editor.window!.contentView = nil
             try save(surface, "settings-\(tab)")
+        }
+        var server = prefs
+        server.server = ServerLink(address: "https://quota.example.org", serviceId: "demo", scopes: ["manage"], pairingID: UUID())
+        server.perspective = .used
+        var remote = Snapshot(checked: ["local": now])
+        for k in prefs.order {
+            let group = snap.group(k)
+            let id = "local|" + group.provider
+            remote.groups[id] = Group(id: id, accounts: group.accounts)
+        }
+        let claude = "local|claude"
+        for i in 0...1 {
+            remote.groups[claude]?.accounts[i].windows["7d"]?.used = i == 0 ? 34 : 100
+            remote.groups[claude]?.accounts[i].windows["7d"]?.reset = instant(date(i == 0 ? "15T01:00" : "18T16:40"))
+            remote.groups[claude]?.accounts[i].windows["fable/7d"]?.used = 28
+            remote.groups[claude]?.accounts[i].windows["fable/7d"]?.cap = 100
+            remote.groups[claude]?.accounts[i].windows["fable/7d"]?.reset = now + week * 0.46
+        }
+        for (name, open) in [("server-overview", [Disclosure]()), ("server-detail", [.detail(claude, "7d")]),
+                             ("server-remaining", []), ("calendar", [.calendar]), ("calendar-remaining", [.calendar]),
+                             ("calendar-hover", [.calendar]), ("calendar-hover-dark", [.calendar]),
+                             ("account-hover", [.detail(claude, "7d")])] {
+            app.appearance = NSAppearance(named: name.hasSuffix("-dark") ? .darkAqua : .aqua)
+            let panel = QuotaPanel { _ in }
+            var p = server
+            if name.hasSuffix("-remaining") { p.perspective = .remaining }
+            panel.display(p, remote, expanded: open, working: nil, message: nil, now: now)
+            try save(panel.view, name)
+        }
+        var one = remote.group(claude).accounts[0]
+        one.email = "international.subscriptions+customer.research.group.2026@example.org"
+        remote.groups[claude]?.accounts = [one]
+        let single = QuotaPanel { _ in }
+        single.display(server, remote, expanded: [.detail(claude, "7d")], working: nil, message: nil, now: now)
+        try save(single.view, "long-email")
+        let shared = #"""
+            {"revision":"demo","geminiEnabled":true,"refresh":{"staleMinutes":30},
+             "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,
+                         "prefix":"","providers":["claude","codex"],"hasKey":false}]}
+            """#
+        let settings = SettingsWindow(prefs: server, snapshot: remote, apply: { _ in }, discover: {},
+            login: LoginItem(status: { .notRegistered }, set: { _ in }, openSettings: {}),
+            manage: { _, _ in try JSONDecoder().decode(SharedSettings.self, from: Data(shared.utf8)) })
+        func hasSource(_ view: NSView) -> Bool {
+            (view as? NSTextField)?.stringValue == "本机 Magpie" || view.subviews.contains(where: hasSource)
+        }
+        let deadline = Date() + 3
+        while !hasSource(settings.window!.contentView!), Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+        precondition(hasSource(settings.window!.contentView!))
+        for tab in 0...2 {
+            settings.render(tab)
+            let surface = settings.window!.contentView!
+            settings.window!.contentView = nil
+            try save(surface, "server-settings-\(tab)")
         }
         for dark in [false, true] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

@@ -27,7 +27,7 @@ struct Pool: Codable, Identifiable {
     let label, period: String
     let usedPct, expectedUsedPct, paceUsedPp: Double?
     let nextResetAt: Date?
-    let recoveryPp, afterUsedPct: Double?
+    let recoveryPp: Double?
     let status: Status
     let reason: String?
     let observedAt, checkedAt: Date?
@@ -42,10 +42,38 @@ enum Mode: String, Codable, CaseIterable {
     func pace(_ difference: Double?) -> String {
         guard let difference else { return "—" }
         let value = (self == .used ? difference : -difference).rounded()
-        return (value < 0 ? "−" : "+") + String(format: "%.0f%%", abs(value))
+        return (value < 0 ? "-" : "+") + String(format: "%.0f%%", abs(value))
     }
     func recovery(_ points: Double?) -> String { pace(points.map { -$0 }) }
+
+    func reset(at date: Date, recovery points: Double?, now: Date) -> String {
+        Stamp.time(date, now: now) + " 重置" + (points.map { " " + recovery($0) } ?? "")
+    }
 }
+
+enum Stamp {
+    static func time(_ date: Date?, now: Date = .now) -> String {
+        guard let date else { return "—" }
+        if date <= now {
+            let minutes = Int(now.timeIntervalSince(date) / 60)
+            if minutes < 1 { return "刚刚" }
+            if minutes < 60 { return "\(minutes) 分钟前" }
+            if minutes < 1440 { return "\(minutes / 60) 小时前" }
+            return "\(minutes / 1440) 天前"
+        }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day
+        let day: String
+        switch days {
+        case 0: day = "今天"
+        case 1: day = "明天"
+        case 2: day = "后天"
+        default: day = "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))"
+        }
+        return day + String(format: " %d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
+    }
+}
+
 extension Pool {
     var delayedAt: Date? { observedAt?.addingTimeInterval(45 * 60) }
     func state(at now: Date) -> String {
@@ -72,9 +100,18 @@ extension Summary {
         return Array(pools.prefix(3))
     }
 
+    static let widgetRefreshInterval: TimeInterval = 30 * 60
+
     func transitions(from now: Date) -> [Date] {
         let changes = pools.flatMap { [$0.nextResetAt, $0.delayedAt] }.compactMap { $0 }
-        return Set(changes.filter { $0 > now && $0.timeIntervalSince(now) <= 86400 }).sorted()
+        var dates = Set(changes.filter { $0 > now && $0.timeIntervalSince(now) <= 86400 })
+        // Advance relative labels from the same snapshot, without additional fetches.
+        if earliest != nil {
+            for offset in stride(from: 60.0, through: Self.widgetRefreshInterval, by: 60) {
+                dates.insert(now.addingTimeInterval(offset))
+            }
+        }
+        return dates.sorted()
     }
 }
 

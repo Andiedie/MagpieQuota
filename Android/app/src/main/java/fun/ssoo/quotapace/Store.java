@@ -23,7 +23,7 @@ final class Store {
     static final class Forecast { List<Event> events; }
     static final class Event {
         String id, at;
-        Double recoveryPp, afterUsedPct;
+        Double recoveryPp;
     }
     static final class Detail {
         String id, label, observedAt;
@@ -35,7 +35,7 @@ final class Store {
         String usable() { return "可用 " + Quota.percent(usableFablePct, false); }
     }
     static final class Account {
-        String label, plan, observedAt;
+        String label, email, plan, observedAt;
         List<Window> windows;
         Window week() {
             for (Window w : windows) if ("7d".equals(w.period)) return w;
@@ -118,6 +118,8 @@ final class Store {
                 if (!session.has("detail")) d.accounts = null;
                 if (d.accounts != null) for (Account a : d.accounts) {
                     if (a.windows == null || a.windows.contains(null)) throw new IllegalArgumentException();
+                    if (a.email != null && !a.email.trim().isEmpty()) a.label = a.email.trim();
+                    if (a.label == null || a.label.trim().isEmpty()) a.label = "账号";
                 }
                 d.received = now;
                 details.put(d.id, d);

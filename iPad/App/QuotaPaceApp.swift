@@ -4,7 +4,6 @@ import WidgetKit
 @main struct QuotaPaceApp: App {
     @StateObject private var model = Dashboard()
     @AppStorage("appearance") private var appearance: Appearance = .system
-    @AppStorage("syncMinutes") private var syncMinutes = 10
     @AppStorage("perspective") private var mode: Mode = .used
     @Environment(\.scenePhase) private var phase
 
@@ -18,7 +17,9 @@ import WidgetKit
                         if model.route == .settings {
                             Button("完成") { model.closeSettings() }.fontWeight(.semibold).disabled(model.savingSettings)
                         } else {
-                            DashboardActions(model: model)
+                            TimelineView(.periodic(from: .now, by: 60)) { tick in
+                                DashboardActions(model: model, now: tick.date)
+                            }
                         }
                     }
                 }
@@ -34,17 +35,17 @@ import WidgetKit
             }
             .tint(.blue)
             .preferredColorScheme(appearance.scheme)
-            .task(id: phase == .active && model.session != nil ? syncMinutes : 0) {
+            .task(id: phase == .active ? model.session?.id : nil) {
                 guard phase == .active && model.session != nil else { return }
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(max(1, syncMinutes) * 60)) }
+                    do { try await Task.sleep(for: .seconds(10 * 60)) }
                     catch { return }
                     await model.sync()
                 }
             }
             .onOpenURL { url in
                 guard !model.savingSettings, let route = Route(url: url) else { return }
-                if route == .settings { model.manageAccounts() } else { model.route = route }
+                if route == .settings { model.openSettings() } else { model.route = route }
             }
             .onChange(of: phase, initial: true) { _, newValue in
                 guard newValue == .active else { return }
@@ -58,10 +59,11 @@ import WidgetKit
 
 private struct DashboardActions: View {
     @ObservedObject var model: Dashboard
+    let now: Date
     var body: some View {
         if let snapshot = model.snapshot {
             ViewThatFits(in: .horizontal) {
-                Text("\(Stamp.time(snapshot.receivedAt, short: true)) \(snapshot.offline ? "离线" : "同步")")
+                Text("\(Stamp.time(snapshot.receivedAt, now: now)) \(snapshot.offline ? "离线" : "同步")")
                     .fixedSize().font(.subheadline).foregroundStyle(snapshot.offline ? Color.orange : .secondary)
                 if snapshot.offline { Image(systemName: "icloud.slash").foregroundStyle(.orange) }
                 Color.clear.frame(width: 0, height: 0)
@@ -72,7 +74,7 @@ private struct DashboardActions: View {
                 if model.busy { ProgressView() } else { Image(systemName: "arrow.clockwise") }
             }.frame(width: 44, height: 44)
         }.disabled(model.busy).accessibilityLabel("同步").tint(.secondary)
-        Button { model.manageAccounts() } label: {
+        Button { model.openSettings() } label: {
             Image(systemName: "gearshape").frame(width: 44, height: 44)
         }.accessibilityLabel("设置").tint(.secondary)
     }
@@ -182,67 +184,79 @@ struct DashboardView: View {
 struct Overview: View {
     @ObservedObject var model: Dashboard
     @Binding var mode: Mode
-    @AppStorage("showCount") private var showCount = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollView {
             TimelineView(.periodic(from: .now, by: 60)) { tick in
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("额度概览").font(.title3.bold())
-                        Spacer()
-                        PerspectivePicker(mode: $mode).frame(maxWidth: 135)
-                    }.padding(.horizontal, 12).padding(.bottom, 18)
-                    if let message = model.message { Text(message).font(.callout).foregroundStyle(.orange) }
-                    if model.pools.isEmpty && !model.busy {
-                        Button("重新同步") { Task { await model.sync() } }.padding()
-                    }
-                    ForEach(model.pools) { pool in
-                        let selected = model.selection == pool.id
-                        let detail = model.details[pool.id]
-                        VStack(spacing: 6) {
-                            Button { model.route = .pool(pool.id) } label: {
-                                WeeklyReading(pool: pool, mode: mode, now: tick.date,
-                                              count: showCount && model.session?.scopes.contains("detail") == true
-                                                ? detail?.accounts.count : nil)
-                            }
-                            if pool.id == .claude, let detail, detail.fable != nil || detail.usableFablePct != nil {
-                                Button { model.route = .fable } label: {
-                                    FableReading(detail: detail, mode: mode, estimated: pool.status == .estimated)
-                                }
-                            }
-                            if let wallet = detail?.wallet {
-                                Button { model.route = .wallet } label: {
-                                    WalletLabel(wallet: wallet).padding(.horizontal, 12).frame(minHeight: 40)
-                                        .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain).padding(14)
-                        .background {
-                            if selected {
-                                RoundedRectangle(cornerRadius: 14)
-                                    .fill(scheme == .dark ? Color(.secondarySystemBackground) : .white)
-                                    .stroke(.primary.opacity(0.08))
-                                    .shadow(color: .black.opacity(0.035), radius: 2, y: 2)
-                            }
-                        }
-                        if !selected { Divider().padding(.horizontal, 14) }
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("近期重置").font(.headline)
-                            Spacer()
-                            Button("未来七天 ›") { model.route = .calendar }.font(.subheadline.bold())
-                        }.frame(minHeight: 44)
-                        EventsView(model: model, mode: mode, now: tick.date, limit: 3)
-                    }.padding(.horizontal, 14).padding(.top, 10)
-                }.padding(18)
+                OverviewContent(model: model, mode: $mode, now: tick.date)
             }
         }
         .background(scheme == .dark ? Color(white: 0.14) : Color(red: 0.965, green: 0.969, blue: 0.976))
         .refreshable { await model.sync() }
+    }
+}
+
+struct OverviewContent: View {
+    @ObservedObject var model: Dashboard
+    @Binding var mode: Mode
+    let now: Date
+    @AppStorage("showCount") private var showCount = true
+    @Environment(\.colorScheme) private var scheme
+    private let rowInset: CGFloat = 20
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("额度概览").font(.title3.bold())
+                Spacer()
+                PerspectivePicker(mode: $mode).frame(maxWidth: 135)
+            }.padding(.horizontal, rowInset).padding(.bottom, 18)
+            if let message = model.message { Text(message).font(.callout).foregroundStyle(.orange) }
+            if model.pools.isEmpty && !model.busy {
+                Button("重新同步") { Task { await model.sync() } }.padding()
+            }
+            ForEach(model.pools) { pool in
+                let selected = model.selection == pool.id
+                let detail = model.details[pool.id]
+                VStack(spacing: 12) {
+                    Button { model.route = .pool(pool.id) } label: {
+                        WeeklyReading(pool: pool, mode: mode, now: now,
+                                      count: showCount && model.session?.scopes.contains("detail") == true
+                                        ? detail?.accounts.count : nil)
+                    }
+                    if pool.id == .claude, let detail, detail.fable != nil || detail.usableFablePct != nil {
+                        Button { model.route = .fable } label: {
+                            FableReading(detail: detail, mode: mode, estimated: pool.status == .estimated)
+                        }
+                    }
+                    if let wallet = detail?.wallet {
+                        Button { model.route = .wallet } label: {
+                            WalletLabel(wallet: wallet).padding(.horizontal, 12).frame(minHeight: 40)
+                                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
+                }
+                .buttonStyle(.plain).padding(.horizontal, rowInset).padding(.vertical, 16)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(scheme == .dark ? Color(.secondarySystemBackground) : .white)
+                            .stroke(.primary.opacity(0.08))
+                            .shadow(color: .black.opacity(0.035), radius: 2, y: 2)
+                    }
+                }
+                if !selected { Divider().padding(.horizontal, rowInset) }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("近期重置").font(.headline)
+                    Spacer()
+                    Button("未来七天 ›") { model.route = .calendar }.font(.subheadline.bold())
+                }.frame(minHeight: 44)
+                EventsView(model: model, mode: mode, now: now, limit: 3)
+            }.padding(.horizontal, rowInset).padding(.top, 10)
+        }.padding(.horizontal, 22).padding(.vertical, 18)
     }
 }
 
@@ -255,7 +269,7 @@ struct WeeklyReading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                HStack { title; Spacer(minLength: 4); value }.fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 4) { title.fixedSize(); Spacer(minLength: 0); value.fixedSize() }
                 VStack(alignment: .leading) { title; value }
             }
             UsageBar(used: pool.usedPct, expected: pool.expectedUsedPct)
@@ -276,23 +290,19 @@ struct WeeklyReading: View {
         }
     }
     private var value: some View {
-        Text(mode.percent(pool.usedPct, estimated: pool.status == .estimated))
-            .font(.title.bold()).monospacedDigit().fixedSize()
+        QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.status == .estimated, font: .title.bold())
     }
     private var stamp: some View {
         let state = pool.state(at: now)
         return HStack(spacing: 7) {
             Pace(pool: pool, mode: mode)
-            Text("\(Stamp.time(pool.observedAt, now: now, short: true)) \(state == "读数" ? "实测" : state)")
+            Text("\(Stamp.time(pool.observedAt, now: now)) \(state == "读数" ? "实测" : state)")
                 .foregroundStyle(state == "读数" ? Color.secondary : .orange)
         }
     }
     @ViewBuilder private var reset: some View {
         if let date = pool.nextResetAt, date > now {
-            HStack(spacing: 4) {
-                Text("\(Stamp.time(date, now: now)) 重置 →").foregroundStyle(.secondary)
-                Text(mode.percent(pool.afterUsedPct)).fontWeight(.semibold)
-            }
+            Text(mode.reset(at: date, recovery: pool.recoveryPp, now: now)).foregroundStyle(.secondary)
         }
     }
 }
@@ -302,20 +312,24 @@ struct FableReading: View {
     let mode: Mode
     let estimated: Bool
     var body: some View {
-        let fable = detail.fable
-        HStack(spacing: 10) {
-            Text("Fable")
-            if let fable {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Fable").fontWeight(.semibold)
+                Spacer(minLength: 4)
+                if let fable = detail.fable {
+                    QuotaValue(mode: mode, used: fable.usedPct, estimated: estimated, font: .headline)
+                } else {
+                    Text("可用 \(Mode.used.percent(detail.usableFablePct))").bold()
+                }
+            }
+            if let fable = detail.fable {
                 UsageBar(used: fable.usedPct, expected: fable.expectedUsedPct, thickness: 4)
                 let pace = fable.paceUsedPp?.rounded() ?? 0
-                Text(mode.pace(fable.paceUsedPp)).fontWeight(.semibold)
+                Text(mode.pace(fable.paceUsedPp)).fontWeight(.semibold).monospacedDigit()
                     .foregroundStyle(pace == 0 ? Color.secondary : (pace > 0 ? .red : .green))
-                Text(mode.percent(fable.usedPct, estimated: estimated)).bold()
-            } else {
-                Spacer()
-                Text("可用 \(Mode.used.percent(detail.usableFablePct))").bold()
             }
         }.font(.subheadline).frame(minHeight: 40).contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
     }
 }
 

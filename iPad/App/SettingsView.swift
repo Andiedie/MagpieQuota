@@ -66,12 +66,11 @@ enum Appearance: String, CaseIterable {
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case sources = "来源", accounts = "账号与额度", refresh = "自动刷新", device = "本机显示"
+    case sources = "来源", refresh = "自动刷新", device = "本机显示"
     var id: Self { self }
     var icon: String {
         switch self {
         case .sources: return "externaldrive"
-        case .accounts: return "person"
         case .refresh: return "arrow.clockwise"
         case .device: return "eye"
         }
@@ -83,7 +82,6 @@ struct SettingsView: View {
     @Binding var mode: Mode
     @StateObject private var editor = SettingsController()
     @State private var page: SettingsPage = .sources
-    @State private var provider: Provider = .claude
     @State private var column: NavigationSplitViewColumn = .detail
     @State private var visibility: NavigationSplitViewVisibility = .all
     @Environment(\.horizontalSizeClass) private var size
@@ -129,8 +127,7 @@ struct SettingsView: View {
                         ScrollView {
                             Group {
                                 switch page {
-                                case .sources: SourceSettings(settings: settings) { id in provider = id; page = .accounts }
-                                case .accounts: AccountSettings(settings: settings, provider: $provider)
+                                case .sources: SourceSettings(settings: settings)
                                 case .refresh: RefreshSettings(settings: settings)
                                 case .device: EmptyView()
                                 }
@@ -147,10 +144,7 @@ struct SettingsView: View {
         .navigationSplitViewStyle(.balanced)
         .environmentObject(editor).environmentObject(model)
         .disabled(model.savingSettings)
-        .task {
-            if let chosen = model.settingsProvider { provider = chosen; page = .accounts }
-            await editor.load(model)
-        }
+        .task { await editor.load(model) }
     }
 }
 
@@ -176,7 +170,6 @@ private struct SaveRow: View {
 
 private struct SourceSettings: View {
     let settings: ServerSettings
-    let jump: (Provider) -> Void
     @EnvironmentObject private var model: Dashboard
     @EnvironmentObject private var editor: SettingsController
     @State private var edit: ServerSettings.Source?
@@ -211,22 +204,19 @@ private struct SourceSettings: View {
                         }
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], alignment: .leading) {
                             ForEach(source.providers) { id in
-                                Button { jump(id) } label: { ProviderTitle(provider: id) }.buttonStyle(.bordered).tint(.secondary)
+                                ProviderTitle(provider: id).foregroundStyle(.secondary)
                             }
                             Button("检测") { Task { await editor.apply(.source(source, test: true), model: model) } }
                         }.font(.subheadline)
                     }.settingsCard()
                 }
                 Text("独立采集").font(.subheadline.bold()).foregroundStyle(.secondary)
-                Toggle(isOn: Binding(get: { settings.refresh.geminiEnabled }, set: { enabled in
-                    var refresh = settings.refresh
-                    refresh.geminiEnabled = enabled
-                    Task { await editor.apply(.refresh(refresh), model: model) }
+                Toggle(isOn: Binding(get: { settings.geminiEnabled }, set: { enabled in
+                    Task { await editor.apply(.gemini(enabled), model: model) }
                 })) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Gemini CLI").font(.headline)
                         Text("服务器本机").font(.subheadline).foregroundStyle(.secondary)
-                        Button { jump(.gemini) } label: { ProviderTitle(provider: .gemini) }.buttonStyle(.bordered)
                     }
                 }.settingsCard()
                 Text("共享设置").font(.subheadline.bold()).foregroundStyle(.secondary)
@@ -304,169 +294,49 @@ private struct SourceEditor: View {
     }
 }
 
-private struct AccountSettings: View {
+struct RefreshSettings: View {
     let settings: ServerSettings
-    @Binding var provider: Provider
-    @State private var accountID: String?
-    private var accounts: [ServerSettings.Account] { settings.accounts.filter { $0.provider == provider } }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            Text("账号与额度").font(.title2.bold())
-            Picker("供应商", selection: $provider) {
-                ForEach(Provider.allCases) { item in Text(item.title).tag(item) }
-            }.pickerStyle(.segmented).onChange(of: provider) { _, _ in accountID = nil }
-            if let account = accounts.first(where: { $0.id == accountID }) ?? accounts.first {
-                LabeledContent("当前账号") {
-                    Picker("当前账号", selection: Binding(get: { account.id }, set: { accountID = $0 })) {
-                        ForEach(accounts) { option in
-                            let source = settings.sources.first { $0.id == option.sourceId }?.name
-                            Text(option.label + (source.map { " · " + $0 } ?? "")).tag(option.id)
-                        }
-                    }.labelsHidden()
-                }
-                AccountEditor(original: account).id(account.id)
-            } else { Text("暂无账号").foregroundStyle(.secondary) }
-        }
-    }
-}
-
-private struct AccountEditor: View {
-    let original: ServerSettings.Account
-    @State private var enabled: Bool
-    @State private var caps: [String: String]
-    @State private var weights: [String: String]
-    @State private var confirm = false
-    @State private var invalid = false
-    @EnvironmentObject private var editor: SettingsController
-    @EnvironmentObject private var model: Dashboard
-
-    init(original: ServerSettings.Account) {
-        self.original = original
-        _enabled = State(initialValue: original.enabled)
-        _caps = State(initialValue: original.caps.mapValues { String($0) })
-        _weights = State(initialValue: original.weights.mapValues { String($0) })
-    }
-
-    private var windows: [String] {
-        let keys = Set(original.caps.keys).union(original.weights.keys)
-        let common = ["5h", "7d", "fable/7d"]
-        return common.filter { keys.contains($0) || $0 == "7d" } + keys.subtracting(common).sorted()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(spacing: 14) {
-                Toggle("计入额度", isOn: $enabled)
-                Divider()
-                LabeledContent("套餐", value: original.plan.replacingOccurrences(of: "-", with: " ").capitalized)
-            }.settingsCard()
-            Text("计算上限与倍率").font(.headline)
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(windows, id: \.self) { period in
-                    let title = ["7d": "7 天", "5h": "5 小时", "fable/7d": "Fable 周"][period] ?? period
-                    Text(title).font(.headline)
-                    LabeledContent("计算上限 (%)") {
-                        TextField("自动", text: Binding(get: { caps[period] ?? "" }, set: { caps[period] = $0 }))
-                            .accessibilityLabel(title + "计算上限")
-                    }
-                    LabeledContent("倍率 (×)") {
-                        TextField("自动", text: Binding(get: { weights[period] ?? "" }, set: { weights[period] = $0 }))
-                            .accessibilityLabel(title + "倍率")
-                    }
-                    if period != windows.last { Divider() }
-                }
-            }.keyboardType(.decimalPad).textFieldStyle(.roundedBorder).settingsCard()
-            if invalid { Text("上限须大于 0 且不超过 100，倍率须大于 0 且不超过 1000。").font(.footnote).foregroundStyle(.red) }
-            Button("恢复自动设置") { confirm = true }
-                .confirmationDialog("恢复此账号的自动设置？", isPresented: $confirm, titleVisibility: .visible) {
-                    Button("恢复自动设置", role: .destructive) { Task { await editor.apply(.resetAccount(original.id), model: model) } }
-                    Button("取消", role: .cancel) {}
-                }
-            SaveRow(cancel: {
-                enabled = original.enabled
-                caps = original.caps.mapValues { String($0) }
-                weights = original.weights.mapValues { String($0) }
-                invalid = false
-            }, save: save)
-        }
-    }
-
-    private func save() {
-        var account = original
-        account.enabled = enabled
-        do {
-            account.caps = try ServerSettings.Account.numbers(caps, limit: 100)
-            account.weights = try ServerSettings.Account.numbers(weights, limit: 1000)
-            invalid = false
-            Task { await editor.apply(.account(account), model: model) }
-        } catch { invalid = true }
-    }
-}
-
-private struct RefreshSettings: View {
-    let settings: ServerSettings
-    @State private var magpie: String
-    @State private var gemini: String
     @State private var stale: String
-    @State private var active: Bool
     @State private var invalid = false
     @EnvironmentObject private var editor: SettingsController
     @EnvironmentObject private var model: Dashboard
 
     init(settings: ServerSettings) {
         self.settings = settings
-        _magpie = State(initialValue: String(settings.refresh.magpieMinutes))
-        _gemini = State(initialValue: String(settings.refresh.geminiMinutes))
-        _stale = State(initialValue: String(settings.refresh.staleMinutes))
-        _active = State(initialValue: settings.refresh.refreshStale)
+        _stale = State(initialValue: String(settings.staleMinutes))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("自动刷新").font(.title2.bold())
-            VStack(spacing: 14) {
-                minutes("Magpie 缓存", $magpie)
-                Divider()
-                minutes("Gemini CLI", $gemini)
-                Divider()
-                Toggle("读数过旧时主动刷新", isOn: $active)
-                if active { minutes("读数超过", $stale) }
-            }.settingsCard()
-            if invalid { Text("请输入 1 至 1440 之间的整数分钟。").foregroundStyle(.red).font(.footnote) }
-            Text("上次实测").font(.headline)
-            VStack(spacing: 14) {
-                ForEach(model.pools) { pool in
-                    LabeledContent { Text(Stamp.time(pool.observedAt)) } label: { ProviderTitle(provider: pool.id) }
+            let minutes = TextField("30", text: $stale)
+                .textFieldStyle(.roundedBorder).keyboardType(.numberPad).multilineTextAlignment(.center)
+                .monospacedDigit().frame(width: 78).accessibilityLabel("账号状态刷新阈值，单位为分钟")
+                .onChange(of: stale) { invalid = false }
+            ViewThatFits(in: .horizontal) {
+                HStack { Text("账号状态超过"); minutes; Text("分钟时刷新") }
+                VStack(alignment: .leading) {
+                    Text("账号状态超过")
+                    HStack { minutes; Text("分钟时刷新") }
                 }
             }.settingsCard()
+            if invalid { Text("请输入 1 至 1440 之间的整数分钟。").foregroundStyle(.red).font(.footnote) }
             SaveRow(cancel: {
-                magpie = String(settings.refresh.magpieMinutes)
-                gemini = String(settings.refresh.geminiMinutes)
-                stale = String(settings.refresh.staleMinutes)
-                active = settings.refresh.refreshStale
+                stale = String(settings.staleMinutes)
                 invalid = false
-            }, save: save)
-        }
-    }
-
-    private func minutes(_ title: String, _ text: Binding<String>) -> some View {
-        LabeledContent(title) {
-            HStack {
-                TextField("分钟", text: text).textFieldStyle(.roundedBorder).keyboardType(.numberPad)
-                    .frame(maxWidth: 90).accessibilityLabel(title)
-                Text("分钟")
+            }, save: {
+                guard let minutes = ServerSettings.parseMinutes(stale) else { invalid = true; return }
+                Task { await editor.apply(.refresh(minutes), model: model) }
+            })
+            if !model.pools.isEmpty {
+                Text("上次实测").font(.headline)
+                VStack(spacing: 14) {
+                    ForEach(model.pools) { pool in
+                        LabeledContent { Text(Stamp.time(pool.observedAt)) } label: { ProviderTitle(provider: pool.id) }
+                    }
+                }.settingsCard()
             }
         }
-    }
-
-    private func save() {
-        guard let m = Int(magpie), let g = Int(gemini), let s = active ? Int(stale) : settings.refresh.staleMinutes,
-              [m, g, s].allSatisfy({ (1...1440).contains($0) }) else { invalid = true; return }
-        invalid = false
-        let draft = ServerSettings.Refresh(magpieMinutes: m, geminiMinutes: g, refreshStale: active,
-                                           staleMinutes: s, geminiEnabled: settings.refresh.geminiEnabled)
-        Task { await editor.apply(.refresh(draft), model: model) }
     }
 }
 
@@ -475,7 +345,6 @@ private struct DeviceSettings: View {
     @Binding var mode: Mode
     @AppStorage("showCount") private var showCount = true
     @AppStorage("appearance") private var appearance: Appearance = .system
-    @AppStorage("syncMinutes") private var syncMinutes = 10
     @State private var confirm = false
 
     private var permissions: String {
@@ -494,12 +363,6 @@ private struct DeviceSettings: View {
                     LabeledContent("外观") {
                         Picker("外观", selection: $appearance) {
                             ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden()
-                    }
-                    Divider()
-                    LabeledContent("前台同步间隔") {
-                        Picker("同步间隔", selection: $syncMinutes) {
-                            ForEach([5, 10, 30], id: \.self) { Text("\($0) 分钟").tag($0) }
                         }.labelsHidden()
                     }
                 }.settingsCard()

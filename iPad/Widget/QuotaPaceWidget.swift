@@ -53,7 +53,7 @@ struct QuotaTimeline: AppIntentTimelineProvider {
         let first = entry(configuration, at: now)
         let changes = first.snapshot?.summary.transitions(from: now) ?? []
         let future = changes.map { QuotaEntry(date: $0, configuration: configuration, snapshot: first.snapshot, connected: first.connected) }
-        let due = now.addingTimeInterval(30 * 60)
+        let due = now.addingTimeInterval(Summary.widgetRefreshInterval)
         let reset = first.snapshot?.summary.pools.compactMap(\.nextResetAt).filter { $0 > now }.min()
         return Timeline(entries: [first] + future, policy: .after(min(due, reset ?? due)))
     }
@@ -107,12 +107,11 @@ struct QuotaWidgetView: View {
             Link(destination: Route.overview.url) {
                 HStack {
                     BrandTitle(compact: true)
-                    Text(mode.rawValue).font(.caption.bold())
                     Spacer(minLength: 2)
                     if offline { Text("离线").font(.caption).foregroundStyle(.orange) }
                     if !pools.isEmpty {
                         let oldest = pools.compactMap(\.observedAt).min()
-                        Text("最早 \(Stamp.time(oldest, now: entry.date, short: true))").font(.caption).foregroundStyle(.secondary)
+                        Text("最早 \(Stamp.time(oldest, now: entry.date))").font(.caption).foregroundStyle(.secondary)
                     }
                 }.lineLimit(1).minimumScaleFactor(0.7).contentShape(Rectangle())
             }

@@ -5,13 +5,12 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.List;
-import java.util.Map;
 
 /** One response for the active settings screen. Never part of Store or saved activity state. */
 final class Settings {
     String revision;
     List<Source> sources;
-    List<Account> accounts;
+    Boolean geminiEnabled;
     Refresh refresh;
 
     static final class Source {
@@ -20,14 +19,9 @@ final class Settings {
         List<String> providers;
         boolean local() { return "local".equals(id); }
     }
-    static final class Account {
-        String id, provider, sourceId, label, plan;
-        Boolean enabled;
-        Map<String, Double> caps, weights;
-    }
     static final class Refresh {
-        int magpieMinutes, geminiMinutes, staleMinutes;
-        Boolean refreshStale, geminiEnabled;
+        int staleMinutes = 30;
+        Boolean geminiEnabled; // Earlier servers nested this source switch under refresh.
     }
 
     static final class Result {
@@ -44,17 +38,15 @@ final class Settings {
     static Result exchange(Api api, Api.Session session, JsonObject command) {
         try {
             Settings s = api.settings(session, command);
-            if (s == null || s.revision == null || s.sources == null || s.accounts == null || s.refresh == null
-                    || s.refresh.refreshStale == null || s.refresh.geminiEnabled == null) throw new IllegalArgumentException();
-            validateMinutes(s.refresh.magpieMinutes, s.refresh.geminiMinutes, s.refresh.staleMinutes);
+            if (s == null || s.revision == null || s.sources == null || s.refresh == null)
+                throw new IllegalArgumentException();
+            if (s.geminiEnabled == null) s.geminiEnabled = s.refresh.geminiEnabled;
+            if (s.geminiEnabled == null) throw new IllegalArgumentException();
+            validateMinutes(s.refresh.staleMinutes);
             for (Source source : s.sources) {
                 if (source.id == null || source.name == null || source.url == null || source.prefix == null
                         || source.providers == null || source.enabled == null || source.hasKey == null)
                     throw new IllegalArgumentException();
-            }
-            for (Account a : s.accounts) {
-                if (a.id == null || a.sourceId == null || a.provider == null || a.label == null
-                        || a.enabled == null || a.caps == null || a.weights == null) throw new IllegalArgumentException();
             }
             String message = command == null ? "" : "test".equals(command.get("action").getAsString())
                     ? "连接正常 · 未保存" : "已保存到服务器";
@@ -85,49 +77,22 @@ final class Settings {
         return obj;
     }
 
-    private static JsonObject merge(Map<String, Double> existing, Map<String, Double> edits, int max) {
-        JsonObject result = Quota.JSON.toJsonTree(existing).getAsJsonObject();
-        for (Map.Entry<String, Double> entry : edits.entrySet()) {
-            Double n = entry.getValue();
-            if (n == null || !(n > 0 && n <= max)) throw new IllegalArgumentException(
-                    max == 100 ? "上限须大于 0 且不超过 100%" : "倍率须大于 0 且不超过 1000");
-            result.addProperty(entry.getKey(), n);
-        }
-        return result;
+    private static void validateMinutes(int minutes) {
+        if (minutes < 1 || minutes > 1440) throw new IllegalArgumentException("请填写 1 至 1440 之间的整数");
     }
 
-    JsonObject account(Account old, boolean enabled, Map<String, Double> caps, Map<String, Double> weights) {
-        JsonObject cmd = command("account");
-        JsonObject row = new JsonObject();
-        row.addProperty("id", old.id);
-        row.addProperty("enabled", enabled);
-        row.add("caps", merge(old.caps, caps, 100));
-        row.add("weights", merge(old.weights, weights, 1000));
-        cmd.add("account", row);
-        return cmd;
-    }
-
-    JsonObject reset(Account account) {
-        JsonObject cmd = command("resetAccount");
-        cmd.addProperty("id", account.id);
-        return cmd;
-    }
-
-    private static void validateMinutes(int... values) {
-        for (int n : values) if (n < 1 || n > 1440)
-            throw new IllegalArgumentException("刷新间隔须为 1 至 1440 分钟");
-    }
-
-    JsonObject refresh(int magpie, int gemini, boolean stale, int minutes, boolean enabled) {
-        validateMinutes(magpie, gemini, minutes);
-        Refresh values = new Refresh();
-        values.magpieMinutes = magpie;
-        values.geminiMinutes = gemini;
-        values.refreshStale = stale;
-        values.staleMinutes = minutes;
-        values.geminiEnabled = enabled;
+    JsonObject refresh(int minutes) {
+        validateMinutes(minutes);
+        JsonObject values = new JsonObject();
+        values.addProperty("staleMinutes", minutes);
         JsonObject cmd = command("refresh");
-        cmd.add("refresh", Quota.JSON.toJsonTree(values));
+        cmd.add("refresh", values);
+        return cmd;
+    }
+
+    JsonObject gemini(boolean enabled) {
+        JsonObject cmd = command("gemini");
+        cmd.addProperty("enabled", enabled);
         return cmd;
     }
 

@@ -13,7 +13,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from quota import account_id, agy_windows, cards, weight
+from quota import account_id, agy_windows, cards, display_email, weight
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
@@ -130,46 +130,51 @@ def provider_cards(rows, limits, rules):
     return parsed
 
 
+def refresh_due(source, groups, limits, rules):
+    """Use the measured time, not the time we just fetched a cached card."""
+    latest = {}
+    for group in groups.values():
+        for account in group:
+            week = account["windows"].get("7d", {})
+            if week.get("used") is not None or "7d" in account["excluded"]:
+                latest[account["id"]] = account.get("read") or 0
+    now = time.time()
+    pending = sorted(
+        (latest.get(uid, 0), uid.partition("-")[0], meta["user"])
+        for uid, meta in limits.items()
+        if meta.get("enabled")
+        and meta.get("user")
+        and uid.partition("-")[0] in groups
+        and uid.partition("-")[0] in source["providers"]
+        and now - latest.get(uid, 0) > 60 * rules.get("staleMinutes", 30)
+    )
+    if not pending:
+        return False
+    deadline = rules.get("deadline", time.monotonic() + 90)
+
+    def refresh(entry):
+        if time.monotonic() >= deadline:
+            return False
+        _, provider, user = entry
+        provider = "/".join(filter(None, [source.get("prefix"), provider]))
+        try:
+            source_request(source, "refresh", {"provider": provider, "user": user}, "POST")
+        except (OSError, http.client.HTTPException):
+            # Keep the last valid sample even when the gateway refuses a live query.
+            return False
+        return True
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        results = list(workers.map(refresh, pending))
+    return any(results)
+
+
 def magpie(rules):
     limits = metadata()
     source = rules.get("source", {"id": "local", "providers": ["claude", "codex"]})
     groups = provider_cards(check_source(source), limits, rules)
-    # Only the collector can request upstream refresh. Process oldest readings first.
-    if rules.get("refreshStale") is True:
-        latest = {}
-        for group in groups.values():
-            for account in group:
-                week = account["windows"].get("7d", {})
-                if week.get("used") is not None or "7d" in account["excluded"]:
-                    latest[account["id"]] = account.get("read") or 0
-        now = time.time()
-        pending = sorted(
-            (latest.get(uid, 0), uid.split("-", 1)[0], meta["user"])
-            for uid, meta in limits.items()
-            if meta.get("enabled")
-            and meta.get("user")
-            and uid.split("-", 1)[0] in groups
-            and uid.partition("-")[0] in source["providers"]
-            and uid not in rules.get("excludedAccounts", ())
-            and now - latest.get(uid, 0) > 60 * rules.get("staleMinutes", 30)
-        )
-        if pending:
-            # Reserve time for slow in-flight calls and the final cache read within the unit timeout.
-            deadline = time.monotonic() + 90
-
-            def refresh(entry):
-                if time.monotonic() >= deadline:
-                    return
-                _, provider, user = entry
-                try:
-                    source_request(source, "refresh", {"provider": provider, "user": user}, "POST")
-                except OSError:
-                    # The final read still contains valid measurements from the other accounts.
-                    return
-
-            with ThreadPoolExecutor(max_workers=2) as workers:
-                list(workers.map(refresh, pending))
-            groups = provider_cards(check_source(source), limits, rules)
+    if refresh_due(source, groups, limits, rules):
+        groups = provider_cards(check_source(source), limits, rules)
     result = {}
     for p, group in groups.items():
         expected = {k for k, v in limits.items() if k.startswith(p + "-") and v.get("enabled")}
@@ -192,7 +197,8 @@ def gemini(rules):
             timeout=45,
         )
 
-    if run("login", "--status").returncode:
+    status = run("login", "--status")
+    if status.returncode:
         raise PermissionError("login required")
     output = run("usage", "--json")
     if output.returncode:
@@ -201,13 +207,11 @@ def gemini(rules):
     config = rules.get("gemini", {})
     plan = config.get("plan", "unknown")
     for k, w in ws.items():
-        w.update(
-            weight=weight("gemini", plan, "gemini/" + k, config, rules),
-            cap=config.get("caps", {}).get(k, 100),
-        )
+        w.update(weight=weight("gemini", plan, k), cap=100)
     return [
         {
             "id": "gemini-primary",
+            "email": display_email(status.stdout.decode("utf-8", "replace")),
             "read": int(time.time()),
             "plan": plan,
             "windows": ws,
@@ -218,21 +222,28 @@ def gemini(rules):
     ]
 
 
-def forwarded(source, tag, rules):
-    """Use only the selected provider paths. Never retain a raw upstream identity."""
+def forwarded_cards(source):
+    """Resolve the selected paths without mixing in accounts from the local gateway."""
     paths = {"/".join(filter(None, [source["prefix"], p])): p for p in source["providers"]}
     rows = []
     limits = {}
     for row in check_source(source):
-        if not isinstance(row, dict) or not isinstance(row.get("user"), str):
+        if not isinstance(row, dict) or not isinstance(row.get("user"), str) or not row["user"].strip():
             continue
         p = paths.get(row.get("provider"))
         if not p or row.get("enabled") is False or row.get("on") is False:
             continue
         uid = account_id(p, row["user"])
-        limits[uid] = {"enabled": True}
+        limits[uid] = {"enabled": True, "user": row["user"]}
         rows.append(dict(row, provider=p))
-    groups = provider_cards(rows, limits, {"weights": rules.get("weights", {})})
+    groups = provider_cards(rows, limits, {})
+    return groups, limits
+
+
+def forwarded(source, tag, rules):
+    groups, limits = forwarded_cards(source)
+    if refresh_due(source, groups, limits, rules):
+        groups, _ = forwarded_cards(source)
     for p, group in groups.items():
         for a in group:
             a["id"] = account_id(p, tag + "\0" + a["id"])

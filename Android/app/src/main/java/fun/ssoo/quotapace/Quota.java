@@ -30,11 +30,24 @@ final class Quota {
     static String when(String iso) { return when(time(iso)); }
     static String when(long ms) {
         if (ms <= 0) return "—";
-        ZonedDateTime local = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault());
-        ZonedDateTime today = ZonedDateTime.now();
-        String pattern = local.toLocalDate().equals(today.toLocalDate()) ? "HH:mm" :
-                local.toLocalDate().equals(today.plusDays(1).toLocalDate()) ? "明天 HH:mm" : "M/d HH:mm";
-        return local.format(DateTimeFormatter.ofPattern(pattern, Locale.CHINA));
+        long now = System.currentTimeMillis();
+        if (ms > now) return date(ms, now);
+        long minutes = (now - ms) / 60_000L;
+        if (minutes == 0) return "刚刚";
+        if (minutes < 60) return minutes + " 分钟前";
+        if (minutes < 1440) return minutes / 60 + " 小时前";
+        return minutes / 1440 + " 天前";
+    }
+
+    static String date(long ms, long now) {
+        ZoneId zone = ZoneId.systemDefault();
+        ZonedDateTime local = Instant.ofEpochMilli(ms).atZone(zone);
+        ZonedDateTime today = Instant.ofEpochMilli(now).atZone(zone);
+        long days = local.toLocalDate().toEpochDay() - today.toLocalDate().toEpochDay();
+        String day = days == 0 ? "今天" : days == 1 ? "明天" : days == 2 ? "后天" :
+                days > 2 && days <= 7 ? days + " 天后" : local.format(DateTimeFormatter.ofPattern(
+                        today.getYear() == local.getYear() ? "M/d" : "yyyy/M/d", Locale.CHINA));
+        return day + " " + local.format(DateTimeFormatter.ofPattern("H:mm", Locale.CHINA));
     }
 
     static final class Summary {
@@ -57,7 +70,7 @@ final class Quota {
 
     static final class Pool {
         String id, label, period, status, reason, observedAt, checkedAt, nextResetAt;
-        Double usedPct, expectedUsedPct, paceUsedPp, recoveryPp, afterUsedPct;
+        Double usedPct, expectedUsedPct, paceUsedPp, recoveryPp;
 
         boolean estimated;
 
@@ -69,7 +82,8 @@ final class Quota {
             long at = time(nextResetAt);
             if (at == 0) return "重置 —";
             if (at <= now) return "重置待读";
-            return date(at) + " 重置 → " + percent(afterUsedPct, left);
+            String reset = date(at, now) + " 重置";
+            return recoveryPp == null ? reset : reset + " " + recovery(recoveryPp, left);
         }
 
         String amount(boolean left) {
@@ -101,12 +115,10 @@ final class Quota {
         return s;
     }
 
-    static String date(long ms) {
-        String local = when(ms);
-        return local.length() == 5 ? "今天 " + local : local;
-    }
-    static String change(Double before, Double after, boolean left) {
-        return percent(before, left) + " → " + percent(after, left);
+    static String recovery(Double points, boolean left) {
+        if (points == null || !Double.isFinite(points)) return "—";
+        int n = rounded(left ? points : -points);
+        return (n < 0 ? "-" : "+") + Math.abs(n) + "%";
     }
     static String percent(Double x, boolean left) {
         return x == null || !Double.isFinite(x) ? "—" : Math.round(left ? 100-x : x) + "%";

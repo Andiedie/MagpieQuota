@@ -23,9 +23,9 @@
 
 <p align="center"><em>截图来自改名前的 macOS 1.4.1，账号和额度均为示例。</em></p>
 
-**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源、账号、上限、倍率和自动刷新。
+**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源和自动刷新时间。账号及额度上限在 Magpie 管理。
 
-**Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。如果接下来不再使用 Claude，明天第一个账号重置后，合计剩余额度会回到 **75%**。
+**Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。明天第一个账号重置时，剩余额度会增加 **47 个百分点**。
 
 ## 安装
 
@@ -58,7 +58,6 @@ open build/QuotaPace.app
 
 <p align="center">
   <img width="362" src="docs/images/sources.png" alt="来源设置，本机选择 Gemini，另一个来源选择 OpenAI 和 Claude">
-  <img width="362" src="docs/images/menu-settings.png" alt="菜单栏设置，拖动排序、显示账号邮箱和开机启动">
 </p>
 
 读取本机账号的启用状态和自设上限，需要 Magpie 桌面版或命令行工具，以及 `/usr/bin/python3`（Python 3.9 或更高版本）。连接远端时，可填写账号所在主机的 SSH 别名。也可以勾选「没有 SSH 时，按返回账号的原始额度计算」，这种方式无法读取远端的自设上限，也无法排除已停用的账号。
@@ -95,11 +94,7 @@ open build/QuotaPace.app
 <details>
 <summary>为什么刚同步过，读数还是几小时前的？</summary>
 
-本地模式默认每 5 分钟从 Magpie 读取一次已有数据。想立刻查询最新用量，可以点账号或供应商旁的刷新按钮。
-
-在「设置 → 刷新」勾选「读数过旧时主动刷新」后，每次同步都会检查各账号的读数时间。按下图设置，应用只会为读数超过 30 分钟或没有读数时间的账号查询最新用量。关闭定时同步会暂停这项检查。
-
-<p align="center"><img width="506" src="docs/images/refresh.png" alt="每 5 分钟同步一次，读数超过 30 分钟时主动刷新"></p>
+同步读取已有状态。自动刷新只设置一个时间，默认 30 分钟。某个账号的实测读数超过这个时间，或没有可用读数时，才向来源请求新数据。刚完成同步的读数也可能来自更早的测量。
 
 </details>
 
@@ -117,7 +112,7 @@ open build/QuotaPace.app
 
 ## 隐私与反馈
 
-分享屏幕前，可以在「设置 → 菜单栏」关闭「显示账号邮箱」。网关密钥保存在 macOS 钥匙串。本地快照不含邮箱和卡片 ID，但包含用量、余额和到期时间。向供应商刷新用量时，应用会把账号标识发给你选择的网关。
+账号明细直接显示邮箱。分享屏幕或截图前请留意这些信息。服务器私有快照包含邮箱、用量、余额和到期时间。Mac 本地快照不保存邮箱和卡片 ID。网关密钥保存在服务器或 Mac 本地模式的钥匙串里。
 
 欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
 

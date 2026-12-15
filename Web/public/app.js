@@ -18,8 +18,7 @@ function remember(key, value) {
 let theme = pref('theme', 'auto');
 let mode = pref('mode', 'used');
 $('counts').checked = pref('showCount','true') !== 'false';
-const interval = pref('syncTime','10');
-$('interval').value = ['5','10','30'].includes(interval) ? interval : '10';
+const pollTime = 10 * 60000;
 $('host').textContent = location.origin;
 let data, lastSync, next, pending, installPrompt;
 const channel = window.BroadcastChannel ? new BroadcastChannel('qp-session') : null;
@@ -152,10 +151,6 @@ $('counts').onchange = () => {
   remember('showCount', String($('counts').checked));
   render();
 };
-$('interval').onchange = () => {
-  remember('syncTime', $('interval').value);
-  schedule();
-};
 $('refresh').onclick = () => sync();
 for (const b of all('.dismiss')) b.onclick = () => b.closest('dialog').close();
 for (const b of all('.install-help')) b.onclick = () => $('install-guide').showModal();
@@ -181,7 +176,7 @@ if (channel) channel.onmessage = event => {
   if (event.data === 'changed') sync();
 };
 function render() {
-  dashboard(data, mode, lastSync, $('counts').checked, provider => options.open(provider));
+  dashboard(data, mode, lastSync, $('counts').checked);
   for (const id of ['calendar','home']) {
     const navigate = $(id).onclick;
     $(id).onclick = () => { options.close(); navigate(); };
@@ -202,7 +197,7 @@ function schedule() {
   }
   const first = Math.min(...times.filter(t => t > Date.parse(data.summary.generatedAt)));
   const untilReset = first - Date.parse(data.summary.generatedAt) + 2000;
-  next = setTimeout(() => sync(), failed ? 60000 : Math.max(3000, Math.min(Number($('interval').value) * 60000, untilReset)));
+  next = setTimeout(() => sync(), failed ? 60000 : Math.max(3000, Math.min(pollTime, untilReset)));
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) clearTimeout(next);

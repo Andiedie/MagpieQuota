@@ -74,7 +74,7 @@ class TestSources(unittest.TestCase):
         limits = {uid: {"all": 80, "windows": {"7 days": 70}, "enabled": True}}
         rows = cards("claude", [r, r, dict(r, user="skip")], limits, rules)
         self.assertEqual(len(rows), 1)
-        self.assertNotIn(who, json.dumps(rows))
+        self.assertEqual(rows[0].get("email"), who)
         a = rows[0]["windows"]
         self.assertEqual(a["7d"]["cap"], 70)
         self.assertEqual(a["7d"]["weight"], 6.25)
@@ -83,6 +83,39 @@ class TestSources(unittest.TestCase):
         self.assertIsNone(a["5h"]["used"])
         limits[uid]["enabled"] = False
         self.assertEqual(cards("claude", [r], limits, rules), [])
+
+    def test_only_mailbox_is_kept_from_a_decorated_identity(self):
+        for value, expected in [
+            ("A <a+test@example.org> (office)", "a+test@example.org"),
+            ("not-an-email", None),
+            ("invalid@@example.org", None),
+        ]:
+            row = {"user": value, "provider": "claude", "windows": [], "plan": "pro"}
+            uid = account_id("claude", value)
+            entry = cards("claude", [row], {uid: {"enabled": True}}, {})[0]
+            self.assertEqual(entry.get("email"), expected)
+            self.assertNotIn(value, json.dumps(entry))
+
+    def test_magpie_tier_and_caps_override_old_user_rules(self):
+        uid = account_id("claude", "work@example.org")
+        row = {
+            "user": "work@example.org",
+            "provider": "claude",
+            "plan": "max",
+            "windows": [{"name": "7 days", "used": 45}],
+        }
+        meta = {uid: {"enabled": True, "all": 80}}
+        rules = {
+            "accounts": {uid: {"plan": "team-premium", "weights": {"7d": 23}, "not_applicable": ["7d"]}}
+        }
+        result = cards("claude", [row], meta, rules)[0]
+        self.assertEqual(result["plan"], "max")
+        self.assertEqual(result["windows"]["7d"]["weight"], 5)
+        self.assertEqual(result["windows"]["7d"]["cap"], 80)
+        row["plan"] = "team"
+        result = cards("claude", [row], meta, rules)[0]
+        self.assertEqual(result["plan"], "team-premium")
+        self.assertEqual(result["windows"]["7d"]["weight"], 6.25)
 
     def test_rollover(self):
         w = window({"cap": 80, "weight": 5, "used": 30, "reset": N + 302400}, "7d", N)

@@ -12,7 +12,7 @@ PERIODS = {"5h": 18000, "7d": WEEK, "fable/7d": WEEK}
 LABELS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 WEIGHTS = {
     "claude": {"pro": 1, "max": 5, "ultra": 10, "team-premium": 6.25},
-    "fable": {"max": 2.5, "ultra": 5},
+    "fable": {"max": 2.5, "ultra": 5, "team-premium": 3.125},
     "codex": {"plus": 1, "pro-100": 10, "pro-200": 20, "pro-500": 50},
     "gemini": {"pro": 1, "ultra": 20, "ultra-5x": 5, "ultra-20x": 20},
 }
@@ -44,6 +44,16 @@ def digest(text):
 
 def account_id(provider, user):
     return provider + "-" + digest(provider + "\0" + user.strip().lower())[:24]
+
+
+def display_email(value):
+    """Keep only the mailbox, never a workspace label or an entire CLI response."""
+    if not isinstance(value, str):
+        return None
+    match = re.search(
+        r"(?<![\w.+@-])[\w.!#$%&'*+/=?^`{|}~-]{1,64}@[\w-]+(?:\.[\w-]+)+(?![\w@-])", value[:4096]
+    )
+    return match.group() if match and len(match.group()) <= 254 else None
 
 
 def agy_windows(report):
@@ -93,14 +103,7 @@ def plan_name(provider, raw):
     return name if re.fullmatch("[a-z0-9-]{1,40}", name) else "unknown"
 
 
-def weight(provider, plan, key, custom, rules):
-    for weights in (
-        custom.get("weights", {}),
-        rules.get("weights", {}).get(provider, {}).get(plan, {}),
-    ):
-        if key in weights or "*" in weights:
-            v = weights.get(key, weights.get("*"))
-            return v if number(v) and v else None
+def weight(provider, plan, key):
     return WEIGHTS["fable" if key == "fable/7d" else provider].get(plan)
 
 
@@ -159,9 +162,14 @@ def cards(provider, rows, limits, rules):
         meta = limits.get(uid, {})
         if meta.get("enabled") is not True:
             continue
-        custom = rules.get("accounts", {}).get(uid, {})
-        plan = plan_name(provider, custom.get("plan") or row.get("plan") or "unknown")
-        excluded = set(custom.get("not_applicable", []))
+        plan = plan_name(provider, row.get("plan") or "unknown")
+        # Older Magpie versions report only “team”. Preserve a verified seat type
+        # while that label is ambiguous, never override a concrete upstream tier.
+        if provider == "claude" and plan == "team":
+            seat = rules.get("accounts", {}).get(uid, {}).get("plan")
+            if seat in ("team-premium", "team-standard"):
+                plan = seat
+        excluded = set()
         windows = {}
         for w in row.get("windows", []):
             parts = [x.strip().lower() for x in w.get("name", "").split("·")]
@@ -185,19 +193,20 @@ def cards(provider, rows, limits, rules):
                 "used": used,
                 "reset": timepoint(w.get("resetsAt")),
                 "since": timepoint(w.get("notReadSince")),
-                "weight": weight(provider, plan, key, custom, rules),
+                "weight": weight(provider, plan, key),
             }
         if provider == "claude" and "fable/7d" not in windows and plan in ("pro", "team-standard"):
             excluded.add("fable/7d")
         read = timepoint(row.get("readAt"))
         item: dict[str, Any] = {
             "id": uid,
+            "email": display_email(row["user"]),
             "plan": plan,
             "windows": windows,
             "excluded": sorted(excluded),
             "cached": read is None,
             "failed": bool(row.get("readError")),
-            "read": read or timepoint(row.get("asOf")),
+            "read": read,
         }
         if provider == "codex":
             item.update(parse_wallet(row))

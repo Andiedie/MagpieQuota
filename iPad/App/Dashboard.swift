@@ -30,18 +30,15 @@ import WidgetKit
         return route == .overview ? pools.first?.id : nil
     }
 
-    @Published private(set) var settingsProvider: Provider?
     @Published private(set) var savingSettings = false
     private var previousRoute: Route = .overview
 
-    func manageAccounts(_ provider: Provider? = nil) {
+    func openSettings() {
         if route != .settings { previousRoute = route }
-        settingsProvider = provider
         route = .settings
     }
 
     func closeSettings() {
-        settingsProvider = nil
         route = previousRoute
         previousRoute = .overview
     }
@@ -98,7 +95,6 @@ import WidgetKit
     private func reset() {
         clearDetails()
         session = nil
-        settingsProvider = nil
         previousRoute = .overview
         snapshot = nil
         route = .overview

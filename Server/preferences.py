@@ -4,12 +4,12 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
-from quota import LABELS, digest, number
+from quota import digest
 
 LOCAL_URL = "http://127.0.0.1:3425"
 
 
-def defaults(refresh_stale=False):
+def defaults():
     return {
         "revision": "initial",
         "sources": [
@@ -22,14 +22,19 @@ def defaults(refresh_stale=False):
                 "providers": ["claude", "codex"],
             }
         ],
-        "overrides": {},
-        "refresh": {
-            "magpieMinutes": 10,
-            "geminiMinutes": 30,
-            "staleMinutes": 30,
-            "geminiEnabled": True,
-            "refreshStale": refresh_stale,
-        },
+        "geminiEnabled": True,
+        "refresh": {"staleMinutes": 30},
+    }
+
+
+def normalize(saved):
+    """Keep source credentials and the old measurement age when upgrading settings."""
+    refresh = saved["refresh"]
+    return {
+        "revision": saved["revision"],
+        "sources": saved["sources"],
+        "geminiEnabled": saved.get("geminiEnabled", refresh.get("geminiEnabled", True)),
+        "refresh": {"staleMinutes": refresh["staleMinutes"]},
     }
 
 
@@ -40,10 +45,10 @@ def origins(config):
         if source["id"] == "local" and not source["prefix"]:
             tag = ""
         else:
-            # A changed destination must not inherit another gateway's readings or account rules.
+            # A changed destination must not inherit another gateway's readings.
             tag = digest("\0".join(source[k] for k in ("id", "url", "prefix")))[:24]
         yield tag, source, tuple(source["providers"])
-    if config["refresh"]["geminiEnabled"]:
+    if config["geminiEnabled"]:
         yield "", None, ("gemini",)
 
 
@@ -54,7 +59,9 @@ def combined(config, raw):
         source_data = raw.get("extra", {}).get(tag, {}) if tag else raw
         for provider in names:
             record = source_data.get(provider, {})
-            row = result.setdefault(provider, {"accounts": []})
+            row = result.setdefault(
+                provider, {"accounts": [], "staleMinutes": config["refresh"]["staleMinutes"]}
+            )
             checked = record.get("checked")
             if checked:
                 row["checked"] = min(row.get("checked", checked), checked)
@@ -64,8 +71,7 @@ def combined(config, raw):
     return result
 
 
-def public(config, data):
-    data = combined(config, data)
+def public(config):
     sources = [
         {
             **{k: s[k] for k in ("id", "name", "url", "prefix", "enabled", "providers")},
@@ -73,34 +79,10 @@ def public(config, data):
         }
         for s in config["sources"]
     ]
-    accounts = []
-    for p in LABELS:
-        for a in data.get(p, {}).get("accounts", []):
-            uid = a["id"]
-            item = config["overrides"].get(uid, {})
-            windows = a["windows"]
-            accounts.append(
-                {
-                    "id": uid,
-                    "sourceId": a.get("sourceId", "gemini" if p == "gemini" else "local"),
-                    "provider": p,
-                    "label": "账号 " + uid[-4:].upper(),
-                    "plan": a["plan"],
-                    "enabled": item.get("enabled", True),
-                    "caps": {
-                        k: item.get("caps", {}).get(k, v.get("cap") or 100) for k, v in windows.items()
-                    },
-                    "weights": {
-                        k: item.get("weights", {}).get(k, v.get("weight"))
-                        for k, v in windows.items()
-                        if k in item.get("weights", {}) or number(v.get("weight"))
-                    },
-                }
-            )
     return {
         "revision": config["revision"],
         "sources": sources,
-        "accounts": accounts,
+        "geminiEnabled": config["geminiEnabled"],
         "refresh": config["refresh"],
     }
 
@@ -196,7 +178,6 @@ def change_source(config, payload):
         if uid == "local" or not any(s["id"] == uid for s in sources):
             raise ValueError
         config["sources"] = [s for s in sources if s["id"] != uid]
-        config["overrides"] = {k: v for k, v in config["overrides"].items() if v.get("sourceId") != uid}
         return
     item = source_input(sources, payload.get("source"))
     for s in sources:
@@ -216,74 +197,21 @@ def change_source(config, payload):
     sources.append(item)
 
 
-def configure_account(config, data, payload):
-    item = payload.get("account") if payload["action"] == "account" else payload
-    if not isinstance(item, dict):
-        raise TypeError
-    uid = item.get("id")
-    entry = next((a for a in public(config, data)["accounts"] if a["id"] == uid), None)
-    if entry is None:
-        raise ValueError
-    if payload["action"] == "resetAccount":
-        config["overrides"].pop(uid, None)
-        return
-    if not isinstance(item.get("enabled"), bool):
-        raise TypeError
-    result = {"enabled": item["enabled"], "sourceId": entry["sourceId"]}
-    for name, maximum in (("caps", 100), ("weights", 1000)):
-        values = item.get(name, {})
-        if not isinstance(values, dict) or any(
-            k not in entry["caps"] or not number(v) or not 0 < v <= maximum for k, v in values.items()
-        ):
-            raise ValueError
-        # Don't freeze automatic defaults when a user only toggles participation.
-        result[name] = dict(config["overrides"].get(uid, {}).get(name, {}))
-        for k, v in values.items():
-            if v != entry[name].get(k):
-                result[name][k] = v
-    config["overrides"][uid] = result
-
-
-def effective(config, data):
-    """Apply overrides to a view only. Raw measurements stay available for undo."""
-    data = combined(config, data)
-    result = {}
-    for p in LABELS:
-        record = data.get(p, {})
-        accounts = []
-        for a in record.get("accounts", []):
-            rule = config["overrides"].get(a["id"])
-            if not rule:
-                accounts.append(a)
-            elif rule["enabled"]:
-                ws = {
-                    k: dict(
-                        v,
-                        cap=rule["caps"].get(k, v.get("cap", 100)),
-                        weight=rule["weights"].get(k, v.get("weight")),
-                    )
-                    for k, v in a["windows"].items()
-                }
-                accounts.append(dict(a, windows=ws))
-        result[p] = dict(record, accounts=accounts)
-    return result
-
-
-def change(config, payload, data):
+def change(config, payload):
     action = payload.get("action")
     if action in ("source", "remove"):
         change_source(config, payload)
-    elif action in ("account", "resetAccount"):
-        configure_account(config, data, payload)
+    elif action == "gemini":
+        if not isinstance(payload.get("enabled"), bool):
+            raise ValueError
+        config["geminiEnabled"] = payload["enabled"]
     elif action == "refresh":
         refresh = payload.get("refresh")
-        if not isinstance(refresh, dict) or refresh.keys() != config["refresh"].keys():
+        if not isinstance(refresh, dict) or set(refresh) != {"staleMinutes"}:
             raise ValueError
-        for k, v in refresh.items():
-            if type(v) is not type(config["refresh"][k]) or (
-                k.endswith("Minutes") and not 1 <= v <= 1440
-            ):
-                raise ValueError
+        minutes = refresh["staleMinutes"]
+        if type(minutes) is not int or not 1 <= minutes <= 1440:
+            raise ValueError
         config["refresh"] = refresh
     else:
         raise ValueError

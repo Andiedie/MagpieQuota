@@ -1,19 +1,6 @@
 #if os(iOS)
 import SwiftUI
 
-enum Stamp {
-    static func time(_ date: Date?, now: Date = .now, short: Bool = false) -> String {
-        guard let date else { return "—" }
-        let clock = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        let calendar = Calendar.current
-        if calendar.isDate(date, inSameDayAs: now) { return short ? clock : "今天 " + clock }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
-            return "明天 " + clock
-        }
-        return "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date)) " + clock
-    }
-}
-
 struct BrandTitle: View {
     var compact = false
     var body: some View {
@@ -84,6 +71,20 @@ struct Pace: View {
     }
 }
 
+struct QuotaValue: View {
+    let mode: Mode
+    let used: Double?
+    let estimated: Bool
+    let font: Font
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(mode.rawValue).font(.caption).foregroundStyle(.secondary)
+            Text(mode.percent(used, estimated: estimated)).font(font).monospacedDigit()
+        }.lineLimit(1).accessibilityElement(children: .combine)
+    }
+}
+
 enum PoolLayout { case sidebar, small, medium, large }
 
 struct PoolRow: View {
@@ -92,12 +93,11 @@ struct PoolRow: View {
     let now: Date
     let layout: PoolLayout
     private var state: String { pool.state(at: now) }
-    private var observed: String { Stamp.time(pool.observedAt, now: now, short: true) }
-    private var reset: String { Stamp.time(pool.nextResetAt, now: now) }
+    private var observed: String { Stamp.time(pool.observedAt, now: now) }
     private var reading: some View {
-        Text(mode.percent(pool.usedPct, estimated: pool.status == .estimated))
-            .font(.system(layout == .small ? .title : (layout == .medium ? .body : .title3), design: .rounded, weight: .bold))
-            .monospacedDigit()
+        let size: Font.TextStyle = layout == .small ? .title2 : (layout == .medium ? .body : .title3)
+        return QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.status == .estimated,
+                          font: .system(size, design: .rounded, weight: .bold))
     }
     private var bar: some View { UsageBar(used: pool.usedPct, expected: pool.expectedUsedPct) }
     private var pace: some View { Pace(pool: pool, mode: mode).font(.subheadline) }
@@ -105,35 +105,29 @@ struct PoolRow: View {
     var body: some View {
         Group {
             if layout == .medium {
-                HStack(spacing: 8) {
-                    ProviderTitle(provider: pool.id).frame(width: 88, alignment: .leading)
+                HStack(spacing: 6) {
+                    ProviderTitle(provider: pool.id).frame(width: 82, alignment: .leading)
                     if state == "读数" { bar } else { Text(state).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity) }
-                    reading.frame(width: 61, alignment: .trailing)
-                    pace.frame(width: 50, alignment: .trailing)
+                    reading.frame(width: 82, alignment: .trailing)
+                    pace.frame(width: 44, alignment: .trailing)
                 }
             } else {
                 VStack(alignment: .leading, spacing: layout == .small ? 3 : 6) {
                     HStack {
                         ProviderTitle(provider: pool.id)
                         Spacer(minLength: 2)
-                        if layout == .small { Text(mode.rawValue).font(.caption).foregroundStyle(.secondary) }
+                        if layout == .small { pace }
                         else { reading }
-                        if layout == .large { pace.frame(minWidth: 43, alignment: .trailing) }
                     }
-                    if layout == .small { HStack { reading; Spacer(minLength: 2); pace } }
+                    if layout == .small { reading }
                     bar
                     HStack(spacing: 6) {
-                        Text(reset).foregroundStyle(.secondary)
-                        if layout == .large {
-                            Text("重置后\(mode.rawValue) \(mode.percent(pool.afterUsedPct))").foregroundStyle(.secondary)
-                        } else if layout == .sidebar {
-                            Text(mode.recovery(pool.recoveryPp)).foregroundStyle(.secondary)
-                            Spacer(minLength: 4)
-                            pace
-                        } else { Text("重置").foregroundStyle(.secondary) }
-                        if layout == .large { Spacer(minLength: 3); stamp }
+                        if let date = pool.nextResetAt, date > now {
+                            Text(mode.reset(at: date, recovery: pool.recoveryPp, now: now)).foregroundStyle(.secondary)
+                        }
+                        if layout != .small { Spacer(minLength: 3); pace }
                     }.font(.caption)
-                    if layout != .large { stamp }
+                    stamp
                 }
             }
         }

@@ -73,10 +73,11 @@ final class SettingsWindow: NSWindowController {
     private let manage: ServerSettingsView.Request
     private var shared: ServerSettingsView?
     private let serverTabs = NSSegmentedControl(
-        labels: ["来源", "账号", "刷新", "本机"], trackingMode: .selectOne, target: nil, action: nil)
+        labels: ["来源", "自动刷新", "本机"], trackingMode: .selectOne, target: nil, action: nil)
     private let tabs = NSSegmentedControl(
-        labels: ["菜单栏", "来源", "刷新"], trackingMode: .selectOne, target: nil, action: nil)
+        labels: ["菜单栏", "来源", "自动刷新"], trackingMode: .selectOne, target: nil, action: nil)
     private var scroll = OverlayScroll(), offsets = [Int: CGFloat](), page = 0
+    private var observations = [String: NSTextField]()
     private var searching = false
     private let login: LoginItem
     private let connect: @MainActor (String, String) async throws -> Void
@@ -165,11 +166,17 @@ final class SettingsWindow: NSWindowController {
             offsets = [:]
             page = 0
         }
+        let keepDraft = !changed && prefs.server == nil && page == 2 && prefs.selected == self.prefs.selected
+            && prefs.staleMinutes == self.prefs.staleMinutes && prefs.sources == self.prefs.sources
         self.prefs = prefs
         snapshot = snap
         shared?.updateMeasurements(snap)
         searching = busy
-        if sharedTokenField == nil && window?.attachedSheet == nil && (changed || prefs.server == nil || page == 3) {
+        if keepDraft {
+            for (key, label) in observations { label.stringValue = snap.group(key).measurementAge }
+            return
+        }
+        if sharedTokenField == nil && window?.attachedSheet == nil && (changed || prefs.server == nil || page == 2) {
             render(page)
         }
     }
@@ -177,33 +184,6 @@ final class SettingsWindow: NSWindowController {
         adjust(&prefs)
         apply(prefs)
         render(page)
-    }
-    private func customThreshold() {
-        guard let window else { return }
-        // Restore the existing selection behind the sheet, including when the user cancels.
-        render(page)
-        let alert = NSAlert()
-        alert.messageText = "读数过旧阈值（分钟）"
-        let range = Preferences.staleRange
-        let input = NSTextField(string: String(prefs.staleMinutes))
-        input.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
-        input.placeholderString = "\(range.lowerBound)–\(range.upperBound)"
-        input.setAccessibilityLabel(alert.messageText)
-        alert.accessoryView = input
-        let confirm = alert.addButton(withTitle: "确定")
-        alert.addButton(withTitle: "取消")
-        let observer = NotificationCenter.default.addObserver(
-            forName: NSControl.textDidChangeNotification, object: input, queue: .main
-        ) { _ in
-            MainActor.assumeIsolated { confirm.isEnabled = Int(input.stringValue).map(range.contains) ?? false }
-        }
-        alert.window.initialFirstResponder = input
-        alert.beginSheetModal(for: window) { [weak self] response in
-            NotificationCenter.default.removeObserver(observer)
-            if response == .alertFirstButtonReturn, let n = Int(input.stringValue), range.contains(n) {
-                self?.change { $0.staleMinutes = n }
-            }
-        }
     }
     func cancelPairing() {
         shared?.cancel()
@@ -242,7 +222,7 @@ final class SettingsWindow: NSWindowController {
         status.frame.size.height = 66
         root.button(230, 413, 99, "取消") { [weak self] in
             self?.cancelPairing()
-            if let self { self.render(self.prefs.server == nil ? 1 : 3) }
+            if let self { self.render(self.prefs.server == nil ? 1 : 2) }
         }.keyEquivalent = "\u{1b}"
         let submit = root.button(345, 411, 142, "连接", blue: true, h: 32) { [weak self] in
             guard let self, self.pairingTask == nil, let submit = self.submitPairing else { return }
@@ -290,35 +270,31 @@ final class SettingsWindow: NSWindowController {
         }
         parent.addSubview(theme)
     }
-    func showAccounts(_ provider: String) {
-        guard let link = prefs.server, sharedTokenField == nil, shared?.saving != true else { return }
-        serverPage(1, link: link, provider: provider)
-    }
-    private func serverPage(_ index: Int, link: ServerLink, provider: String? = nil) {
+    private func serverPage(_ index: Int, link: ServerLink) {
         page = index
         let root = Surface(frame: NSRect(x: 0, y: 0, width: 582, height: 616))
         root.bg = Palette.paper
         window?.setContentSize(root.frame.size)
         window?.contentView = root
         root.brandMark()
-        root.text(index == 3 ? "本机设置" : "服务器设置", 191, 19, 200, 13, .medium, .secondaryLabelColor, .center)
+        root.text(index == 2 ? "本机设置" : "服务器设置", 191, 19, 200, 13, .medium, .secondaryLabelColor, .center)
         root.button(505, 11, 66, "完成", blue: true, h: 30) { [weak self] in self?.doneEditing() }
         root.line(55)
         serverTabs.frame = NSRect(x: 18, y: 70, width: 546, height: 31)
         serverTabs.selectedSegment = index
         root.addSubview(serverTabs)
-        if index != 3 {
+        if index != 2 {
             let pane = shared ?? ServerSettingsView(link, tabs: serverTabs, request: manage)
             shared = pane
             root.addSubview(pane)
             pane.updateMeasurements(snapshot)
-            pane.show(index, provider: provider)
+            pane.show(index)
             return
         }
         shared?.cancel()
         shared = nil
         root.text("本机显示", 18, 125, 350, 17, .semibold)
-        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 213))
+        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 170))
         display.border = .separatorColor
         display.corner = 12
         root.addSubview(display)
@@ -328,38 +304,32 @@ final class SettingsWindow: NSWindowController {
             self?.change { $0.perspective = index == 0 ? .used : .remaining }
         })
         display.line(43, 14)
-        display.text("同步间隔", 14, 57, 180, 13, .medium)
-        display.addSubview(Choice(NSRect(x: 389, y: 53, width: 143, height: 27), items: intervals.map(intervalName),
-                                  current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔") { [weak self] i in
-            self?.change { $0.minutes = intervals[i] }
-        })
-        display.line(86, 14)
-        _ = Toggle(display, 12, 97, 209, "显示额度百分比", prefs.numbers) { [weak self] on in
+        _ = Toggle(display, 12, 54, 209, "显示额度百分比", prefs.numbers) { [weak self] on in
             self?.change { $0.numbers = on }
         }
-        let preview = NSImageView(frame: NSRect(x: 350, y: 95, width: 178, height: 28))
+        let preview = NSImageView(frame: NSRect(x: 350, y: 52, width: 178, height: 28))
         preview.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
         display.addSubview(preview)
-        display.line(129, 14)
-        let launch = Toggle(display, 12, 138, 193, "开机启动", false) { [weak self] on in self?.changeLogin(on) }
+        display.line(86, 14)
+        let launch = Toggle(display, 12, 95, 193, "开机启动", false) { [weak self] on in self?.changeLogin(on) }
         loginToggle = launch
-        loginApproval = display.button(375, 135, 151, "在登录项中允许", blue: true) { [weak self] in
+        loginApproval = display.button(375, 92, 151, "在登录项中允许", blue: true) { [weak self] in
             self?.login.openSettings()
         }
         readLoginStatus()
-        display.line(170, 14)
-        deviceDisplay(display, y: 180)
-        root.text("服务器连接", 18, 400, 200, 16, .semibold)
-        root.button(440, 394, 123, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
+        display.line(127, 14)
+        deviceDisplay(display, y: 137)
+        root.text("服务器连接", 18, 357, 200, 16, .semibold)
+        root.button(440, 351, 123, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
             [weak self] in self?.discover()
         }.isEnabled = !searching
-        let list = Surface(frame: NSRect(x: 18, y: 433, width: 546, height: 173))
+        let list = Surface(frame: NSRect(x: 18, y: 390, width: 546, height: 173))
         list.border = .separatorColor
         list.corner = 12
         root.addSubview(list)
         list.text(link.address, 14, 15, 518, 14, .medium)
         let error = snapshot.errors["local"]
-        let status = snapshot.checked["local"].map { "上次同步 " + shortDate($0) } ?? "等待读数"
+        let status = snapshot.checked["local"].map { "上次同步 " + age($0) } ?? "等待读数"
         list.text(error ?? status, 14, 43, 518, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
         list.line(75, 14)
         list.text("断开会移除本机的设备凭据。再次连接可使用同一 Token。", 14, 89, 518, 12, .regular, .secondaryLabelColor)
@@ -376,6 +346,7 @@ final class SettingsWindow: NSWindowController {
         }
     }
     func render(_ index: Int) {
+        observations.removeAll()
         window?.appearance = prefs.theme.appearance
         if let link = prefs.server { serverPage(index, link: link); return }
         window?.setContentSize(NSSize(width: width, height: height))
@@ -451,37 +422,19 @@ final class SettingsWindow: NSWindowController {
             }
         case 2:
             root.text("自动刷新", 22, 64, 250, 15, .semibold)
-            list.text("同步间隔", 18, 18, 218, 13, .medium)
-            list.addSubview(
-                Choice(
-                    NSRect(x: 313, y: 14, width: 140, height: 25), items: intervals.map(intervalName),
-                    current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔"
-                ) { [weak self] i in self?.change { $0.minutes = intervals[i] } })
-            list.line(50, 16)
-            do {
-                let active = Toggle(list, 15, 64, 282, "读数过旧时主动刷新", prefs.active) { [weak self] v in
-                    self?.change { $0.active = v }
+            let threshold = RefreshThreshold(list, value: prefs.staleMinutes)
+            let status = root.text("", 18, 429, 342, 12, .medium, .systemRed)
+            let save = CommitButton(frame: NSRect(x: 384, y: 13, width: 70, height: 32)) { [weak self] in
+                guard let value = threshold.minutes else {
+                    status.stringValue = RefreshThreshold.invalid
+                    return
                 }
-                active.isEnabled = prefs.minutes > 0
-                active.toolTip = "同步时只向供应商查询超过阈值的账号"
-                let values = Set([1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, prefs.staleMinutes]).sorted()
-                let current = values.firstIndex(of: prefs.staleMinutes) ?? 0
-                let threshold = Choice(
-                    NSRect(x: 313, y: 62, width: 140, height: 25),
-                    items: values.map { "超过 \($0) 分钟" } + ["自定义…"], current: current, help: "读数过旧阈值"
-                ) { [weak self] i in
-                    if values.indices.contains(i) {
-                        self?.change { $0.staleMinutes = values[i] }
-                    } else if i == values.count {
-                        self?.customThreshold()
-                    }
-                }
-                threshold.isEnabled = active.isEnabled && prefs.active
-                list.addSubview(threshold)
+                self?.change { $0.staleMinutes = value }
             }
-            y = 103
+            list.addSubview(save)
+            y = 76
             list.text("已选供应商", 18, y, 216, 13, .semibold)
-            list.text("读数时间", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
+            list.text("上次实测", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
             y += 28
             for k in prefs.selected {
                 let g = snapshot.group(k)
@@ -489,7 +442,7 @@ final class SettingsWindow: NSWindowController {
                 y += 10
                 list.logo(g.provider, 18, y, 16)
                 list.text(prefs.providerName(g.provider) + " · " + prefs.sourceName(k), 43, y, 248)
-                list.text(age(g.oldest), 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
+                observations[k] = list.text(g.measurementAge, 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
                 y += 27
             }
             y += 6
@@ -504,9 +457,6 @@ final class SettingsWindow: NSWindowController {
                 })
             _ = Toggle(root, 20, 94, 157, "显示额度百分比", prefs.numbers) { [weak self] v in
                 self?.change { $0.numbers = v }
-            }
-            _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
-                self?.change { $0.showEmail = v }
             }
             let im = NSImageView(frame: NSRect(x: 315, y: 60, width: 170, height: 30))
             im.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
@@ -588,7 +538,7 @@ final class SettingsWindow: NSWindowController {
         }
         let done = NSButton(title: "完成", target: self, action: #selector(doneEditing))
         done.frame = NSRect(x: 398, y: 420, width: 93, height: 33)
-        done.keyEquivalent = "\r"
+        if index != 2 { done.keyEquivalent = "\r" }
         root.addSubview(done)
     }
     @objc private func doneEditing() { window?.close() }

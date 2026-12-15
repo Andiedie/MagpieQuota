@@ -2,10 +2,12 @@ package fun.ssoo.quotapace;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -81,11 +83,22 @@ abstract class Screen extends Activity {
         scroll = new ScrollView(this);
         root.addView(scroll, new LinearLayout.LayoutParams(MATCH, 0, 1));
         body = box(null, false);
-        pad(body, narrow() ? 15 : 22, 8);
+        pad(body, narrow() ? 18 : 24, 8);
+        body.setClipToPadding(false);
         scroll.addView(body, MATCH, WRAP);
     }
     void pad(View v, int x, int y) { v.setPadding(dp(x), dp(y), dp(x), dp(y)); }
     void gap(LinearLayout p, int size) { p.addView(new View(this), dp(size), dp(size)); }
+    void rowAction(LinearLayout row, int vertical, Runnable action) {
+        // Extend the pressed area into the gutter, keeping text aligned with the heading.
+        int gutter = 12;
+        LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) row.getLayoutParams();
+        params.leftMargin = params.rightMargin = -dp(gutter);
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(INSET), null, round(BG, 12)));
+        row.setMinimumHeight(dp(48));
+        pad(row, gutter, vertical);
+        row.setOnClickListener(v -> action.run());
+    }
     void rule(LinearLayout p) {
         View line = new View(this);
         line.setBackgroundColor(LINE);

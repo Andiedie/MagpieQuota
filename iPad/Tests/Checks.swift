@@ -30,13 +30,27 @@ struct Checks {
         let p = summary.pools[0]
         precondition(Mode.used.percent(p.usedPct) == "72%")
         precondition(Mode.left.percent(p.usedPct) == "28%")
-        precondition(Mode.left.percent(p.afterUsedPct) == "75%")
-        precondition(Mode.left.pace(p.paceUsedPp) == "−14%")
+        precondition(Mode.left.pace(p.paceUsedPp) == "-14%")
         precondition(Mode.used.pace(0.1) == "+0%" && Mode.left.pace(0.2) == "+0%")
-        precondition(Mode.used.recovery(p.recoveryPp) == "−47%")
+        precondition(Mode.used.recovery(p.recoveryPp) == "-47%")
         precondition(Mode.left.percent(nil) == "—" && Mode.left.percent(0) == "100%")
         print("PASS summary, missing values, perspective, pace and reset")
         let now = summary.generatedAt
+        precondition(Mode.used.recovery(17) == "-17%" && Mode.left.recovery(17) == "+17%")
+        precondition(Mode.used.recovery(nil) == "—" && Mode.left.recovery(nil) == "—")
+        precondition(Stamp.time(nil, now: now) == "—" && Stamp.time(now, now: now) == "刚刚")
+        precondition(Stamp.time(p.observedAt, now: now) == "5 分钟前")
+        precondition(Stamp.time(now.addingTimeInterval(-3600), now: now) == "1 小时前")
+        precondition(Stamp.time(now.addingTimeInterval(-86400), now: now) == "1 天前")
+        let calendar = Calendar.current
+        let day = calendar.startOfDay(for: now)
+        let today = calendar.date(byAdding: .hour, value: 1, to: day)!
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: today)!
+        precondition(Stamp.time(today, now: day) == "今天 1:00")
+        precondition(Mode.used.reset(at: tomorrow, recovery: 17, now: day) == "明天 1:00 重置 -17%")
+        precondition(Mode.left.reset(at: tomorrow, recovery: 17, now: day) == "明天 1:00 重置 +17%")
+        precondition(Mode.left.reset(at: tomorrow, recovery: nil, now: day) == "明天 1:00 重置")
+        print("PASS relative timestamps and signed reset changes in both perspectives")
         precondition(p.state(at: now) == "读数")
         precondition(p.state(at: p.nextResetAt!) == "重置待读")
         precondition(summary.transitions(from: now).contains(p.nextResetAt!))
@@ -96,21 +110,23 @@ struct Checks {
         }
         let forecast = try Wire.decode(Forecast.self, Data(#"{"events":[{"id":"codex","at":"2026-01-04T10:00:00Z","recoveryPp":10,"afterUsedPct":null},{"id":"claude","at":"2026-01-02T10:00:00Z","recoveryPp":0,"afterUsedPct":20}]}"#.utf8))
         precondition(forecast.upcoming(at: now).map(\.id) == [.claude,.codex])
+        precondition(forecast.upcoming(at: now).map { Mode.left.recovery($0.recoveryPp) } == ["+0%", "+10%"])
         precondition(forecast.upcoming(at: now.addingTimeInterval(86400)).count == 1)
         precondition((try? Client.parseSummary(Data(raw.replacingOccurrences(of: "Version\":1", with: "Version\":2").utf8))) == nil)
         print("PASS connection errors, forecast and schema")
         let timeline = Forecast(events: [
-            .init(id: .claude, at: now.addingTimeInterval(60), recoveryPp: 47, afterUsedPct: 25),
-            .init(id: .codex, at: now.addingTimeInterval(120), recoveryPp: nil, afterUsedPct: nil),
-            .init(id: .claude, at: now.addingTimeInterval(604800), recoveryPp: 5, afterUsedPct: 20),
-            .init(id: .claude, at: now.addingTimeInterval(604801), recoveryPp: 1, afterUsedPct: 19)
+            .init(id: .claude, at: now.addingTimeInterval(604800), recoveryPp: 5),
+            .init(id: .claude, at: now.addingTimeInterval(60), recoveryPp: 17),
+            .init(id: .codex, at: now.addingTimeInterval(120), recoveryPp: nil),
+            .init(id: .claude, at: now.addingTimeInterval(604801), recoveryPp: 1),
+            .init(id: .claude, at: now, recoveryPp: 3)
         ])
-        let changes = timeline.changes(at: now, pools: [p])
-        precondition(changes.map(\.before) == [72, nil, 25])
-        precondition(changes.map(\.after) == [25, nil, 20])
-        precondition(timeline.changes(at: now, pools: [p], provider: .claude).map(\.after) == [25, 20])
-        precondition(Mode.left.percent(changes.last?.after) == "80%")
-        print("PASS seven-day forecast changes per provider and partial values")
+        let events = timeline.upcoming(at: now)
+        precondition(events.map(\.id) == [.claude, .codex, .claude])
+        precondition(events.map { Mode.used.recovery($0.recoveryPp) } == ["-17%", "—", "-5%"])
+        let filtered = timeline.upcoming(at: now, provider: .claude)
+        precondition(filtered.map { Mode.left.recovery($0.recoveryPp) } == ["+17%", "+5%"])
+        print("PASS chronological seven-day reset list, provider filter, partial values and boundary")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -176,23 +192,43 @@ struct Checks {
         let sample = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","usableFablePct":40,"accounts":[{"label":"A","plan":"Max","windows":[{"period":"7d","capPct":80,"rawUsedPct":30,"expectedUsedPct":50,"estimated":false}]}]}"#.utf8))
         precondition(sample.usableFablePct == 40 && sample.accounts[0].windows[0].rawExpected == 40)
         precondition(window.rawExpected == nil)
+        let address = String(repeating: "long", count: 15) + "+qa@example.org"
+        let names = Data(#"""
+        {"id":"claude","label":"Claude","accounts":[
+          {"email":" \#(address) ","label":"账号 0001","plan":"team-premium","windows":[]},
+          {"email":null,"label":"账号 0002","plan":"Max","windows":[]},
+          {"email":"  ","label":"账号 0003","plan":"Pro","windows":[]},
+          {"label":"账号 0004","plan":"Pro","windows":[]}]}
+        """#.utf8)
+        let accountRepo = Repository(store: store, client: Client { _ in (names, 200) })
+        let accounts = try await accountRepo.detail(.claude, session: replacement).accounts
+        precondition(accounts.map(\.displayName) == [address, "账号 0002", "账号 0003", "账号 0004"])
+        precondition(accounts[0].plan == "team-premium")
+        precondition(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("summary.json").path))
+        print("PASS long account email, label fallback and memory-only detail")
         print("PASS cap-adjusted account marker and usable Fable")
         precondition(summary.displayPools(fixed: .codex).isEmpty)
         precondition(summary.displayPools(fixed: nil).first?.id == .claude)
         precondition(summary.earliest == p.observedAt)
-        precondition(summary.transitions(from: now) == [p.nextResetAt!,p.delayedAt!])
+        let transitions = summary.transitions(from: now)
+        precondition(transitions == Array(Set(transitions)).sorted())
+        precondition(transitions.contains(p.nextResetAt!) && transitions.contains(p.delayedAt!))
+        precondition(transitions.first == now.addingTimeInterval(60), "Widget reading age must advance offline")
+        precondition(transitions.contains(now.addingTimeInterval(5 * 60)))
+        precondition(transitions.contains(now.addingTimeInterval(30 * 60)))
         print("PASS existing session, scoped detail, account windows and widget selection")
         let claude = Repository(store: store, client: Client { _ in
-            (Data(#"{"id":"claude","label":"Claude","accounts":[{"label":"A","plan":"team-premium","windows":[{"period":"7d","weight":6.25,"usedPct":72,"estimated":false}]}],"fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22,"nextResetAt":null,"afterUsedPct":null,"extra":true},"usableFablePct":28}"#.utf8), 200)
+            (Data(#"{"id":"claude","label":"Claude","accounts":[{"label":"A","plan":"team-premium","windows":[{"period":"7d","weight":6.25,"usedPct":72,"estimated":false}]}],"fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22,"nextResetAt":"2026-01-02T01:00:00Z","recoveryPp":17,"afterUsedPct":19,"extra":true},"usableFablePct":28}"#.utf8), 200)
         })
         let detail = try await claude.detail(.claude, session: replacement)
+        precondition(detail.fable?.recoveryPp == 17)
         precondition(detail.fable?.usedPct == 36 && detail.fable?.paceUsedPp == -22 && detail.usableFablePct == 28)
         precondition(detail.accounts.first?.windows.first?.weight == 6.25 && limited.fable == nil)
         let walletOnly = Session(id: replacement.id, base: base, serviceId: "dev", token: "existing", scopes: ["wallet"])
         let hidden = try await claude.detail(.claude, session: walletOnly)
         precondition(hidden.fable == nil && hidden.usableFablePct == nil && hidden.accounts.isEmpty)
         print("PASS independent Fable metrics, scope and account weight")
-        let configuration = Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"accounts":[{"id":"opaque","sourceId":"gateway","provider":"claude","label":"A","plan":"max","enabled":true,"caps":{"7d":80,"fable/7d":90,"custom":95},"weights":{"5h":5,"7d":5,"fable/7d":2.5}}],"refresh":{"magpieMinutes":10,"geminiMinutes":30,"refreshStale":false,"staleMinutes":30,"geminiEnabled":true},"extra":0}"#.utf8)
+        let configuration = Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"geminiEnabled":true,"refresh":{"staleMinutes":30},"extra":0}"#.utf8)
         let manager = Repository(store: store, client: Client { request in
             precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "GET")
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer existing")
@@ -201,7 +237,11 @@ struct Checks {
         })
         let settings = try await manager.settings(session: replacement)
         precondition(settings.revision == "rev:x" && settings.sources[0].hasKey)
-        precondition(settings.accounts[0].weights["fable/7d"] == 2.5 && settings.refresh.geminiEnabled)
+        precondition(settings.geminiEnabled && settings.staleMinutes == 30)
+        let legacyConfig = try Wire.decode(ServerSettings.self, Data(#"{"revision":"old","sources":[],"refresh":{"geminiEnabled":false,"staleMinutes":45}}"#.utf8))
+        precondition(!legacyConfig.geminiEnabled && legacyConfig.staleMinutes == 45)
+        let defaults = try Wire.decode(ServerSettings.self, Data(#"{"revision":"new","sources":[],"geminiEnabled":false,"refresh":{"geminiEnabled":true}}"#.utf8))
+        precondition(!defaults.geminiEnabled && defaults.staleMinutes == 30)
         for (status, expected) in [(403, ServiceError.readOnly), (404, .unsupported), (409, .conflict),
                                    (400, .invalidSettings), (422, .gateway), (503, .unavailable)] {
             let failing = Repository(store: store, client: Client { _ in (configuration, status) })
@@ -247,41 +287,37 @@ struct Checks {
         let remove = try payload(.remove("gateway"))
         precondition(remove["id"] as? String == "gateway" && remove["action"] as? String == "remove")
         print("PASS revisioned source writes, key handling, connection tests and removal")
-        var account = settings.accounts[0]
-        account.enabled = false
-        account.weights["7d"] = 6.25
-        let savedAccount = try payload(.account(account))
-        let fields = savedAccount["account"] as! [String: Any]
-        precondition(savedAccount["action"] as? String == "account" && fields["enabled"] as? Bool == false)
-        precondition(fields["caps"] as? [String: Double] == account.caps && fields["weights"] as? [String: Double] == account.weights)
-        let defaults = try payload(.resetAccount(account.id))
-        precondition(defaults["id"] as? String == "opaque" && defaults["action"] as? String == "resetAccount")
-        account.caps["7d"] = 100.01
-        precondition((try? payload(.account(account))) == nil)
-        account.caps = [:]
-        account.weights["7d"] = 0
-        precondition((try? payload(.account(account))) == nil)
-        account.weights = [:]
-        precondition((try? payload(.account(account))) != nil)
-        var refresh = settings.refresh
-        refresh.magpieMinutes = 1
-        refresh.staleMinutes = 1440
-        refresh.geminiEnabled = false
-        let cadence = try payload(.refresh(refresh))
-        let refreshData = try JSONSerialization.data(withJSONObject: cadence["refresh"]!)
-        let decoded = try JSONDecoder().decode(ServerSettings.Refresh.self, from: refreshData)
-        precondition(cadence["action"] as? String == "refresh" && decoded == refresh)
-        refresh.geminiMinutes = 1441
-        precondition((try? payload(.refresh(refresh))) == nil)
+        for minutes in [1, 30, 1440] {
+            precondition(ServerSettings.parseMinutes(String(minutes)) == minutes)
+            let cadence = try payload(.refresh(minutes))
+            precondition(Set(cadence.keys) == ["action", "revision", "refresh"])
+            precondition(cadence["action"] as? String == "refresh" && cadence["revision"] as? String == "rev:x")
+            precondition(cadence["refresh"] as? [String: Int] == ["staleMinutes": minutes])
+        }
+        for invalid in ["", "0", "-1", "+1", "1.5", "1e2", "1441", "30 分钟"] {
+            precondition(ServerSettings.parseMinutes(invalid) == nil)
+        }
+        for minutes in [-1, 0, 1441] { precondition((try? payload(.refresh(minutes))) == nil) }
+        let writes = Repository(store: store, client: Client { request in
+            precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "POST")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            if json["action"] as? String == "refresh" {
+                precondition(json["revision"] as? String == "rev:x" && json["refresh"] as? [String: Int] == ["staleMinutes": 17])
+                return (Data(#"{"revision":"rev:y","sources":[],"geminiEnabled":true,"refresh":{"staleMinutes":17}}"#.utf8), 200)
+            }
+            precondition(Set(json.keys) == ["action", "revision", "enabled"])
+            precondition(json["action"] as? String == "gemini" && json["enabled"] as? Bool == false)
+            precondition(json["revision"] as? String == "rev:y")
+            return (Data(#"{"revision":"rev:z","sources":[],"geminiEnabled":false,"refresh":{"staleMinutes":17}}"#.utf8), 200)
+        })
+        let threshold = try await writes.settings(session: replacement, change: settings.change(.refresh(17)))
+        precondition(threshold.staleMinutes == 17 && threshold.geminiEnabled)
+        let disabled = try await writes.settings(session: replacement, change: threshold.change(.gemini(false)))
+        precondition(disabled.revision == "rev:z" && !disabled.geminiEnabled && disabled.staleMinutes == 17)
+        print("PASS independent refresh and Gemini writes, revision, integer bounds and legacy reads")
         let revoked = Repository(store: store, client: Client { _ in (configuration, 401) })
         do { _ = try await revoked.settings(session: replacement, change: change); preconditionFailure() }
         catch let failure as ServiceError { precondition(failure == .expired && vault.value == nil) }
-        print("PASS full account windows, reset defaults, refresh bounds and expired authorization")
-        let numbers = try ServerSettings.Account.numbers(["7d": " 6,25 ", "5h": "", "custom": "0.1"], limit: 1000)
-        precondition(numbers == ["7d": 6.25, "custom": 0.1])
-        for invalid in ["-1", "0", "100.1", "NaN", "1,2,3", "--"] {
-            precondition((try? ServerSettings.Account.numbers(["7d": invalid], limit: 100)) == nil)
-        }
-        print("PASS account input decimals, automatic values and limits")
+        print("PASS refresh bounds and expired authorization")
     }
 }

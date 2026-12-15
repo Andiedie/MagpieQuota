@@ -8,46 +8,41 @@ struct ServerSettings: Decodable {
         var providers: [Provider]
         let hasKey: Bool
     }
-    struct Account: Decodable, Identifiable, Equatable {
-        let id, sourceId: String
-        let provider: Provider
-        let label, plan: String
-        var enabled: Bool
-        var caps, weights: [String: Double]
 
-        static func numbers(_ input: [String: String], limit: Double) throws -> [String: Double] {
-            var values: [String: Double] = [:]
-            for (period, text) in input {
-                let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: ",", with: ".")
-                if normalized.isEmpty { continue }
-                guard let number = Double(normalized), number > 0, number <= limit else {
-                    throw ServiceError.invalidSettings
-                }
-                values[period] = number
-            }
-            return values
-        }
-    }
-    struct Refresh: Codable, Equatable {
-        var magpieMinutes, geminiMinutes: Int
-        var refreshStale: Bool
-        var staleMinutes: Int
-        var geminiEnabled: Bool
-    }
     let revision: String
     let sources: [Source]
-    let accounts: [Account]
-    let refresh: Refresh
+    let geminiEnabled: Bool
+    let staleMinutes: Int
+    private static let minuteRange = 1...1440
+
+    private enum CodingKeys: String, CodingKey {
+        case revision, sources, refresh, staleMinutes, geminiEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        revision = try values.decode(String.self, forKey: .revision)
+        sources = try values.decode([Source].self, forKey: .sources)
+        let refresh = try values.nestedContainer(keyedBy: CodingKeys.self, forKey: .refresh)
+        staleMinutes = try refresh.decodeIfPresent(Int.self, forKey: .staleMinutes) ?? 30
+        guard Self.minuteRange.contains(staleMinutes) else { throw ServiceError.incompatible }
+        geminiEnabled = try values.decodeIfPresent(Bool.self, forKey: .geminiEnabled)
+            ?? refresh.decode(Bool.self, forKey: .geminiEnabled)
+    }
+
+    static func parseMinutes(_ text: String) -> Int? {
+        guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text),
+              minuteRange.contains(value) else { return nil }
+        return value
+    }
 }
 
 extension ServerSettings {
     enum Action {
         case source(Source, key: String = "", clearKey: Bool = false, test: Bool = false)
         case remove(String)
-        case account(Account)
-        case resetAccount(String)
-        case refresh(Refresh)
+        case refresh(Int)
+        case gemini(Bool)
     }
 
     // Bind an edit to its original revision, including the original gateway address.
@@ -78,22 +73,13 @@ extension ServerSettings {
                 if clearKey { value["clearKey"] = true }
                 fields["action"] = test ? "test" : "source"
                 fields["source"] = value
-            case .account(let account):
-                guard account.caps.values.allSatisfy({ $0 > 0 && $0 <= 100 }),
-                      account.weights.values.allSatisfy({ $0 > 0 && $0 <= 1000 }) else {
-                    throw ServiceError.invalidSettings
-                }
-                fields["action"] = "account"
-                fields["account"] = ["id": account.id, "enabled": account.enabled,
-                                     "caps": account.caps, "weights": account.weights] as [String: Any]
-            case .resetAccount(let id):
-                fields["action"] = "resetAccount"
-                fields["id"] = id
-            case .refresh(let refresh):
-                guard [refresh.magpieMinutes, refresh.geminiMinutes, refresh.staleMinutes]
-                    .allSatisfy({ (1...1440).contains($0) }) else { throw ServiceError.invalidSettings }
+            case .refresh(let minutes):
+                guard ServerSettings.minuteRange.contains(minutes) else { throw ServiceError.invalidSettings }
                 fields["action"] = "refresh"
-                fields["refresh"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(refresh))
+                fields["refresh"] = ["staleMinutes": minutes]
+            case .gemini(let enabled):
+                fields["action"] = "gemini"
+                fields["enabled"] = enabled
             case .remove(let id):
                 guard id != "local", original.sources.contains(where: { $0.id == id }) else {
                     throw ServiceError.invalidSettings

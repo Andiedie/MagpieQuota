@@ -17,20 +17,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
 
 public final class MainActivity extends Screen {
     private static final String[] TABS = {"概览", "重置", "设置"};
     private static final long DAY = 86_400_000L;
+    private static final long SYNC_INTERVAL = 10 * 60_000L;
     private int tab, restoreY;
     private String pool = "";
     private boolean left, fable, needsDetails;
     private long lastSync;
     private int section;
-    private String provider = "claude";
     SettingsPanel panel;
     private final Set<String> expanded = new HashSet<>();
     private final Handler clock = new Handler(Looper.getMainLooper());
@@ -38,7 +36,7 @@ public final class MainActivity extends Screen {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (Sync.state != null && Sync.state.session != null && tab != 2) {
-                if (android.os.SystemClock.elapsedRealtime() - lastSync >= Prefs.interval(MainActivity.this) * 60_000L) refresh();
+                if (android.os.SystemClock.elapsedRealtime() - lastSync >= SYNC_INTERVAL) refresh();
                 else render(true);
             }
             clock.postDelayed(this, 60_000);
@@ -56,7 +54,6 @@ public final class MainActivity extends Screen {
             tab = b.getInt("tab");
             fable = b.getBoolean("fable");
             section = b.getInt("section");
-            provider = b.getString("provider", "claude");
             pool = b.getString("pool", "");
             restoreY = b.getInt("y");
             expanded.addAll(b.getStringArrayList("expanded"));
@@ -71,7 +68,6 @@ public final class MainActivity extends Screen {
         b.putInt("tab", tab);
         b.putBoolean("fable", fable);
         b.putInt("section", panel == null ? section : panel.section);
-        b.putString("provider", panel == null ? provider : panel.provider);
         b.putString("pool", pool);
         b.putInt("y", scroll == null ? 0 : scroll.getScrollY());
         b.putStringArrayList("expanded", new ArrayList<>(expanded));
@@ -159,7 +155,7 @@ public final class MainActivity extends Screen {
         left = Prefs.left(this);
         extra(s);
         if (tab == 2) {
-            panel = new SettingsPanel(this, s.session, section, provider);
+            panel = new SettingsPanel(this, s.session, section);
             panel.start();
         } else {
             toolbar();
@@ -262,10 +258,11 @@ public final class MainActivity extends Screen {
         for (Quota.Pool p : s.summary.pools) {
             Store.Detail d = s.detail(p.id, System.currentTimeMillis());
             LinearLayout group = box(body, false);
-            pad(group, 0, 12);
+            group.setClipChildren(false);
+            pad(group, 0, 6);
             LinearLayout main = box(group, false);
             meter(main, p, p.id, p.label, d, true);
-            main.setOnClickListener(v -> go(0, p.id));
+            rowAction(main, 6, () -> go(0, p.id));
             if (d != null) {
                 if (p.id.equals("claude")) secondary(group, d);
                 if (p.id.equals("codex") && d.wallet != null) wallet(group, d.wallet, true);
@@ -284,7 +281,7 @@ public final class MainActivity extends Screen {
         String count = Prefs.counts(this) && d != null && d.accounts != null && link
                 ? d.accounts.size() + " 个账号" : "";
         stretch(text(top, count, 13, MUTED));
-        strong(top, p.amount(left), 26, TEXT);
+        reading(top, p, 26);
         track(parent, p.usedPct, p.expectedUsedPct, null, 17);
         gap(parent, 4);
         LinearLayout meta = box(parent, true);
@@ -300,6 +297,11 @@ public final class MainActivity extends Screen {
                     state.equals("估算") ? MUTED : RED);
         }
     }
+    private void reading(LinearLayout row, Quota.Pool p, int size) {
+        text(row, Prefs.mode(left), 12, MUTED);
+        gap(row, 5);
+        strong(row, p.amount(left), size, TEXT);
+    }
     private void pace(LinearLayout row, Quota.Pool p) {
         int color = p.paceUsedPp == null || Quota.rounded(p.paceUsedPp) == 0 ? MUTED : p.paceUsedPp > 0 ? RED : GREEN;
         TextView t = strong(row, Quota.pace(p.paceUsedPp, left), 14, color);
@@ -312,19 +314,22 @@ public final class MainActivity extends Screen {
     }
     private void secondary(LinearLayout parent, Store.Detail d) {
         if (d.fable == null && d.usableFablePct == null) return;
-        LinearLayout line = box(parent, true);
-        line.setMinimumHeight(dp(48));
-        text(line, "Fable", 14, TEXT);
-        gap(line, 8);
-        if (d.fable != null) {
-            track(line, d.fable.usedPct, d.fable.expectedUsedPct, null, 11);
-            gap(line, 9);
-            pace(line, d.fable);
-            gap(line, 9);
-            strong(line, d.fable.amount(left), 15, TEXT);
-        } else stretch(newSpace(line));
-        pad(text(line, d.usable(), 13, MUTED), 6, 0);
-        line.setOnClickListener(v -> open(0, "claude", true, false));
+        LinearLayout section = box(parent, false);
+        rowAction(section, 6, () -> open(0, "claude", true, false));
+        LinearLayout top = box(section, true);
+        strong(top, "Fable", 15, TEXT);
+        pad(text(top, "›", 16, MUTED), 9, 0);
+        stretch(text(top, d.usable(), 13, MUTED));
+        if (d.fable == null) return;
+        reading(top, d.fable, 18);
+        track(section, d.fable.usedPct, d.fable.expectedUsedPct, null, 12);
+        LinearLayout meta = box(section, true);
+        pace(meta, d.fable);
+        if (d.fable.nextResetAt != null) {
+            TextView reset = text(meta, d.fable.reset(left, System.currentTimeMillis()), 13, MUTED);
+            stretch(reset);
+            reset.setGravity(Gravity.END);
+        }
     }
     private View newSpace(LinearLayout parent) {
         View space = new View(this);
@@ -346,17 +351,7 @@ public final class MainActivity extends Screen {
         String path = "pools/" + pool;
         if (d != null && d.wallet != null) wallet(body, d.wallet, false);
         else if (pool.equals("codex") && !s.session.has("wallet")) note(body, "未授权钱包");
-        LinearLayout title = box(body, true);
-        stretch(strong(title, fable ? "Fable 周额度" : "账号用量", 17, TEXT));
-        button(title, "管理账号", () -> {
-            provider = pool;
-            section = 1;
-            pool = "";
-            tab = 2;
-            fable = false;
-            expanded.clear();
-            render(false);
-        });
+        heading(fable ? "Fable 周额度" : "账号用量");
         if (!s.permits(path) || s.denied.contains(path)) note(body, "当前设备未获明细权限");
         else if (d == null) note(body, Sync.busy() ? "正在获取明细…" : "明细不可用，请同步重试");
         else {
@@ -387,18 +382,23 @@ public final class MainActivity extends Screen {
         String key = "a" + index;
         boolean open = expanded.contains(key);
         rule(body);
-        LinearLayout row = box(body, true);
-        pad(row, 0, 8);
-        LinearLayout name = box(row, false);
-        stretch(name);
-        strong(name, a.label == null ? "账号" : a.label, 15, TEXT);
-        String plan = a.plan == null ? "" : a.plan;
-        if (w != null && w.weight != null) plan += " · " + java.math.BigDecimal.valueOf(w.weight).stripTrailingZeros().toPlainString() + "×";
-        if (!plan.isEmpty()) note(name, plan);
+        LinearLayout account = box(body, false);
+        rowAction(account, 8, () -> toggle(key));
+        TextView name = strong(account, a.label, 15, TEXT);
+        name.setSaveEnabled(false);
+        name.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        if (android.os.Build.VERSION.SDK_INT >= 30) name.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
+        String plan = a.plan == null ? "" : a.plan.trim();
+        if (w != null && w.weight != null) {
+            String weight = java.math.BigDecimal.valueOf(w.weight).stripTrailingZeros().toPlainString() + "×";
+            plan = plan.isEmpty() ? weight : plan + " · " + weight;
+        }
+        if (!plan.isEmpty()) note(account, plan);
+        LinearLayout row = box(account, true);
         if (w != null) track(row, w.rawUsedPct, w.rawExpected(), w.capPct, 13);
+        else stretch(newSpace(row));
         pad(strong(row, w == null ? "—" : windowAmount(w), 15, TEXT), 9, 0);
         text(row, open ? "⌄" : "›", 17, MUTED);
-        row.setOnClickListener(v -> toggle(key));
         if (!open) return;
         if (a.observedAt != null) note(body, Quota.when(a.observedAt) + " 实测");
         if (a.windows.isEmpty()) note(body, "暂无窗口");
@@ -449,20 +449,18 @@ public final class MainActivity extends Screen {
         if (s.failed.contains("forecast")) note(body, "重置日历同步失败 · 上次同步 " + Quota.when(s.forecastTime));
         if (s.forecast == null) { note(body, Sync.busy() ? "正在同步…" : "暂时没有预测"); return; }
         long now = System.currentTimeMillis();
-        Map<String, Double> before = new HashMap<>();
-        if (s.summary != null) for (Quota.Pool p : s.summary.pools) before.put(p.id, p.usedPct);
         int shown = 0;
         for (Store.Event e : s.forecast.events) {
             long time = Quota.time(e.at);
             if (time < now || time > now + 7 * DAY || (!pool.isEmpty() && !pool.equals(e.id))) continue;
             LinearLayout line = box(body, true);
-            line.setMinimumHeight(dp(48));
-            stretch(text(line, Quota.date(time), narrow() ? 12 : 14, MUTED));
-            logo(line, e.id, 16);
-            stretch(text(line, Quota.label(e.id), narrow() ? 12 : 14, TEXT));
-            Double old = before.put(e.id, e.afterUsedPct);
-            text(line, Quota.change(old, e.afterUsedPct, left), narrow() ? 13 : 15, TEXT);
-            line.setOnClickListener(v -> go(0, e.id));
+            rowAction(line, 6, () -> go(0, e.id));
+            logo(line, e.id, 20);
+            LinearLayout event = box(line, false);
+            stretch(event);
+            strong(event, Quota.label(e.id), 15, TEXT);
+            text(event, Quota.date(time, now), 13, MUTED);
+            strong(line, Quota.recovery(e.recoveryPp, left), 17, TEXT);
             if (++shown == 3 && preview) break;
         }
         if (shown == 0) note(body, "此期间没有重置事件");

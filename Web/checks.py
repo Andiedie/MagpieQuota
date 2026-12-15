@@ -10,9 +10,11 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -62,22 +64,28 @@ class Site(Handler, SimpleHTTPRequestHandler):
         return SimpleHTTPRequestHandler.do_GET(self)
 
 
+LONG_EMAIL = "project-infrastructure-and-release-coordination+quota@example.org"
+
+
 def sample():
     now = int(time.time())
+    tomorrow = datetime.fromtimestamp(now, ZoneInfo("Asia/Shanghai")) + timedelta(days=1)
     data = {}
     for name, values in [
         ("claude", [72, 45, 28, 81, 32, 60, 51]),
-        ("codex", [35, 61]),
+        ("codex", [31, 90]),
         ("gemini", [22]),
     ]:
         items = []
         for i, value in enumerate(values):
             day = 86400
-            reset = now + [9000, 70000, 150000, 193000, 302000, 422000, 506000][i]
+            reset = now + [9000, 70000, 150000, 268000, 302000, 422000, 506000][i]
             if name == "gemini":
                 reset += 2 * day
             if name == "codex":
                 reset += day
+                if i == 0:
+                    reset = int(tomorrow.replace(hour=1, minute=0, second=0).timestamp())
             plan = {
                 "claude": ["max", "team-premium", "pro"][i % 3],
                 "codex": "pro-200",
@@ -94,7 +102,7 @@ def sample():
                 "5h": dict(week, used=(value * 3) % 83, cap=100, reset=now + 4600 + i * 1400),
             }
             if plan == "max":
-                windows["fable/7d"] = dict(week, weight=2.5, used=value // 2)
+                windows["fable/7d"] = dict(week, weight=2.5, used=[22, 32, 24][i // 3])
             items.append(
                 {
                     "id": f"{name}-{i + 1:012x}",
@@ -107,6 +115,10 @@ def sample():
                     "expiries": [now + day * (2 + i), None],
                 }
             )
+            if i != 2:
+                items[-1]["email"] = (
+                    LONG_EMAIL if name == "claude" and i == 1 else f"{name}.team{i + 1}@example.org"
+                )
         data[name] = {"checked": now - 60, "accounts": items}
     return data
 
@@ -200,86 +212,62 @@ def check_sources(page, store, engine, out):
     assert len(store.config()["sources"]) == 1
 
 
-def check_accounts(page, store, engine, out):
-    page.locator('[data-tab="accounts"]').click()
-    expect(page.locator("#editor")).to_contain_text("计入额度")
-    page.get_by_label("当前账号").select_option(index=1)
-    expect(page.locator("#editor")).to_contain_text("Team Premium")
-    page.get_by_label("当前账号").select_option(index=0)
-    expect(page.get_by_label("Fable 周倍率")).to_have_value("2.5")
-    cap = page.get_by_label("7 天上限")
-    cap.fill("101")
-    page.get_by_role("button", name="保存", exact=True).click()
-    expect(page.locator("#settings-message")).to_contain_text("100")
-    cap.fill("75.5")
-    expect(page.locator("#settings-message")).to_be_empty()
-    page.get_by_label("Fable 周倍率").fill("3.75")
-    page.get_by_label("计入额度").uncheck()
-    if out:
-        capture(page, out / f"{engine}-accounts.png")
-    with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
-        page.get_by_role("button", name="保存", exact=True).click()
-    response = reply.value
-    assert response.status == 200
-    sent = response.request.post_data_json
-    assert sent["deviceId"] == store.devices()[0]["id"]
-    assert sent["account"]["caps"] == {"7d": 75.5, "5h": 100, "fable/7d": 80}
-    assert sent["account"]["weights"] == {"7d": 5, "5h": 5, "fable/7d": 3.75}
-    expect(page.locator("#settings-message")).to_contain_text("已保存")
-    assert len(store.readings()["claude"]["accounts"]) == 6
-    expect(page.get_by_label("计入额度")).not_to_be_checked()
-    page.get_by_role("button", name="恢复默认").click()
-    page.get_by_role("button", name="确认恢复").click()
-    expect(cap).to_have_value("80")
-    assert len(store.readings()["claude"]["accounts"]) == 7
-    page.get_by_role("button", name="Gemini", exact=True).click()
-    expect(page.get_by_label("当前账号").locator("option")).to_have_count(1)
-
-
 def check_refresh(page, store, engine, out):
-    page.locator('[data-tab="refresh"]').click()
-    assert "Magpie 缓存" in page.locator("#editor").inner_text()
-    save_button = page.get_by_role("button", name="保存", exact=True)
     status = page.locator("#settings-message")
-    interval = page.get_by_label("Magpie 缓存")
-    interval.fill("0")
-    save_button.click()
-    expect(status).to_contain_text("1440")
-    interval.fill("7")
+
+    def save_change(control, **fields):
+        revision = store.config()["revision"]
+        with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
+            control.click()
+        response = reply.value
+        assert response.status == 200
+        assert response.request.post_data_json == {
+            "deviceId": store.devices()[0]["id"],
+            "revision": revision,
+            **fields,
+        }
+        expect(status).to_contain_text("已保存")
+        assert response.json() == preferences.public(store.config())
+        assert "accounts" not in response.json()
+
+    page.get_by_role("button", name="自动刷新").click()
+    expect(page.locator("#editor input, #editor select")).to_have_count(1)
+    expect(page.locator("#editor label")).to_have_text("账号状态超过 分钟时刷新")
+    minutes = page.get_by_role("spinbutton", name="账号状态超过", exact=False)
+    expect(minutes).to_have_value("30")
+    if out:
+        capture(page, out / f"{engine}-refresh.png")
+    save_button = page.get_by_role("button", name="保存", exact=True)
+    for value in ["", "0", "1.5", "1441"]:
+        minutes.fill(value)
+        save_button.click()
+        expect(status).to_contain_text("1440")
+    assert store.config()["refresh"] == {"staleMinutes": 30}
+    minutes.fill("7")
     # Another manager saves first. A stale submission must reload the new revision.
     config = store.config()
     config["revision"] = "other-manager"
-    config["refresh"]["magpieMinutes"] = 13
+    config["refresh"]["staleMinutes"] = 13
     save(store.settings, config)
-    save_button.click()
+    with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
+        save_button.click()
+    assert reply.value.status == 409
     expect(status).to_contain_text("重新加载")
-    expect(interval).to_have_value("13")
+    expect(minutes).to_have_value("13")
     expect(page.locator("#tools")).to_be_hidden()
-    interval.fill("7")
-    page.get_by_label("Gemini CLI").fill("19")
-    page.get_by_label("读数过旧时主动刷新").check()
-    page.get_by_label("读数超过").fill("1440")
-    expect(status).to_be_empty()
-    if out:
-        capture(page, out / f"{engine}-refresh.png")
-    save_button.click()
-    expect(status).to_contain_text("已保存")
-    expected = {
-        "magpieMinutes": 7,
-        "geminiMinutes": 19,
-        "refreshStale": True,
-        "staleMinutes": 1440,
-        "geminiEnabled": True,
-    }
-    assert store.config()["refresh"] == expected
+    for value in [1, 1440]:
+        minutes.fill(str(value))
+        expect(status).to_be_empty()
+        save_change(save_button, action="refresh", refresh={"staleMinutes": value})
+        assert store.config()["refresh"] == {"staleMinutes": value}
     page.locator('[data-tab="sources"]').click()
     gemini = page.get_by_role("switch", name="Gemini CLI")
-    gemini.click()
-    expect(gemini).not_to_be_checked()
-    assert store.config()["refresh"] == dict(expected, geminiEnabled=False)
-    gemini.click()
     expect(gemini).to_be_checked()
-    assert store.config()["refresh"] == expected
+    for enabled in [False, True]:
+        save_change(gemini, action="gemini", enabled=enabled)
+        expect(gemini).to_be_checked(checked=enabled)
+        assert store.config()["geminiEnabled"] is enabled
+        assert store.config()["refresh"] == {"staleMinutes": 1440}
 
 
 def check_logout(page, store):
@@ -289,6 +277,7 @@ def check_logout(page, store):
     assert reply.value.status == 200 and reply.value.json().get("disconnected") is True
     assert not store.devices()
     expect(page.locator("#pair")).to_be_visible()
+    assert "@example.org" not in page.content()
     assert (
         page.evaluate("""async () => (await fetch('/web/data', {
         headers: {'X-QuotaPace':'web'}, cache:'no-store'
@@ -316,6 +305,81 @@ def check_overlap(page, store):
         store.release.set()
 
 
+def check_hover(page, selector):
+    for item in [page.locator(selector).first, page.locator(selector).last]:
+        item.hover()
+        assert item.evaluate("""node => {
+            const s = getComputedStyle(node);
+            return parseFloat(s.paddingLeft) >= 12 && parseFloat(s.paddingRight) >= 12
+                && parseFloat(s.paddingTop) >= 8 && parseFloat(s.paddingBottom) >= 8
+                && parseFloat(s.borderRadius) >= 9;
+        }"""), selector
+        expect(item).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+
+
+def check_owners(page):
+    owners = page.locator(".entry .owner")
+    expect(owners.nth(0)).to_have_text("claude.team1@example.org")
+    expect(owners.nth(1)).to_have_text(LONG_EMAIL)
+    expect(owners.nth(2)).to_have_text("账号 0003")
+    assert "@example.org" not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
+    size = page.viewport_size
+    long_entry = page.locator(".entry").nth(1)
+    for width in [320, 390, 801, 1024, 1180, 1360]:
+        page.set_viewport_size(dict(size, width=width))
+        assert long_entry.evaluate("""node => {
+            const {left, right} = node.getBoundingClientRect();
+            const owner = node.querySelector('.owner');
+            const tier = node.querySelector('.tier');
+            return right > left && left >= 0 && right <= innerWidth && [owner,tier].every(cell =>
+                cell.scrollWidth <= cell.clientWidth + 1 && cell.scrollHeight <= cell.clientHeight + 1
+            ) && owner.getBoundingClientRect().width >= node.clientWidth * 0.34;
+        }"""), width
+    page.set_viewport_size(size)
+
+
+def recovery(item, mode):
+    sign = "-" if mode == "已用" else "+"
+    return f"{sign}{int(item['recoveryPp'] + 0.5)}%"
+
+
+def check_quota(card, data, mode):
+    used = data["usedPct"]
+    shown = used if mode == "已用" else 100 - used
+    assert card.locator(".quota").all_text_contents() == [f"{mode} {int(shown + 0.5)}%"]
+    assert card.evaluate("""card => {
+        const label = card.querySelector('.quota small');
+        const amount = card.querySelector('.pct');
+        const pace = card.querySelector('.pace');
+        return parseFloat(getComputedStyle(label).fontSize) < parseFloat(getComputedStyle(amount).fontSize)
+            && label.getBoundingClientRect().right <= amount.getBoundingClientRect().left
+            && amount.getBoundingClientRect().bottom <= pace.getBoundingClientRect().top;
+    }""")
+    expect(card.locator(".upcoming")).to_have_text(
+        card.locator("time").last.text_content() + " 重置 " + recovery(data, mode)
+    )
+
+
+def check_forecast(page, source, mode):
+    expect(page.locator("#forecast")).to_be_visible()
+    expect(page.locator("#forecast :is(svg,canvas,table,.track)")).to_have_count(0)
+    events = source["forecast"]["events"]
+    assert len(events) == 10
+    assert [e["at"] for e in events] == sorted(e["at"] for e in events)
+    labels = {p["id"]: p["label"] for p in source["summary"]["pools"]}
+    for selector, expected in [("#recent", events[:3]), ("#forecast", events)]:
+        rows = page.locator(f"{selector} li")
+        expect(rows).to_have_count(len(expected))
+        for i, event in enumerate(expected):
+            row = rows.nth(i)
+            stamp = row.locator("time")
+            expect(stamp).to_have_attribute("datetime", event["at"])
+            assert stamp.get_attribute("title")
+            assert stamp.text_content()
+            label = labels[event["id"]]
+            assert row.text_content() == stamp.text_content() + label + recovery(event, mode)
+
+
 def check_measurements(page, store):
     data = sample()
     del data["claude"]["accounts"][0]["windows"]["7d"]
@@ -329,7 +393,7 @@ def check_measurements(page, store):
     expect(page.locator('.pool[data-provider="gemini"]')).to_contain_text("需登录")
     page.locator('.pool[data-provider="claude"]').click()
     expect(page.locator(".entry summary .amount").first).to_have_text("—")
-    expect(page.locator("#trend circle")).to_have_count(0)
+    expect(page.locator(".entry summary .track").first).to_have_attribute("aria-label", "原始已用 —")
     page.locator(".entry summary").first.click()
     expect(page.locator(".entry").first).to_contain_text("暂无周额度读数")
     save(store.snapshot, sample())
@@ -401,8 +465,29 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#recent .event")).to_have_count(3)
         expect(page.locator("#pools .logo")).to_have_count(3)
         expect(page.locator(".pool .read").first).to_contain_text("实测")
+        assert "刚刚" in page.locator("#last-sync").text_content()
+        observed = source["summary"]["pools"][0]["observedAt"]
+        age = time.time() - datetime.fromisoformat(observed.replace("Z", "+00:00")).timestamp()
+        assert f"{int(age // 60)} 分钟前" in page.locator(".pool .read").first.text_content()
+        assert page.locator("#pools time").evaluate_all(r"""times => times.length >= 7 && times.every(
+            t => t.dateTime && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t.title))""")
         expect(page.locator(".pool .count").first).to_have_text("7 个账号")
         assert not any(text in page.content() for text in ["怎么看配速", "已计入通用周额度"])
+        for i, pool in enumerate(source["summary"]["pools"]):
+            check_quota(page.locator(".pool").nth(i), pool, "已用")
+        fable = source["details"]["claude"]["fable"]
+        check_quota(page.locator("#fable"), fable, "已用")
+        codex = page.locator('.pool[data-provider="codex"]')
+        expect(codex.locator(".quota")).to_have_text("已用 67%")
+        expect(codex.locator(".upcoming")).to_have_text("明天 1:00 重置 -17%")
+        gemini = page.locator('.pool[data-provider="gemini"] .upcoming time')
+        assert gemini.text_content().startswith(("后天 ", "3 天后 ")), gemini.text_content()
+        expect(page.locator("#fable .quota")).to_have_text("已用 28%")
+        expect(page.locator("#fable .pace")).to_have_text("-26%")
+        if not phone:
+            for selector in [".pool", "#fable", ".entry summary", "#recent .event"]:
+                check_hover(page, selector)
+            page.mouse.move(0, 0)
         if out:
             capture(page, out / f"{engine.name}-board.png")
             if phone:
@@ -422,23 +507,14 @@ def check(engine, url, store, out, cert, secret):
             overview = page.locator("#pools").bounding_box()
             detail = page.locator("#accounts").bounding_box()
             assert overview["x"] + overview["width"] <= detail["x"]
+            page.locator('.pool[data-provider="claude"]').click()
         check_brand(page)
         expect(page.locator(".entry")).to_have_count(7)
+        check_owners(page)
+        expect(page.locator("#accounts button, #accounts input, #accounts select")).to_have_count(0)
+        expect(page.locator(".entry .tier").nth(1)).to_have_text("Team Premium · 6.25×")
         expect(page.locator(".entry").first.locator(".amount").first).to_have_text("90%")
-        expect(page.locator("#trend circle")).to_have_count(7)
-        expect(page.locator("#trend")).to_contain_text("七天重置预测")
-        points = page.locator("#trend circle").evaluate_all(
-            "nodes => nodes.map(n => +n.getAttribute('cy'))"
-        )
-        events = [event for event in source["forecast"]["events"] if event["id"] == "claude"]
-        assert all(
-            abs(y - (80 - event["afterUsedPct"] * 0.68)) < 1e-5 for y, event in zip(points, events)
-        )
-        if phone:
-            labels = page.locator(".axis span").evaluate_all(
-                "nodes => nodes.map(n => n.offsetLeft + n.offsetWidth / 2)"
-            )
-            assert abs((labels[2] - labels[0]) / (labels[7] - labels[0]) - 2 / 7) < 0.015, labels
+        expect(page.locator("#accounts svg, #accounts canvas, #trend, .axis")).to_have_count(0)
         page.locator(".entry summary").first.click()
         if out:
             capture(page, out / f"{engine.name}-detail.png")
@@ -452,24 +528,34 @@ def check(engine, url, store, out, cert, secret):
                 .get_attribute("data-at")
             )
             assert abs(raw - window["capPct"] * window["expectedUsedPct"] / 100) < 0.00001
-        page.locator("#trend button").click()
-        expect(page.locator("#forecast .event")).to_have_count(10)
+        page.locator("#calendar" if phone else "#more").click()
         check_brand(page)
-        for i, event in enumerate(source["forecast"]["events"]):
-            after_text = page.locator("#forecast .event strong").nth(i).inner_text()
-            assert after_text == str(int(event["afterUsedPct"] + 0.5)) + "%", (event, after_text)
+        check_forecast(page, source, "已用")
+        if not phone:
+            check_hover(page, "#forecast .event")
+        if out:
+            capture(page, out / f"{engine.name}-forecast.png")
+        page.locator('#panels [data-mode="left"]').click()
+        check_forecast(page, source, "剩余")
+        page.locator('#panels [data-mode="used"]').click()
         if phone:
             page.locator("#home").click()
-        fable = source["details"]["claude"]["fable"]
-        expect(page.locator("#fable strong")).to_have_text(f"{int(fable['usedPct'] + 0.5)}%")
         page.locator("#fable").click()
         usable = source["details"]["claude"]["usableFablePct"]
         expect(page.locator("#accounts")).to_contain_text(f"可用 {int(usable + 0.5)}%")
         expect(page.locator(".entry")).to_have_count(3)
+        check_quota(page.locator("#accounts .submeter"), fable, "已用")
+        if out:
+            capture(page, out / f"{engine.name}-fable.png")
         if phone:
             page.locator("#back").click()
         before = page.locator(".pool .pct").first.inner_text()
         page.locator('#panels [data-mode="left"]').click()
+        for i, pool in enumerate(source["summary"]["pools"]):
+            check_quota(page.locator(".pool").nth(i), pool, "剩余")
+        check_quota(page.locator("#fable"), fable, "剩余")
+        expect(codex.locator(".quota")).to_have_text("剩余 33%")
+        expect(codex.locator(".upcoming")).to_have_text("明天 1:00 重置 +17%")
         after = page.locator(".pool .pct").first.inner_text()
         assert float(before.rstrip("%")) + float(after.rstrip("%")) == 100
         page.locator('.pool[data-provider="codex"]').click()
@@ -484,16 +570,18 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#mobile-settings")).to_have_attribute("aria-pressed", "true")
         expect(page.locator("#shared")).to_contain_text("本机 Magpie")
         expect(page.locator("#shared")).to_contain_text("Gemini CLI")
+        expect(page.locator("[data-tab]")).to_have_text(["来源", "自动刷新", "本机显示"])
+        expect(page.locator("#options")).not_to_contain_text("邮箱")
+        expect(page.locator(".source-row button.chip")).to_have_count(0)
         if out:
             capture(page, out / f"{engine.name}-settings.png")
         check_sources(page, store, engine.name, out)
-        check_accounts(page, store, engine.name, out)
         check_refresh(page, store, engine.name, out)
         page.locator('[data-tab="device"]').click()
         expect(page.locator('#options [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         page.locator('[data-theme="dark"]').click()
         page.get_by_label("显示账号数").uncheck()
-        page.get_by_label("同步间隔").select_option("30")
+        expect(page.locator("#device select, #device input[type=number]")).to_have_count(0)
         page.locator("#done").click()
         expect(page.locator('#navigation [aria-pressed="true"]')).to_have_count(1)
         expect(page.locator("#home")).to_have_attribute("aria-pressed", "true")
@@ -504,7 +592,19 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("html")).to_have_class("dark")
         expect(page.locator('#panels [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator(".pool .count")).to_have_count(0)
-        assert page.evaluate("localStorage.getItem('qp.syncTime')") == "30"
+        if out:
+            page.mouse.move(0, 0)
+            capture(page, out / f"{engine.name}-dark-board.png")
+            page.locator("#calendar" if phone else "#more").click()
+            capture(page, out / f"{engine.name}-dark-forecast.png")
+            if phone:
+                page.locator("#home").click()
+            page.locator("#fable").click()
+            capture(page, out / f"{engine.name}-dark-fable.png")
+            if phone:
+                page.locator("#back").click()
+        prefs = set(page.evaluate("Object.keys(localStorage)"))
+        assert prefs <= {"qp.theme", "qp.mode", "qp.showCount"}
         page.locator('.pool[data-provider="gemini"]').click()
         expect(page.locator(".entry")).to_have_count(1)
         expect(page.locator("#accounts .logo")).to_have_attribute("src", "/gemini.png")
@@ -549,6 +649,7 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#board")).to_be_visible()
         expect(page.locator("#accounts")).to_be_hidden()
         expect(page.locator(".entry")).to_have_count(0)
+        assert "@example.org" not in page.content()
         if phone:
             page.locator("#calendar").click()
         expect(page.locator("#forecast .event")).to_have_count(10)
@@ -561,7 +662,7 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#shared")).to_contain_text("只读")
         expect(page.locator("#shared input")).to_have_count(0)
         page.locator('[data-tab="device"]').click()
-        expect(page.get_by_label("同步间隔")).to_have_value("30")
+        expect(page.get_by_label("同步间隔")).to_have_count(0)
         page.locator("#done").click()
         store.revoke(store.devices()[0]["id"])
         page.locator("#refresh").click()
@@ -572,24 +673,26 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-4"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-5"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )
-            assert "/settings.js" in cached and "/settings.css" in cached
-            assert "/" in cached and all(not item.startswith(("/web/", "/v1/")) for item in cached), (
-                cached
-            )
+            assert set(cached) == {
+                "/" if f.name == "index.html" else "/" + f.name
+                for f in (ROOT / "public").iterdir()
+                if not f.name.startswith(".") and f.name != "sw.js"
+            }
             context.set_offline(True)
             page.reload(wait_until="domcontentloaded")
             expect(page.locator("#pair-error")).to_contain_text("无法连接")
             expect(page.locator(".pool")).to_have_count(0)
+            assert "@example.org" not in page.content()
             print("offline shell only, no cached quota responses")
             context.set_offline(False)
         assert not errors, errors
         print(
             engine.name,
-            "branding, login, split view, Fable, forecast, wallet, settings, conflicts, "
+            "branding, login, split view, emails, Fable, signed resets, wallet, refresh, conflicts, "
             "preferences, read-only, CSP, responsive widths and logout passed",
         )
     finally:

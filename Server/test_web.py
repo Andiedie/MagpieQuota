@@ -67,14 +67,12 @@ class WebTest(unittest.TestCase):
             "action": "refresh",
             "deviceId": info["deviceId"],
             "revision": initial["revision"],
-            "refresh": dict(initial["refresh"], magpieMinutes=17, refreshStale=True),
+            "refresh": {"staleMinutes": 17},
         }
         self.request("/web/settings", body, 403, "https://elsewhere.example")
         self.request("/web/settings", dict(body, deviceId="another"), 409)
         for bad in [0, True, 1441, "30", 1.5]:
-            self.request(
-                "/web/settings", dict(body, refresh=dict(body["refresh"], magpieMinutes=bad)), 400
-            )
+            self.request("/web/settings", dict(body, refresh={"staleMinutes": bad}), 400)
         result = self.request("/web/settings", body)[0]
         self.assertNotEqual(result["revision"], initial["revision"])
         self.assertEqual(result["refresh"], body["refresh"])
@@ -144,7 +142,18 @@ class WebTest(unittest.TestCase):
         for flag in ("HttpOnly", "Secure", "SameSite=Strict"):
             self.assertIn(flag, cookie)
         self.cookie = cookie.split(";", 1)[0]
+        mail = "test+web@example.org"
+        save(
+            self.store.snapshot,
+            {
+                "codex": {
+                    "accounts": [{"id": "codex-AA00", "plan": "pro", "windows": {}, "email": mail}]
+                }
+            },
+        )
         data, _ = self.request("/web/data")
+        self.assertEqual(data["details"]["codex"]["accounts"][0].get("email"), mail)
+        self.assertNotIn(mail, json.dumps(data["summary"]))
         self.assertIn("wallet", first["scopes"])
         self.assertEqual(len(data["details"]), 3)
         self.request("/web/logout", {"deviceId": first["deviceId"]})

@@ -78,7 +78,14 @@ enum Endpoint {
 struct Details: Decodable {
     struct Account: Decodable {
         let label, plan: String
+        let email: String?
         let windows: [Window]
+
+        var displayName: String {
+            guard let address = email?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !address.isEmpty else { return label }
+            return address
+        }
     }
     struct Window: Decodable {
         let period: String
@@ -108,7 +115,7 @@ struct Details: Decodable {
     let accounts: [Account]
     let wallet: Wallet?
     struct Fable: Decodable {
-        let usedPct, expectedUsedPct, paceUsedPp, afterUsedPct: Double?
+        let usedPct, expectedUsedPct, paceUsedPp, recoveryPp: Double?
         let nextResetAt: Date?
     }
     let fable: Fable?

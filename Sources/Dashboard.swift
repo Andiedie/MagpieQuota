@@ -109,7 +109,8 @@ import AppKit
         checkClock()
     }
     private func scheduleSync() {
-        nextSync = prefs.minutes > 0 && !prefs.selected.isEmpty ? Date() + Double(prefs.minutes) * 60 : nil
+        // Snapshot polling is internal. Gateway requests a measurement only when its age exceeds the threshold.
+        nextSync = prefs.selected.isEmpty ? nil : Date() + 60
     }
     private func schedule() {
         timer?.invalidate()
@@ -384,9 +385,6 @@ import AppKit
             change.perspective = mode
             configure(change)
         case .refresh(let scope): request(scope)
-        case .manage(let provider):
-            settings()
-            editor?.showAccounts(provider)
         case .settings: settings()
         case .quit: quit()
         }
@@ -455,9 +453,9 @@ import AppKit
         }
         if changedSources || changedSelection { expanded.removeAll() }
         prefs = new
-        if prev.minutes != new.minutes || changedSelection { scheduleSync() }
+        if changedSelection { scheduleSync() }
         // Stop pending upstream work when the new policy is more restrictive. Keep queued manual actions.
-        let restricted = new.minutes == 0 || (prev.active && (!new.active || new.staleMinutes > prev.staleMinutes))
+        let restricted = new.staleMinutes > prev.staleMinutes
         if changedSources || changedSelection || (working == .sync && restricted) {
             revision += 1
             worker?.cancel()
@@ -498,10 +496,6 @@ import AppKit
     private func drain() {
         guard working == nil, !stopped, !sleeping, let scope = pending.take() else {
             schedule()
-            return
-        }
-        if scope == .sync && prefs.minutes == 0 {
-            drain()
             return
         }
         working = scope

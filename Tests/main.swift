@@ -20,7 +20,11 @@ let b = Window(id: "b", weight: 1, cap: 100, used: 20, reset: now + 42 * h)
 let weighted = Pool([a, b], now: now)
 check(percent(weighted.remaining) == "48%" && weighted.pace == "+3%", "weighted capacity and independent times")
 check(weighted.events.map { percent($0.gain) } == ["4%", "48%"], "recoveries in time order")
-check(weighted.events.map { percent($0.after) } == ["52%", "100%"], "cumulative without additional use")
+var unmeasured = a
+unmeasured.used = nil
+let partialPool = Pool([unmeasured, b], now: now)
+check(partialPool.remaining == nil && partialPool.events.first?.gain == weighted.events.first?.gain,
+      "the signed change does not depend on a projected balance")
 var stale = b
 stale.reset = now - h
 let renewed = Pool([stale], now: now)
@@ -35,7 +39,7 @@ check(percent(Pool([missing], now: now).remaining) == "40%", "single account rat
 check(Pool([missing, b], now: now).remaining == nil, "incomparable plans")
 check(percent(0.1) == "<1%" && percent(0) == "0%", "avoid false exhaustion")
 let example: JSON = [
-    "provider": "demo/codex", "plan": "pro", "user": "A@example.test", "balance": "8.32 credits",
+    "provider": "demo/codex", "plan": "pro", "user": "A@example.org", "balance": "8.32 credits",
     "resets": [
         "count": 3,
         "each": [
@@ -61,7 +65,7 @@ check(
     Account.parse(example, source: "local", meta: nil, rules: [:])?.windows["7d"]?.cap == nil, "no fabricated cap")
 let redact = String(data: try JSONEncoder().encode(sample), encoding: .utf8)!
 check(
-    !redact.contains("example.test") && !redact.contains("\"id\":\"a\""),
+    !redact.contains("example.org") && !redact.contains("\"id\":\"a\""),
     "no personal data or reset identifier in persisted cache")
 let group = Group(id: "local|codex", accounts: [sample])
 check(group.wallet(now).balance == "8.32 Credits", "decimal balance of accounts")
@@ -96,7 +100,7 @@ let roundtrip = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().e
 check(roundtrip.order == prefs.order, "selection persists")
 let target = Scope.account("demo|codex", sample.id)
 let remote = Source(id: "demo", name: "demo-host", prefix: "demo", owner: "demo-host")
-let request = try Gateway.request(remote, provider: "codex", user: "test+alias@sample.invalid #1")
+let request = try Gateway.request(remote, provider: "codex", user: "test+alias@example.org #1")
 let params = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
 check(
     request.httpMethod == "POST" && params.first { $0.name == "provider" }?.value == "demo/codex"
@@ -110,7 +114,7 @@ check(
     Scope.all.matches("x|y", "test") && !Scope.provider(group.id).matches("remote|codex", sample.id),
     "refresh scope")
 let testData = Gateway.assemble(
-    [example, example], remote, metadata: ["codex": [identity("codex", "A@example.test"): ["enabled": true]]],
+    [example, example], remote, metadata: ["codex": [identity("codex", "A@example.org"): ["enabled": true]]],
     rules: [:])
 check(testData["demo|codex"]?.accounts.count == 1, "dedup identical cards")
 var uiSample = sample
@@ -157,26 +161,33 @@ check(
     views(editor.window!.contentView!).compactMap { $0 as? NSButton }.contains { $0.title == "添加来源…" },
     "source chooser")
 editor.render(2)
-check(
-    views(editor.window!.contentView!).compactMap { $0 as? NSButton }.contains { $0.title == "读数过旧时主动刷新" },
-    "freshness preference")
+let refreshLabels = views(editor.window!.contentView!).compactMap { ($0 as? NSTextField)?.stringValue }
+check(refreshLabels.contains("账号状态超过") && refreshLabels.contains("分钟时刷新")
+      && !views(editor.window!.contentView!).contains { $0 is Toggle || $0 is Choice }, "one local refresh rule")
+var justCached = uiSnap
+justCached.groups[shown.id]?.accounts[0].read = Date()
+justCached.groups[shown.id]?.accounts[0].cached = true
+editor.update(newPrefs, justCached, busy: false)
+let cacheLabels = views(editor.window!.contentView!).compactMap { ($0 as? NSTextField)?.stringValue }
+check(cacheLabels.contains("上次实测") && cacheLabels.contains("缺少实测时间") && !cacheLabels.contains("刚刚"),
+      "automatic refresh ignores a recent cache timestamp even while editing")
+editor.update(newPrefs, uiSnap, busy: false)
 editor.render(0)
 func controls(_ editor: SettingsWindow) -> [NSButton] {
     views(editor.window!.contentView!).compactMap { $0 as? NSButton }
 }
 controls(editor).first { $0.toolTip == "上移 Claude · demo-host" }?.performClick(nil)
 check(newPrefs.order.first == "demo|claude", "move real provider up")
+var alternatePrefs = prefs
 let alternate = SettingsWindow(
-    prefs: prefs, snapshot: Snapshot(catalog: ["local": ["agy-cli", "devin"]]), apply: { newPrefs = $0 },
+    prefs: prefs, snapshot: Snapshot(catalog: ["local": ["agy-cli", "devin"]]), apply: { alternatePrefs = $0 },
     discover: {})
 alternate.render(1)
 controls(alternate).first { $0.title == "Devin" }?.performClick(nil)
 check(
-    newPrefs.selected.contains("local|devin") && !newPrefs.visible.contains("local|devin"),
+    alternatePrefs.selected.contains("local|devin") && !alternatePrefs.visible.contains("local|devin"),
     "choose provider from catalog")
 alternate.render(2)
-controls(alternate).first { $0.title == "读数过旧时主动刷新" }?.performClick(nil)
-check(newPrefs.active, "explicit opt-in")
 var queue = RefreshQueue()
 queue.enqueue(.sync)
 queue.enqueue(target)
@@ -211,12 +222,12 @@ MainActor.assumeIsolated {
     check(dashboard.paintCount == firstPaint && firstPaint == 1, "no redraw on unchanged tray")
     check(dashboard.item.button?.image?.isTemplate == false, "status button must not flatten the pace colors")
     var changed = prefs
-    changed.minutes = 0
+    changed.order.removeAll()
     dashboard.configure(changed)
-    check(dashboard.nextSync == nil, "off disables timer sync")
-    changed.minutes = 10
+    check(dashboard.nextSync == nil, "no polling when nothing is selected")
+    changed = prefs
     dashboard.configure(changed)
-    check((dashboard.nextSync?.timeIntervalSinceNow ?? 0) > 590, "reschedule after interval change")
+    check((dashboard.nextSync?.timeIntervalSinceNow ?? 0) > 0, "internal polling resumes with a source")
     let scheduled = dashboard.nextSync
     changed.staleMinutes = 45
     dashboard.configure(changed)
@@ -241,8 +252,9 @@ MainActor.assumeIsolated {
     views(connected.view).compactMap { $0 as? TapButton }.first { $0.title == "重置日历" }?.performClick(nil)
     connected.display(dashboard.prefs, uiSnap, expanded: dashboard.expanded, working: nil, message: nil, now: now)
     let calendar = views(connected.view).compactMap { ($0 as? NSTextField)?.stringValue }
-    check(calendar.contains("七天重置预测") && calendar.contains("28% → 0%") && calendar.contains("QuotaPace"),
-          "calendar presents before/after in the selected perspective")
+    check(calendar.contains("七天重置预测") && calendar.contains("-28%") && calendar.contains("QuotaPace")
+        && !calendar.contains { $0.contains("→") || $0 == "0%" || $0 == "28%" },
+        "calendar shows only signed recovery in used view")
     var edited = prefs
     edited.remove("demo")
     dashboard.configure(edited)
@@ -300,7 +312,7 @@ check(
 func planCard(_ provider: String, _ raw: String, _ rules: JSON = [:], meta: JSON = [:]) -> Account {
     var window: JSON = ["name": "7 days", "used": 30]
     if family(provider) == "gemini" { window["pool"] = "Gemini" }
-    let card: JSON = ["provider": provider, "user": "plan@example.test", "plan": raw, "windows": [window]]
+    let card: JSON = ["provider": provider, "user": "plan@example.org", "plan": raw, "windows": [window]]
     return Account.parse(card, source: "demo", meta: meta, rules: rules)!
 }
 for (raw, value) in [("plus", "Plus · 1×"), ("prolite", "Pro 100 · 10×"), ("pro", "Pro 200 · 20×"),
@@ -308,15 +320,13 @@ for (raw, value) in [("plus", "Plus · 1×"), ("prolite", "Pro 100 · 10×"), ("
     check(planCard("codex", raw, meta: ["all": 60]).planSummary("codex") == value,
         "plan multiplier is independent of account cap")
 }
-let customSeat = planCard("claude", "team")
-let seatRules: JSON = ["accounts": [customSeat.id: ["plan": "team-premium", "weights": ["7d": 6.25]] as JSON]]
-let premium = planCard("claude", "team", seatRules)
-check(premium.planSummary("claude") == "Team Premium · 6.25×", "confirmed Team Premium weekly multiplier")
-check(planCard("claude", "Team Premium Seat").planSummary("claude") == "Team Premium · 6.25×",
-    "the raw Premium seat and a configured Premium seat agree")
+let premium = planCard("claude", "Team Premium Seat")
+let seatRules: JSON = ["accounts": [premium.id: ["plan": "max", "weights": ["7d": 17]] as JSON]]
+check(planCard("claude", "Team Premium Seat", seatRules).planSummary("claude") == "Team Premium · 6.25×",
+      "Magpie tier takes precedence over retired CLI account overrides")
 check(premium.windows["7d"]?.weight == 6.25 && premium.rateLabel("claude", window: "7d") == "6.25×",
     "Team Premium total and detail share the weekly rate")
-check(multiplier("claude", "team-premium", "fable/7d", [:], [:]) == nil,
+check(multiplier("claude", "team-premium", "fable/7d") == nil,
     "a weekly rate never implies a Fable rate")
 check(planCard("agy-cli", "Google AI Pro").planSummary("agy-cli") == "Google AI Pro · ≈1×", "estimated Google baseline")
 check(planCard("agy-cli", "Google AI Ultra 20x").planSummary("agy-cli") == "Google AI Ultra · 20×", "no duplicate suffix")
@@ -329,8 +339,8 @@ check(planCard("agy-cli", "Google AI Ultra 5×").planSummary("agy-cli") == "Goog
 check(planCard("agy-cli", "Google AI Ultra 30x").windows["7d"]?.weight == nil,
     "unrecognized Ultra variants do not fall back to the generic rate")
 let optOut: JSON = ["accounts": [googleUltra.id: ["weights": ["gemini/7d": NSNull()]]]]
-check(planCard("agy-cli", "Google AI Ultra", optOut).planSummary("agy-cli") == "Google AI Ultra",
-    "a disabled multiplier stays absent")
+check(planCard("agy-cli", "Google AI Ultra", optOut).planSummary("agy-cli") == "Google AI Ultra · 20×",
+    "a legacy per-account multiplier cannot hide the measured tier")
 let customUltra: JSON = ["weights": ["gemini": ["ultra": ["gemini/7d": 5]]]]
 check(planCard("agy-cli", "Google AI Ultra", customUltra).windows["7d"]?.weight == 5,
     "a custom Ultra rate still overrides the default")
@@ -338,7 +348,7 @@ check(planCard("agy-cli", "Google AI Ultra", meta: ["all": 50]).windows["7d"]?.c
     "personal caps reduce capacity without changing the tier")
 check(planCard("codex", "").planSummary("codex") == "套餐未知", "no plan is not a free plan")
 check(planCard("claude", "team").planSummary("claude") == "Team", "no invented organizational rate")
-check(planCard("codex", "user@example.test").planSummary("codex") == "套餐未知", "private strings are not plan labels")
+check(planCard("codex", "user@example.org").planSummary("codex") == "套餐未知", "private strings are not plan labels")
 check(planCard("claude", "max", meta: ["rate_limit_tier": "default_claude_max_20x"]).planSummary("claude")
     == "Ultra · 10×", "use effective weekly weight for legacy labels")
 let encodedSeat = try! JSONEncoder().encode(premium)
@@ -397,24 +407,27 @@ check(
     firstArea.superview!.hitTest(firstArea.superview!.convert(refreshPt, to: firstArea.superview!.superview))
         === actionRefresh, "refresh stays independently clickable")
 check(firstArea.trackingAreas.count > 0, "hover on full row")
-check(sample.alias == "A@example.test", "email in live account label")
+check(sample.alias == "A@example.org", "email in live account label")
 var suffixCard = example
-suffixCard["user"] = "qa+test@example.test #company"
+suffixCard["user"] = "qa+test@example.org #company"
 let organization = Account.parse(suffixCard, source: "local", meta: [:], rules: [:])!
-check(organization.alias == "qa+test@example.test", "trim organization suffix without losing plus tags")
+check(organization.alias == "qa+test@example.org", "trim organization suffix without losing plus tags")
 let reloadedSample = try JSONDecoder().decode(Account.self, from: JSONEncoder().encode(sample))
 check(!reloadedSample.alias.contains("@"), "live email is never written to disk")
-check(group.wallet(now).cards.allSatisfy { $0.0 == "A@example.test" }, "card owner label follows email")
+check(group.wallet(now).cards.allSatisfy { $0.0 == "A@example.org" }, "card owner label follows email")
 var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(prefs)) as! JSON
 legacy.removeValue(forKey: "perspective")
-legacy.removeValue(forKey: "showEmail")
+legacy["showEmail"] = false
 let oldSettings = try JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: legacy))
+panel.display(oldSettings, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+check(labelText().contains(uiSample.alias), "retired email switch cannot hide a single account")
 check(oldSettings == prefs, "preserve existing settings on upgrade")
 var usage = prefs
 usage.perspective = .used
-usage.showEmail = false
-let savedPrefs = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(usage))
-check(savedPrefs.perspective == .used && !savedPrefs.showEmail, "store app-wide view and identity choice")
+let encodedPrefs = try JSONEncoder().encode(usage)
+let savedPrefs = try JSONDecoder().decode(Preferences.self, from: encodedPrefs)
+check(savedPrefs.perspective == .used && !String(decoding: encodedPrefs, as: UTF8.self).contains("showEmail"),
+      "retain perspective without writing the retired switch")
 let usageTray = Tray(prefs: usage, data: uiSnap, now: now)
 check(
     usageTray.lines[0].text == "28%" && usageTray.lines[0].pace == "-64%" && usageTray.tooltip.contains("已用 28%"),
@@ -434,8 +447,7 @@ check(perspectiveMenu?.itemTitles == ["剩余", "已用"], "settings perspective
 perspectiveMenu?.selectItem(at: 1)
 perspectiveMenu?.choose()
 check(newPrefs.perspective == .used, "change global perspective")
-controls(editor).first { $0.title == "显示账号邮箱" }?.performClick(nil)
-check(!newPrefs.showEmail, "option to retain short aliases")
+check(!controls(editor).contains { $0.title.contains("邮箱") }, "no email toggle")
 var edgeSample = uiSample
 edgeSample.windows["7d"] = Window(id: sample.id, weight: 20, cap: 100, used: 49.51, reset: now + week * 0.5)
 let edgeSnap = Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [edgeSample])])
@@ -450,15 +462,15 @@ check(
     "redraw when only signed text changes")
 panel.display(usage, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
 check(
-    labelText().contains("QuotaPace") && labelText().contains("Claude") && labelText().contains(uiSample.shortName),
+    labelText().contains("QuotaPace") && labelText().contains("Claude") && labelText().contains(uiSample.alias),
     "expanding details keeps overview and other providers")
 for perspective in [prefs, usage] {
     panel.display(perspective, uiSnap, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
     let text = labelText()
     check(!text.contains { $0.contains("上限内") || $0 == "账号明细" || $0 == "重置后" + perspective.perspective.label },
         "do not repeat the perspective or add a caption above the first account")
-    check(selectedMode() == perspective.perspective.label && text.contains("重置后")
-        && text.contains("变化") && text.contains("Pro 200 · 20×"), "retain mode, distinct forecast columns and the plan")
+    check(selectedMode() == perspective.perspective.label && !text.contains("重置后")
+        && !text.contains { $0.contains("→") } && text.contains("Pro 200 · 20×"), "no before or after balances")
 }
 
 check(
@@ -466,15 +478,12 @@ check(
     "no help or navigation")
 check(
     selectedMode() == "已用" && labelText().contains("28%") && labelText().contains("-64%")
-        && labelText().contains("-28%") && labelText().contains("0%"),
+        && labelText().contains("-28%") && labelText().contains { $0.hasSuffix(" 重置 -28%") },
     "used view covers inline account, pace, and projected usage")
-check(
-    labelText().contains(uiSample.shortName) && !labelText().joined().contains("@"),
-    "short names throughout inline account list")
+check(labelText().contains(uiSample.alias), "email in used view")
 panel.display(usage, uiSnap, expanded: [.wallet(shown.id)], working: nil, message: nil, now: now)
-check(
-    labelText().contains("QuotaPace") && labelText().contains("重置卡") && !labelText().joined().contains("@"),
-    "inline private wallet")
+check(labelText().contains("QuotaPace") && labelText().contains("重置卡") && labelText().contains(uiSample.alias),
+      "email in wallet")
 let subrow = Disclosure.account(shown.id, "7d", uiSample.id)
 panel.display(prefs, uiSnap, expanded: [.detail(shown.id, "7d"), subrow], working: nil, message: nil, now: now)
 check(
@@ -485,7 +494,7 @@ check(
         $0.radius <= 10 && $0.frame.minX >= 8 && $0.frame.maxX <= 416
     }, "consistent rounded row margins")
 var longNameSample = uiSample
-longNameSample.email = "example.accounts+business@example.com"
+longNameSample.email = String(repeating: "w", count: 55) + "+business@example.org"
 let namedGroup = Group(id: shown.id, accounts: [longNameSample])
 panel.display(
     prefs, Snapshot(groups: [shown.id: namedGroup]), expanded: [.detail(shown.id, "7d")], working: nil,
@@ -529,7 +538,7 @@ for open in [Disclosure.detail(shown.id, "7d"), .wallet(shown.id)] {
 func testAccountMeters(_ settings: Preferences) {
     panel.display(settings, rowSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
     for a in twoAccounts.accounts {
-        let button = rowFor(settings.showEmail ? a.alias : a.shortName)
+        let button = rowFor(a.alias)
         let bars = rowItems(button, Meter.self)
         check(bars.count == 1, "each collapsed account has its own progress bar after expanding provider")
         let pool = Pool([a.windows["7d"]!], now: now)
@@ -545,6 +554,9 @@ func testAccountMeters(_ settings: Preferences) {
             rowText(button).contains(percent(settings.perspective.value(pool.remaining), precise: true)),
             "account percentage uses current perspective")
         check(!button.excluded!.frame.intersects(bars[0].frame), "account refresh does not overlap meter")
+        check(button.frame.maxX - bars[0].frame.maxX >= 12 && rowItems(button, NSImageView.self).allSatisfy {
+            $0.frame.minX - button.frame.minX >= 12
+        }, "account hover leaves a margin around both the chevron and meter")
     }
     check(!labelText().contains("通用倍率"), "account details stay folded")
 }
@@ -556,37 +568,56 @@ for settings in [prefs, usage] {
     let localSeat = Group(id: "demo|claude", accounts: [seatWithTime])
     panel.display(settings, Snapshot(groups: [localSeat.id: localSeat]), expanded: [.detail(localSeat.id, "7d")],
         working: nil, message: nil, now: now)
-    let r = rowFor(settings.showEmail ? premium.alias : premium.shortName)
+    let r = rowFor(premium.alias)
     check(rowText(r).contains("Team Premium · 6.25×") && r.toolTip?.contains("6.25× · 相对 Pro") == true
-        && r.toolTip?.contains("≈6.25×") == false, "exact Team Premium in both perspectives and privacy modes")
+        && r.toolTip?.contains("≈6.25×") == false, "exact Team Premium in both perspectives")
     check(r.toolTip?.contains("通用周额度") == true, "rate basis in account hint")
     check(rowItems(r, NSTextField.self).filter { $0.frame.minY < r.frame.minY + 15 }
         .allSatisfy { $0.frame.width >= $0.cell!.cellSize.width }, "full Team Premium badge and timestamp fit")
-    if !settings.showEmail { check(!r.toolTip!.contains("@"), "plan hint does not restore hidden email") }
     let google = Group(id: "local|agy-cli", accounts: [googleUltra])
     panel.display(settings, Snapshot(groups: [google.id: google]),
         expanded: [.detail(google.id, "7d"), .account(google.id, "7d", googleUltra.id)],
         working: nil, message: nil, now: now)
-    let googleRow = rowFor(settings.showEmail ? googleUltra.alias : googleUltra.shortName)
+    let googleRow = rowFor(googleUltra.alias)
     check(rowText(googleRow).contains("Google AI Ultra · 20×") && labelText().contains("20× · 相对 Google AI Pro"),
         "Google AI Ultra badge and expanded detail agree in both modes")
     check(googleRow.toolTip?.contains("Google AI Ultra · 20×") == true,
         "Google AI Ultra hover text includes the exact multiplier")
 }
+let longTier = "Enterprise Research Subscription With Extended Weekly Allowance"
+let tierCard = planCard("claude", longTier)
+let tierGroup = Group(id: "demo|claude", accounts: [tierCard])
+panel.display(prefs, Snapshot(groups: [tierGroup.id: tierGroup]), expanded: [.detail(tierGroup.id, "7d")],
+              working: nil, message: nil, now: now)
+let tierRow = rowFor(tierCard.alias)
+let longBadge = rowItems(tierRow, NSTextField.self).first { $0.stringValue == longTier }
+check(longBadge?.maximumNumberOfLines == 0 && (longBadge?.frame.height ?? 0) > 25,
+      "a long reported tier wraps rather than disappearing or clipping")
+let redactedPlan = try JSONEncoder().encode(planCard("codex", "user@example.org"))
+check(!String(decoding: redactedPlan, as: UTF8.self).contains("@"), "a malformed plan cannot cache an address")
 var crowded = longNameSample
 crowded.failed = true
 crowded.read = now - 55 * 60
-let crowdedGroup = Group(id: shown.id, accounts: [crowded])
-panel.display(prefs, Snapshot(groups: [shown.id: crowdedGroup]), expanded: [.wallet(shown.id)],
-    working: nil, message: nil, now: now)
-let crowdedRow = rowFor(crowded.alias)
-let crowdedHeader = rowItems(crowdedRow, NSTextField.self).filter { $0.frame.minY < crowdedRow.frame.minY + 15 }
-    .sorted { $0.frame.minX < $1.frame.minX }
-check(crowdedHeader.count == 3 && zip(crowdedHeader, crowdedHeader.dropFirst()).allSatisfy { $0.frame.maxX <= $1.frame.minX }
-    && crowdedHeader.dropFirst().allSatisfy { $0.frame.width >= $0.cell!.cellSize.width },
-    "long email, plan, and failed timestamp keep separate space")
-check(crowdedHeader.first?.lineBreakMode == .byTruncatingMiddle && crowdedRow.toolTip?.contains(crowded.alias) == true,
-    "long account identity remains available on hover")
+for page in [Disclosure.wallet(shown.id), .detail(shown.id, "7d")] {
+    let crowdedGroup = Group(id: shown.id, accounts: [crowded])
+    panel.display(prefs, Snapshot(groups: [shown.id: crowdedGroup]), expanded: [page],
+                  working: nil, message: nil, now: now)
+    let row = rowFor(crowded.alias)
+    let fields = rowItems(row, NSTextField.self)
+    let name = fields.first { $0.stringValue == crowded.alias }!
+    let badge = fields.first { $0.stringValue == crowded.planSummary("codex") }!
+    let stamp = fields.first { $0.stringValue.contains("失败") }!
+    check(name.maximumNumberOfLines == 0 && name.lineBreakMode == .byCharWrapping && name.frame.height > 30,
+          "long address wraps in full inside row")
+    check(!name.frame.intersects(badge.frame) && !name.frame.intersects(stamp.frame)
+        && !stamp.frame.intersects(badge.frame) && !name.frame.intersects(row.excluded!.frame),
+        "name, tier, failed timestamp and refresh do not overlap")
+    check(rowItems(row, Meter.self).allSatisfy { $0.frame.minY > badge.frame.maxY }, "meters below the header")
+    let names = views(panel.view).compactMap { $0 as? NSTextField }.filter { $0.stringValue == crowded.alias }
+    check(names.count > 1 && names.allSatisfy { $0.maximumNumberOfLines == 0 && $0.frame.height > 30 },
+          "each reset-card and recovery row wraps the full email")
+
+}
 // Wallet values belong to their account, even with all account details folded.
 var perAccount = individual
 perAccount.credits = Decimal(string: "12345.67")
@@ -595,6 +626,7 @@ perAccount.expiries = [now + 7 * 24 * h, now - h, now + 3 * h]
 let splitWallet = Group(id: shown.id, accounts: [perAccount, partial, expiredCard])
 let splitSnapshot = Snapshot(groups: [shown.id: splitWallet])
 panel.display(prefs, splitSnapshot, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: now)
+check(labelText().filter { $0 == "3小时后到期" }.count == 2, "wallet summary and account show nearest expiry")
 let perAccountRow = rowFor(perAccount.alias)
 check(rowText(perAccountRow).contains("12345.67 Credits"), "show individual Credits directly in the account row")
 check(rowText(perAccountRow).contains("重置卡 2 张"), "show unexpired reset count on that same account")
@@ -619,7 +651,7 @@ check(
     noneText.contains("重置卡 0 张") && !noneText.contains { $0.hasSuffix("到期") },
     "expired cards excluded from inline inventory")
 let multiCard: JSON = [
-    "provider": "claude", "user": "demo@example.test", "plan": "max",
+    "provider": "claude", "user": "demo@example.org", "plan": "max",
     "windows": [
         ["name": "5 hours", "used": 24, "resetsAt": "2026-12-14T03:00:00Z"],
         ["name": "7 days", "used": 40, "resetsAt": "2026-12-16T00:00:00Z"],
@@ -627,6 +659,11 @@ let multiCard: JSON = [
     ],
 ]
 let multiNow = instant("2026-12-14T00:00:00Z")!
+check(shortDate(multiNow + 48 * h, now: multiNow).hasPrefix("后天 "), "upcoming dates are relative")
+let noon = Calendar.current.startOfDay(for: multiNow) + 12 * h
+let earlierOnSeventhDay = noon + week - h
+check(shortDate(earlierOnSeventhDay, now: noon) == "7 天后 11:00"
+      && relativeTime(earlierOnSeventhDay, now: noon) == "7天后", "expiry and reset countdown agree on calendar days")
 let multi = Account.parse(multiCard, source: "demo", meta: ["all": 80, "windows": ["5 hours": 60]], rules: [:])!
 check(
     Set(multi.windows.keys) == ["5h", "7d", "fable/7d"],
@@ -647,6 +684,52 @@ let cappedMeter = rowItems(rowFor(individual.alias), Meter.self)[0]
 check(cappedMeter.used == 48 && cappedMeter.tick == 40, "draw spend and time budget on the full allowance scale")
 let multiGroup = Group(id: "demo|claude", accounts: [multi])
 let multiSnap = Snapshot(groups: [multiGroup.id: multiGroup])
+for config in [prefs, usage] {
+    let mode = config.perspective
+    panel.display(config, multiSnap, expanded: [], working: nil, message: nil, now: multiNow)
+    for key in ["通用", "Fable"] {
+        let row = rowFor("Claude · " + key)
+        let fields = rowItems(row, NSTextField.self)
+        let p = multiGroup.pool(multiNow, key == "通用" ? "7d" : "fable/7d")
+        let delta = fields.first { $0.stringValue == mode.pace(p) }!
+        let number = fields.first { $0.stringValue == percent(mode.value(p.remaining)) }!
+        let label = fields.first { $0.stringValue == mode.label }
+        check(label != nil && label!.frame.maxX < number.frame.minX && label!.font!.pointSize < number.font!.pointSize,
+              "small active perspective label precedes each quota")
+        check(delta.frame.minY >= number.frame.maxY && delta.frame.minX - row.frame.minX >= 12,
+              "pace below quota with horizontal hover padding")
+    }
+    let base = Calendar.current.startOfDay(for: multiNow) + 12 * h
+    let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: base)! - 11 * h
+    var first = uiSample, second = individual
+    first.read = base - 300
+    first.windows["7d"] = Window(id: first.id, weight: 1, cap: 100, used: 34, reset: tomorrow)
+    second.read = base
+    second.windows["7d"] = Window(id: second.id, weight: 1, cap: 100, used: 100, reset: tomorrow + h)
+    let forecast = Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [second, first])], checked: ["demo": base])
+    let change = mode == .used ? "-17%" : "+17%"
+    panel.display(config, forecast, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: base)
+    check(labelText().contains("明天 1:00 重置 " + change) && labelText().contains("5 分钟前")
+        && labelText().contains("刚刚 同步"), "relative times and percentage point restoration")
+    for laterUsage: Double? in [73, nil] {
+        second.windows["7d"]?.used = laterUsage
+        let updated = Snapshot(groups: [shown.id: Group(id: shown.id, accounts: [second, first])])
+        panel.display(config, updated, expanded: [.detail(shown.id, "7d")], working: nil, message: nil, now: base)
+        check(labelText().contains("明天 1:00 重置 " + change) && labelText().contains(change),
+              "later consumption cannot change the first reset on the card or in details")
+    }
+    panel.display(config, forecast, expanded: [.calendar], working: nil, message: nil, now: base)
+    let agenda = labelText()
+    let rows = views(panel.view).compactMap { $0 as? HoverRow }
+    check(rows.count == 2 && rows.allSatisfy { row in
+        !row.trackingAreas.isEmpty && row.subviews.allSatisfy { $0.frame.minX >= 12 && $0.frame.maxX <= row.frame.width - 12 }
+    }, "passive hover highlights have horizontal padding")
+    check(agenda.contains("Codex") && agenda.contains("明天 1:00") && agenda.contains("明天 2:00")
+        && agenda.firstIndex(of: "明天 1:00")! < agenda.firstIndex(of: "明天 2:00")!
+        && agenda.filter { $0.hasSuffix("%") } == [change, mode == .used ? "-50%" : "+50%"]
+        && !views(panel.view).contains { $0 is Meter || $0 is Choice }, "ordered calendar is a list of deltas only")
+}
+
 for key in ["7d", "fable/7d"] {
     panel.display(
         prefs, multiSnap, expanded: [.detail(multiGroup.id, key)], working: nil, message: nil, now: multiNow)
@@ -693,14 +776,14 @@ check(
     ["3小时后", "2天后", "4天后"].allSatisfy(rowText(rowFor(multi.alias)).contains),
     "short reset time for each account window")
 check(
-    rowFor(multi.alias).toolTip?.contains(shortDate(multiNow + 3 * h, now: multiNow)) == true,
+    rowFor(multi.alias).toolTip?.contains(shortDate(multiNow + 3 * h, now: multiNow, relative: false)) == true,
     "hover provides the precise time")
 check(
     !labelText().joined().contains("最早读数") && !labelText().joined().contains("按之后"), "suppress permanent captions")
 check(
     !views(panel.view).contains { $0 is Choice } && !labelText().contains("自动刷新"),
     "keep automatic sync in settings only")
-check(labelText().contains(where: { $0.contains("重置 → 100%") }), "overview shows resulting quota")
+check(labelText().contains(where: { $0.hasSuffix(" 重置 +50%") }), "overview shows signed recovery")
 check(
     [
         relativeTime(now + 1, now: now), relativeTime(now + 180, now: now), relativeTime(now + h, now: now),
@@ -759,58 +842,51 @@ check(
     "over-limit fill goes past the violet marker")
 check(overTrack.accessibilityLabel()?.contains("上限 80%") == true, "announce the cap without relying on color")
 check(visibleButtons.allSatisfy { !$0.title.contains("…") }, "no ellipses in overview actions")
-let noShort = Account.parse(
+let fromCLI = Account.parse(
     multiCard, source: "demo", meta: [:], rules: ["accounts": [multi.id: ["not_applicable": ["5h"]]]])!
-check(noShort.windows["5h"] == nil && noShort.windows.count == 2, "explicitly inapplicable windows are omitted")
-// Preserve the old policy once, then keep the two settings independent.
+check(fromCLI.windows["5h"] != nil && fromCLI.windows.count == 3, "legacy overrides cannot remove real readings")
+// Old files may contain a polling frequency and an opt-in flag. Only an explicit threshold survives.
 func readSettings(_ raw: JSON) -> Preferences {
     try! JSONDecoder().decode(Preferences.self, from: JSONSerialization.data(withJSONObject: raw))
 }
-var oldRefresh: JSON = ["sources": [], "order": [], "minutes": 10, "active": true]
-var savedRefresh = readSettings(oldRefresh)
-check(savedRefresh.staleMinutes == 20 && savedRefresh.active, "preserve the existing ten-minute sync's threshold")
-savedRefresh.minutes = 30
-check(savedRefresh.staleMinutes == 20, "a new sync interval does not change the threshold")
-savedRefresh.staleMinutes = 37
-let restoredRefresh = try! JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(savedRefresh))
-check(restoredRefresh == savedRefresh && restoredRefresh.staleMinutes == 37, "custom threshold survives relaunch")
-oldRefresh["minutes"] = 0
-check(readSettings(oldRefresh).staleMinutes == 10, "positive default when upgrading with sync off")
+var oldRefresh: JSON = ["sources": [], "order": [], "minutes": 0, "active": false]
+check(readSettings(oldRefresh).staleMinutes == 30 && localOnly.staleMinutes == 30, "single default threshold")
 oldRefresh["staleMinutes"] = -1
-check(readSettings(oldRefresh).staleMinutes == 10, "invalid thresholds cannot trigger every sync")
-
-func refreshChoice(_ help: String) -> Choice? {
-    controls(alternate).compactMap { $0 as? Choice }.first { $0.toolTip == help }
+check(readSettings(oldRefresh).staleMinutes == 30, "ignore invalid legacy minutes")
+oldRefresh["staleMinutes"] = 37
+let savedRefresh = readSettings(oldRefresh)
+let savedJSON = try JSONEncoder().encode(savedRefresh)
+let savedFields = try JSONSerialization.jsonObject(with: savedJSON) as! JSON
+check(savedFields["minutes"] == nil && savedFields["active"] == nil, "retire polling and opt-in flags")
+let restoredRefresh = try JSONDecoder().decode(Preferences.self, from: savedJSON)
+check(restoredRefresh == savedRefresh && restoredRefresh.staleMinutes == 37, "custom threshold survives relaunch")
+func thresholdField() -> NSTextField {
+    let fields = views(alternate.window!.contentView!).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+    check(fields.count == 1 && fields.first?.accessibilityLabel() == "账号状态超过多少分钟时刷新",
+          "local automatic refresh has one inline field")
+    return fields[0]
 }
-let thresholdHelp = "读数过旧阈值"
-check(refreshChoice(thresholdHelp)?.titleOfSelectedItem == "超过 10 分钟", "active refresh exposes its own threshold")
-func chooseRefresh(_ help: String, _ title: String) {
-    guard let choice = refreshChoice(help), choice.itemTitles.contains(title) else {
-        check(false, "missing refresh option")
-        return
-    }
-    choice.selectItem(withTitle: title)
-    choice.choose()
+func saveThreshold(_ value: String) {
+    let field = thresholdField()
+    field.stringValue = value
+    alternate.update(alternatePrefs, uiSnap, busy: true)
+    check(thresholdField() === field && field.stringValue == value, "background sync keeps local edits")
+    controls(alternate).first { $0.title == "保存" }!.performClick(nil)
 }
-chooseRefresh(thresholdHelp, "超过 30 分钟")
-check(newPrefs.staleMinutes == 30 && newPrefs.minutes == prefs.minutes, "threshold picker leaves schedule intact")
-chooseRefresh("自动刷新间隔", "关闭")
-check(
-    refreshChoice(thresholdHelp)?.isEnabled == false && newPrefs.staleMinutes == 30, "sync off preserves threshold"
-)
-chooseRefresh("自动刷新间隔", "10 分钟")
-check(
-    refreshChoice(thresholdHelp)?.isEnabled == true && newPrefs.staleMinutes == 30,
-    "sync can resume with explicit threshold")
-controls(alternate).first { $0.title == "读数过旧时主动刷新" }?.performClick(nil)
-check(
-    !newPrefs.active && refreshChoice(thresholdHelp)?.isEnabled == false,
-    "manual only disables automatic threshold")
-var unconventional = newPrefs
-unconventional.staleMinutes = 37
-unconventional.active = true
-alternate.update(unconventional, uiSnap, busy: false)
-check(refreshChoice(thresholdHelp)?.titleOfSelectedItem == "超过 37 分钟", "render an arbitrary saved minute value")
+for invalid in ["0", "", "3.2", "1441", "+9"] {
+    saveThreshold(invalid)
+    check(alternatePrefs.staleMinutes == 30 && views(alternate.window!.contentView!).contains {
+        ($0 as? NSTextField)?.stringValue.contains("1440") == true
+    }, "show inline validation without saving")
+}
+for value in [1, 1440, 37] {
+    saveThreshold(String(value))
+    check(alternatePrefs.staleMinutes == value && thresholdField().stringValue == String(value), "store local threshold")
+}
+let policy = restoredRefresh
+check(!policy.shouldRefresh(read: now - 37 * 60, at: now), "the threshold is strict")
+check(policy.shouldRefresh(read: now - 37 * 60 - 1, at: now), "one second past the threshold is stale")
+check(policy.shouldRefresh(read: nil, at: now), "unknown age needs a measurement")
 
 // Both the overview and the expanded account should follow the same economic meaning.
 func paceColors(_ delta: Int, _ mode: Perspective, _ appearance: NSAppearance.Name) -> [NSColor] {
@@ -912,23 +988,6 @@ for config in [prefs, usage, hidden] {
 }
 check(Tray(prefs: empty, data: uiSnap, now: now).image().isTemplate, "setup symbol retains system tint")
 
-unconventional.staleMinutes = 1440
-alternate.update(unconventional, uiSnap, busy: false)
-let widestThreshold = refreshChoice(thresholdHelp)!
-check(
-    widestThreshold.titleOfSelectedItem == "超过 1440 分钟"
-        && widestThreshold.frame.width >= widestThreshold.intrinsicContentSize.width,
-    "longest threshold must fit the picker")
-var policy = restoredRefresh
-check(!policy.shouldRefresh(read: now - 37 * 60, at: now), "the threshold is strict")
-check(policy.shouldRefresh(read: now - 37 * 60 - 1, at: now), "one second past the threshold is stale")
-check(policy.shouldRefresh(read: nil, at: now), "unknown age retains the old refresh behavior")
-policy.active = false
-check(!policy.shouldRefresh(read: nil, at: now), "disabled automatic refresh skips even unknown readings")
-policy.active = true
-policy.minutes = 0
-check(!policy.shouldRefresh(read: nil, at: now), "disabled schedule never prompts upstream queries")
-
 // Render the panel over two opposite backdrops. Neither the header nor the scrolling
 // area should pick up the color of a window behind the popover.
 func backdropSamples(_ panel: QuotaPanel, _ color: NSColor, _ appearance: NSAppearance.Name) -> [NSColor] {
@@ -968,7 +1027,7 @@ for appearance in [NSAppearance.Name.aqua, .darkAqua] {
 }
 // Small timestamp labels should still have at least 4.5:1 contrast in each appearance.
 let countdownLabel = views(legibilityPanel.view).compactMap { $0 as? NSTextField }.first {
-    $0.stringValue.contains("重置 →")
+    $0.stringValue.contains("重置 +")
 }!
 for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
     NSAppearance(named: name)!.performAsCurrentDrawingAppearance {

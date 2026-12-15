@@ -1,11 +1,10 @@
-import { el, span, button, logo, planName, periods, stamp, updateNavigation } from './dashboard.js';
+import { el, span, button, logo, updateNavigation } from './dashboard.js';
 
 const $ = id => document.getElementById(id);
 const providers = {claude:'Claude',codex:'Codex',gemini:'Gemini'};
 const heading = (name,...actions) => el('div','line form-title',el('h2','',name),...actions);
 const inset = (...rows) => el('div','inset',...rows);
 const caption = text => el('h3','',text);
-const info = (name,value) => el('div','line setting',span('',name),span('muted',value));
 const link = (name,action) => button('quiet',action,name);
 function message(text, error = false) {
   $('settings-message').textContent = text;
@@ -42,7 +41,7 @@ function sourcePayload(s) {
 export function settings(request, reset, sync, snapshot) {
   const editor = $('editor');
   const tabs = [...document.querySelectorAll('[data-tab]')];
-  let tab, config, pending, provider, accountId;
+  let tab, config, pending;
 
   editor.oninput = () => message('');
   function busy(value) {
@@ -58,14 +57,12 @@ export function settings(request, reset, sync, snapshot) {
     $('panels').hidden = $('tools').hidden = false;
     updateNavigation();
   }
-  function open(id) {
+  function open() {
     if (!$('options').hidden) return;
     $('options').hidden = $('done').hidden = false;
     $('panels').hidden = $('tools').hidden = true;
     updateNavigation();
-    provider = id || 'claude';
-    accountId = null;
-    choose(id ? 'accounts' : 'sources');
+    choose('sources');
     load();
   }
   function choose(name) {
@@ -135,32 +132,25 @@ export function settings(request, reset, sync, snapshot) {
   function render() {
     editor.disabled = false;
     $('settings-body').scrollTop = 0;
-    if (tab === 'accounts') return accounts();
     if (tab === 'refresh') return refresh();
     if (tab === 'sources') {
       const rows = config.sources.map(s => sourceRow(s));
       const add = link('添加来源', () => editSource({id:'',url:'',name:'',prefix:'',enabled:true,providers:['claude','codex']}));
       add.disabled = rows.length >= 8;
-      const gemini = {name:'Gemini CLI',url:'服务器本机',providers:['gemini'],enabled:config.refresh.geminiEnabled};
+      const enabled = config.geminiEnabled ?? config.refresh.geminiEnabled;
+      const gemini = el('label','line source-row',span('vendor',logo('gemini'),'Gemini CLI'),
+        toggle('Gemini CLI',enabled,enabled => post('gemini',{enabled})));
       editor.replaceChildren(heading('Magpie 来源',add),inset(...rows),
-        caption('独立采集'),inset(sourceRow(gemini)),
-        caption('共享设置'),inset(info('保存到',location.host),info('生效范围','所有连接的设备')));
+        caption('服务器本机'),inset(gemini));
     }
   }
   function sourceRow(s) {
-    const gateway = !!s.id;
     const address = s.url.replace(/^https:\/\//,'') + (s.prefix ? ` / ${s.prefix}` : '');
-    const title = el('div','line',el('div','identity',el('strong','',s.name),el('div','muted',address)));
-    if (gateway) title.append(link('编辑',() => editSource(s)));
-    title.append(toggle(s.name,s.enabled,enabled => gateway ?
-      post('source',{source:{...sourcePayload(s),enabled}}) :
-      post('refresh',{refresh:{...config.refresh,geminiEnabled:enabled}})));
-    const labels = s.providers.map(id => {
-      const item = chip(id,() => { provider = id; choose('accounts'); });
-      item.classList.toggle('active',s.enabled);
-      return item;
-    });
-    const status = gateway ? link('检测',() => post('test',{source:sourcePayload(s)})) : null;
+    const title = el('div','line',el('div','identity',el('strong','',s.name),el('div','muted',address)),
+      link('编辑',() => editSource(s)),
+      toggle(s.name,s.enabled,enabled => post('source',{source:{...sourcePayload(s),enabled}})));
+    const labels = s.providers.map(id => span('vendor',logo(id),providers[id]));
+    const status = link('检测',() => post('test',{source:sourcePayload(s)}));
     return el('div','source-row',title,el('div','chips',...labels,status));
   }
   function cancel() {message(''); render();}
@@ -212,97 +202,17 @@ export function settings(request, reset, sync, snapshot) {
       savebar(cancel,() => submit('source')));
     $('settings-body').scrollTop = 0;
   }
-  function accounts() {
-    const picker = el('div','seg providers');
-    picker.setAttribute('aria-label','供应商');
-    picker.setAttribute('role','group');
-    for (const id of Object.keys(providers)) {
-      const item = button('',() => { provider = id; cancel(); },providers[id]);
-      item.setAttribute('aria-pressed',provider === id);
-      picker.append(item);
-    }
-    const title = heading('账号与额度');
-    editor.replaceChildren(title,picker);
-    const list = config.accounts.filter(a => a.provider === provider);
-    const account = list.find(a => a.id === accountId) || list[0];
-    if (!account) {
-      editor.append(el('p','empty','暂无账号'));
-      return;
-    }
-    accountId = account.id;
-    const resetButton = link('恢复默认',() => {
-      resetButton.textContent = '确认恢复';
-      resetButton.onclick = () => post('resetAccount',{id:account.id});
-    });
-    title.append(resetButton);
-    const selector = el('select');
-    for (const a of list) {
-      const source = config.sources.find(s => s.id === a.sourceId);
-      const option = el('option','',a.label,source ? ' · ' + source.name : '');
-      option.value = a.id;
-      selector.append(option);
-    }
-    selector.value = account.id;
-    selector.onchange = () => {accountId = selector.value; cancel();};
-    const enabled = toggle('计入额度',account.enabled);
-    editor.append(caption('账号'),inset(field('当前账号',selector),field('计入额度',enabled),info('套餐',planName(account.plan))));
-    const windows = new Set([...Object.keys(account.caps),...Object.keys(account.weights)]);
-    const fields = [];
-    for (const [key,label,max] of [['caps','上限',100],['weights','倍率',1000]]) {
-      if (!windows.size) break;
-      const group = inset();
-      editor.append(caption(key === 'caps' ? '计算上限（%）' : '套餐倍率（×）'),group);
-      for (const period of windows) {
-        const name = periods[period] || period;
-        const current = account[key][period];
-        const control = input(name + label,current ?? '',{type:'number',inputMode:'decimal',min:0,max,step:'any',placeholder:'自动'});
-        fields.push({key,period,control,current,max});
-        group.append(field(name,control));
-      }
-    }
-    editor.append(savebar(cancel,() => {
-      const draft = {id:account.id,enabled:enabled.checked,caps:{...account.caps},weights:{...account.weights}};
-      for (const {key,period,control,current,max} of fields) {
-        if (!control.value && current == null && !control.validity.badInput) continue;
-        const n = control.valueAsNumber;
-        if (!(n > 0 && n <= max)) {
-          control.focus();
-          return message(`${key === 'caps' ? '上限' : '倍率'}必须大于 0 且不超过 ${max}。`,true);
-        }
-        draft[key][period] = n;
-      }
-      post('account',{account:draft});
-    }));
-  }
   function refresh() {
-    const values = config.refresh;
-    const group = inset();
-    const minutes = new Map();
-    const stale = toggle('读数过旧时主动刷新',values.refreshStale);
-    for (const [key,label] of [['magpieMinutes','Magpie 缓存'],['geminiMinutes','Gemini CLI'],['staleMinutes','读数超过']]) {
-      const control = input(label,values[key],{type:'number',min:1,max:1440,step:1,inputMode:'numeric'});
-      const row = field(label,control);
-      row.append(span('muted','分钟'));
-      minutes.set(key,control);
-      if (key === 'staleMinutes') {
-        group.append(field('读数过旧时主动刷新',stale));
-        stale.onchange = () => { row.hidden = !stale.checked; };
-        stale.onchange();
+    const minutes = input('账号状态超过（分钟）',config.refresh.staleMinutes ?? 30,
+      {type:'number',min:1,max:1440,step:1,inputMode:'numeric'});
+    const rule = el('label','threshold','账号状态超过 ',minutes,' 分钟时刷新');
+    editor.replaceChildren(heading('自动刷新'),inset(rule),savebar(cancel,() => {
+      const staleMinutes = minutes.valueAsNumber;
+      if (!Number.isInteger(staleMinutes) || staleMinutes < 1 || staleMinutes > 1440) {
+        minutes.focus();
+        return message('请输入 1 到 1440 之间的整数分钟数。',true);
       }
-      group.append(row);
-    }
-    const samples = snapshot().summary.pools.map(p => info(span('vendor',logo(p.id),p.label),stamp(p.observedAt,true)));
-    editor.replaceChildren(heading('自动刷新'),group,caption('上次实测'),inset(...samples),savebar(cancel,() => {
-      const refresh = {geminiEnabled:values.geminiEnabled,refreshStale:stale.checked};
-      for (const [key,control] of minutes) {
-        const n = key === 'staleMinutes' && !stale.checked ? values[key] : control.valueAsNumber;
-        if (!Number.isInteger(n) || n < 1 || n > 1440) {
-          control.focus();
-          return message('请输入 1 到 1440 之间的整数分钟数。',true);
-        }
-        refresh[key] = n;
-      }
-      post('refresh',{refresh});
+      post('refresh',{refresh:{staleMinutes}});
     }));
   }
   return {open,close};

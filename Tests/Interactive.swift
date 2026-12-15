@@ -24,43 +24,20 @@ import QuartzCore
     private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
     private func exerciseThreshold() {
         var settings = Preferences.initial(rules: [:])
-        settings.active = true
         let editor = SettingsWindow(prefs: settings, snapshot: Snapshot(), apply: { settings = $0 }, discover: {})
         editor.render(2)
         editor.showWindow(self)
         guard let window = editor.window else { exit(1) }
         defer { editor.close() }
-        func selectCustom() -> (NSTextField, NSButton, NSButton) {
-            let picker = all(window.contentView!).compactMap { $0 as? Choice }.first { $0.toolTip == "读数过旧阈值" }!
-            picker.selectItem(withTitle: "自定义…")
-            picker.choose()
-            RunLoop.main.run(until: Date() + 0.4)
-            guard let sheet = window.attachedSheet else {
-                print("FAIL missing threshold sheet")
-                exit(1)
-            }
-            let fields = all(sheet.contentView!)
-            return (
-                fields.compactMap { $0 as? NSTextField }.first { $0.isEditable }!,
-                fields.compactMap { $0 as? NSButton }.first { $0.title == "确定" }!,
-                fields.compactMap { $0 as? NSButton }.first { $0.title == "取消" }!
-            )
-        }
-        let (field, confirm, _) = selectCustom()
         for value in ["", "0", "4.5", "1441", "1", "1440", "37"] {
+            let fields = all(window.contentView!)
+            let field = fields.compactMap { $0 as? NSTextField }.first { $0.isEditable }!
             field.stringValue = value
-            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
-            verify(confirm.isEnabled == ["1", "1440", "37"].contains(value), "custom minute validation")
+            fields.compactMap { $0 as? NSButton }.first { $0.title == "保存" }!.performClick(nil)
+            verify(settings.staleMinutes == (["1", "1440", "37"].contains(value) ? Int(value)! : 30),
+                   "inline minute validation")
         }
-        confirm.performClick(nil)
-        RunLoop.main.run(until: Date() + 0.4)
-        verify(settings.staleMinutes == 37 && settings.minutes == 5, "applying custom threshold")
-        let (other, _, cancel) = selectCustom()
-        other.stringValue = "60"
-        cancel.performClick(nil)
-        RunLoop.main.run(until: Date() + 0.4)
-        verify(settings.staleMinutes == 37 && window.attachedSheet == nil, "cancelling preserves threshold")
-        print("PASS threshold sheet validation, save and cancel")
+        print("PASS threshold validation and save")
     }
     private func run() {
         guard let snap: Snapshot = Storage.load("snapshot") else {
@@ -312,11 +289,11 @@ import QuartzCore
             "quick reopen reuses mounted controls")
         board.popup?.close()
         var next = prefs
-        next.minutes = 15
+        next.staleMinutes = prefs.staleMinutes == 15 ? 30 : 15
         board.configure(next)
         board.showPanel()
         verify(
-            board.popup?.contentViewController !== panel && board.prefs.minutes == 15,
+            board.popup?.contentViewController !== panel && board.prefs.staleMinutes == next.staleMinutes,
             "no reuse after settings change")
         verify(
             !all(board.popup!.contentViewController!.view).contains { $0 is Choice }, "no interval picker in popup"

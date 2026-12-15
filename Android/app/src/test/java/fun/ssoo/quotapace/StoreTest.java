@@ -22,7 +22,8 @@ public class StoreTest {
                 {"id":"codex","accounts":[{"label":"A","windows":[{"period":"5h","usedPct":12}]}],"wallet":{"credits":123}}
                 """;
             case "/v1/forecast" -> """
-                {"events":[{"id":"claude","at":"2026-12-13T06:00:00Z"},{"id":"codex","at":"2026-12-12T10:00:00Z"}]}
+                {"events":[{"id":"claude","at":"2026-12-13T06:00:00Z","afterUsedPct":30},
+                 {"id":"codex","at":"2026-12-12T10:00:00Z","recoveryPp":17,"afterUsedPct":25}]}
                 """;
             default -> throw new AssertionError(lastPath);
         };
@@ -87,6 +88,30 @@ public class StoreTest {
         assertNotNull(s.session);
     }
 
+    @Test public void detailPrefersEmailWithoutSavingItOrExposingItToWalletOnlySessions() throws Exception {
+        Store s = connected();
+        String email = "alexandra.verylongaccountname.for.android.detail.123456789@example.org";
+        Api detail = new Api((url, auth, body) -> new Api.Reply(200, """
+                {"id":"codex","accounts":[
+                {"label":"账号 A","email":"%s","plan":"Pro Annual","windows":[]},
+                {"label":"账号 B","email":"  ","windows":[]},
+                {"label":"账号 C","windows":[]},
+                {"label":"%s","email":null,"windows":[]}]}
+                """.formatted(email, email)));
+        s.refresh(detail, "pools/codex", 200L);
+        var accounts = s.detail("codex", 200L).accounts;
+        assertEquals(email, accounts.get(0).label);
+        assertEquals("Pro Annual", accounts.get(0).plan);
+        assertEquals("账号 B", accounts.get(1).label);
+        assertEquals("账号 C", accounts.get(2).label);
+        assertEquals(email, accounts.get(3).label);
+        assertFalse(Quota.JSON.toJson(s.copy()).contains("@example.org"));
+        s.session.scopes.remove("detail");
+        s.session.scopes.add("wallet");
+        s.refresh(detail, "pools/codex", 300L);
+        assertNull(s.detail("codex", 300L).accounts);
+    }
+
     @Test public void usesRawScaleForAccountPaceAndReportsUsableFable() {
         Store.Detail detail = Quota.JSON.fromJson("""
             {"id":"claude","usableFablePct":40,"accounts":[{"windows":[
@@ -102,7 +127,9 @@ public class StoreTest {
         Store s = connected();
         s.refresh(api, "forecast", 300L);
         assertEquals("codex", s.forecast.events.get(0).id);
-        assertNull(s.forecast.events.get(0).afterUsedPct);
+        assertEquals("-17%", Quota.recovery(s.forecast.events.get(0).recoveryPp, false));
+        assertEquals("—", Quota.recovery(s.forecast.events.get(1).recoveryPp, true));
+        assertFalse(Quota.JSON.toJson(s).contains("afterUsedPct"));
     }
 
     @Test public void overviewKeepsSeparateWeeklyFableAndWalletInMemory() throws Exception {

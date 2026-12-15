@@ -14,6 +14,21 @@ public class WidgetTest {
         assertFalse(WidgetPlan.large(165, 1f));
     }
 
+    @Test public void compactWidgetReservesTheAmountLineForModeAndValue() throws Exception {
+        var xml = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(new java.io.File("src/main/res/layout/single.xml"));
+        var labels = xml.getElementsByTagName("TextView");
+        java.util.Map<String, org.w3c.dom.Node> rows = new java.util.HashMap<>();
+        for (int i = 0; i < labels.getLength(); i++) {
+            var label = (org.w3c.dom.Element) labels.item(i);
+            rows.put(label.getAttribute("android:id"), label.getParentNode());
+        }
+        assertNotNull(rows.get("@+id/amount"));
+        assertSame(rows.get("@+id/mode"), rows.get("@+id/amount"));
+        assertNotSame(rows.get("@+id/pace"), rows.get("@+id/amount"));
+        assertSame(rows.get("@+id/name"), rows.get("@+id/pace"));
+    }
+
     @Test public void selectsResetBeforeRegularRefresh() {
         Quota.Summary s = Quota.summary("""
             {"schemaVersion":1,"revision":"v","generatedAt":"2026-01-01T00:00:00Z","pools":[

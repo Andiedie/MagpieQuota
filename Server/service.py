@@ -85,11 +85,11 @@ class Store:
 
     def config(self):
         if self.settings.exists():
-            return load(self.settings)
-        return preferences.defaults(load(RULES).get("refreshStale") is True)
+            return preferences.normalize(load(self.settings))
+        return preferences.defaults()
 
     def readings(self):
-        return preferences.effective(self.config(), load(self.snapshot))
+        return preferences.combined(self.config(), load(self.snapshot))
 
     def apply_token(self):
         # Only the HTTP service owns rotation. Collectors and CLI commands also open this store.
@@ -210,6 +210,9 @@ def merge(old, items):
             and "7d" not in a.get("excluded", [])
             and prev.get("windows", {}).get("7d", {}).get("used") is not None
         )
+        # Older snapshots may carry the card cache time in place of a measurement.
+        if prev.get("cached"):
+            prev = dict(prev, read=None)
         if missing_week or a.get("failed") or (a.get("read") or 0) < (prev.get("read") or 0):
             a.update(prev, failed=True)
     return items
@@ -219,12 +222,10 @@ def collect(store, force=False):
     with store.lock("collect"):
         data = load(store.snapshot)
         config = store.config()
-        refresh = config["refresh"]
-        rules = dict(
-            load(RULES), refreshStale=refresh["refreshStale"], staleMinutes=refresh["staleMinutes"]
-        )
+        minutes = config["refresh"]["staleMinutes"]
+        rules = dict(load(RULES), staleMinutes=minutes, deadline=time.monotonic() + 90)
         now = int(time.time())
-        force = force or data.get("settingsRevision", "initial") != config["revision"]
+        changed = data.get("settingsRevision") != config["revision"]
         data["settingsRevision"] = config["revision"]
         active = list(preferences.origins(config))
         data["extra"] = {tag: data.get("extra", {}).get(tag, {}) for tag, _, _ in active if tag}
@@ -232,26 +233,31 @@ def collect(store, force=False):
             work = []
             for tag, src, names in active:
                 records = data["extra"][tag] if tag else data
-                if not force and all(now < records.get(p, {}).get("next", 0) for p in names):
+                if (
+                    not force
+                    and not changed
+                    and all(now < records.get(p, {}).get("next", 0) for p in names)
+                ):
                     continue
-                interval = 60 * refresh["geminiMinutes" if src is None else "magpieMinutes"]
                 if src is None:
+                    # Recompute from the actual sample on policy edits. An edit alone is not usage.
+                    old = records.get("gemini", {})
+                    observed = min((a.get("read") or 0 for a in old.get("accounts", [])), default=0)
+                    if (
+                        not force
+                        and observed
+                        and now <= observed + minutes * 60
+                        and not old.get("error")
+                    ):
+                        old["next"] = observed + minutes * 60 + 1
+                        continue
                     task = jobs.submit(gemini, rules)
                 elif tag:
                     task = jobs.submit(forwarded, src, tag, rules)
                 else:
-                    task = jobs.submit(
-                        magpie,
-                        dict(
-                            rules,
-                            source=src,
-                            excludedAccounts=[
-                                uid for uid, item in config["overrides"].items() if not item["enabled"]
-                            ],
-                        ),
-                    )
-                work.append((records, names, task, interval))
-            for records, names, future, interval in work:
+                    task = jobs.submit(magpie, dict(rules, source=src))
+                work.append((records, names, task))
+            for records, names, future in work:
                 error = "unavailable"
                 try:
                     result = future.result()
@@ -268,10 +274,18 @@ def collect(store, force=False):
                     previous = records.get(p, {})
                     if p in result:
                         accounts = merge(previous.get("accounts", []), result[p])
+                        # Magpie cards are a local/cache read. Only stale accounts need a live query.
+                        due = now + 60
+                        if p == "gemini":
+                            due = (
+                                min((a.get("read") or 0 for a in accounts), default=checked)
+                                + minutes * 60
+                                + 1
+                            )
                         records[p] = {
                             "checked": checked,
                             "accounts": accounts,
-                            "next": checked + interval,
+                            "next": due,
                         }
                     else:
                         failures = min(6, previous.get("failures", 0) + 1)
@@ -283,9 +297,9 @@ def collect(store, force=False):
                             checked=checked,
                             next=checked + delay,
                         )
-            if work or force:
+            if work or force or changed:
                 save(store.snapshot, data)
-    return preferences.effective(config, data)
+    return preferences.combined(config, data)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -388,7 +402,6 @@ class Handler(BaseHTTPRequestHandler):
         probe = None
         with store.lock("settings"):
             config = store.config()
-            data = load(store.snapshot)
             if payload is not None:
                 if payload.get("revision") != config["revision"]:
                     return self.send_json(409, {"error": "settings_changed"})
@@ -396,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
                     if payload.get("action") == "test":
                         probe = preferences.source_input(config["sources"], payload.get("source"))
                     else:
-                        preferences.change(config, payload, data)
+                        preferences.change(config, payload)
                 except (ValueError, TypeError, OverflowError):
                     return self.send_json(400, {"error": "invalid_settings"})
                 if probe is None:
@@ -408,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
                 check_source(probe)
             except Exception:  # noqa: BLE001 - never include gateway messages or credentials
                 return self.send_json(422, {"error": "gateway_unavailable"})
-        self.send_json(200, preferences.public(config, data))
+        self.send_json(200, preferences.public(config))
 
     def do_GET(self):
         if self.path in ("/v1/settings", "/web/settings"):

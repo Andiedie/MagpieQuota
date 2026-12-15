@@ -11,7 +11,7 @@ start = datetime.now(timezone.utc).replace(microsecond=0)
 def stamp(offset):
     return (start + timedelta(seconds=offset)).isoformat()
 
-rows = [dict(provider=provider, user=f'fixture+{i}@example.invalid', plan='pro', readAt=stamp(-3600),
+rows = [dict(provider=provider, user=f'fixture+{i}@example.org', plan='pro', readAt=stamp(-3600),
              windows=[dict(name='7 days', used=24+i, resetsAt=stamp(7200))],
              resets={'count':1,'each':[{'id':'unique-card-id', 'until':stamp(20000)}]})
         for i,provider in enumerate(['codex','codex','claude','second/codex','second/grok','second/hidden'])]
@@ -32,7 +32,11 @@ class Handler(BaseHTTPRequestHandler):
         assert self.path.endswith('/v1/magpie/quotas/cards?kept=1')
         if self.path.startswith('/offline/'):return self.reply(503,[])
         if self.path.startswith('/limited/'):return self.reply(200,rows)
-        self.reply(200,rows[1:] if len(posted)>=11 else rows)
+        self.reply(200,rows[1:] if len(posted)>=12 else rows)
+        # After verifying the first automatic refresh, the next GET reports only a cache timestamp.
+        if len(posted)==9:
+            rows[4].pop('readAt',None)
+            rows[4]['asOf']=stamp(0)
     def do_POST(self):
         parsed=urlsplit(self.path)
         assert parsed.path.endswith('/v1/magpie/quotas/refresh')
@@ -53,10 +57,10 @@ if __name__=='__main__':
         try:
             subprocess.run(['build/Integration', str(http.server_port)], check=True, timeout=110, cwd=root)
             assert posted[:1]==[0] and sorted(posted[1:3])==[0,1] and sorted(posted[3:8])==list(range(5))
-            assert posted[8:9]==[4] and sorted(posted[9:11])==[0,1] and len(posted)==12
+            assert posted[8:10]==[4,4] and sorted(posted[10:12])==[0,1] and len(posted)==13
             assert sum('/offline/' in x for x in gets)==1
             assert sum('/limited/' in x for x in gets)==1
-            assert len(gets)==17, len(gets)
+            assert len(gets)==18, len(gets)
             print('PASS observed request scopes and counts',len(gets),'GETs,',len(posted),'POSTs')
         finally:
             http.shutdown();thread.join()
