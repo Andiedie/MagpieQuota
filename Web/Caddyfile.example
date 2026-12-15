@@ -1,0 +1,24 @@
+quota.example {
+	header {
+		Cache-Control "private, no-store"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'"
+		-Server
+	}
+	request_body {
+		max_size 2KB
+	}
+	@quota path /v1/pair /v1/summary /v1/forecast /v1/mac /v1/pools/claude /v1/pools/codex /v1/pools/gemini /healthz /web/pair /web/logout /web/data
+	handle @quota {
+		reverse_proxy 127.0.0.1:3436
+	}
+	@assets path / /app.js /dashboard.js /style.css /dashboard.css /manifest.webmanifest /sw.js /icon-180.png /icon-192.png /icon-512.png /claude.png /codex.png /gemini.png
+	handle @assets {
+		root * /srv/quotapace
+		file_server
+	}
+	handle {
+		respond "QuotaPace" 404
+	}
+}

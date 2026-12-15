@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center"><strong>Check your quota and next reset.</strong><br>
-Check Claude, Codex and Gemini usage in the Mac menu bar or on your iPad and Android home screens.</p>
+Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on your iPad and Android home screens.</p>
 
 <p align="center">
   <a href="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -23,7 +23,7 @@ Check Claude, Codex and Gemini usage in the Mac menu bar or on your iPad and And
 
 <p align="center"><em>These screenshots show the earlier macOS 1.4.1 client with sample data.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and create a separate invitation for each device. The [iPad](iPad/) and [Android](Android/) apps and widgets use the same snapshots. Local sources are still available on the Mac.
+**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and create a separate invitation for each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac.
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. If you stop using Claude now, the next reset brings the total back to **75%**.
 

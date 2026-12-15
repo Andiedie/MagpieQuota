@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f3f6f6">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="QuotaPace">
+  <title>QuotaPace</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="sync" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6m-5 5a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
+    <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="install" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M5 12H3v8h18v-8h-2"/></symbol>
+  </svg>
+  <div id="loading" role="status"><img src="/icon-192.png" width="42" height="42" alt="">QuotaPace<noscript>请启用 JavaScript 查看额度。</noscript></div>
+  <main id="pair" hidden>
+    <div class="pair-box">
+      <div class="cover">
+        <div class="brand"><img src="/icon-192.png" alt="">QuotaPace</div>
+        <svg id="waves" viewBox="0 0 360 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+        <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+      </div>
+      <div class="pair-form">
+        <h1>配对此浏览器</h1>
+        <p class="muted">输入配对码，在这里查看你的订阅额度。</p>
+        <form id="pair-form" autocomplete="off" method="post" novalidate>
+          <label for="code">一次性配对码</label>
+          <input id="code" required type="text" maxlength="32" autocapitalize="characters" spellcheck="false" autocorrect="off" placeholder="XXXX-XXXX-XXXX-XXXX" aria-describedby="pair-error">
+          <label for="device">设备名称</label>
+          <input id="device" type="text" required maxlength="48" placeholder="用于识别这台设备">
+          <div id="pair-error" role="alert"></div>
+          <button class="primary" id="connect">配对并查看额度 <svg><use href="#arrow"/></svg></button>
+        </form>
+        <details class="help"><summary>如何获取配对码？</summary>
+          <p>在 Mac 上打开「配对新设备.command」，或在部署服务的主机上运行以下命令。</p>
+          <code>~/.local/bin/quotapace invite --scope detail</code>
+          <p>每个配对码只能用一次，10 分钟内有效。请在自己的设备上配对。</p>
+        </details>
+      </div>
+    </div>
+  </main>
+  <div id="board" hidden>
+    <header><div class="frame toolbar">
+      <div class="brand"><img src="/icon-192.png" alt="">QuotaPace</div>
+      <span id="last-sync" role="status"></span>
+      <button type="button" id="refresh" class="icon" title="立即同步" aria-label="立即同步"><svg><use href="#sync"/></svg></button>
+      <button type="button" id="settings" class="icon" title="设置" aria-label="设置"><svg><use href="#tune"/></svg></button>
+    </div></header>
+    <main class="frame">
+      <div id="notice" role="status"></div>
+      <div class="line heading"><h1>周额度</h1>
+        <div class="seg" aria-label="额度视角" role="group"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div>
+      </div>
+      <div id="pools" aria-label="供应商"></div>
+      <div id="panels"><section id="accounts" class="panel" aria-label="账号明细"></section><section id="forecast" class="panel" aria-label="未来七天重置预测"></section></div>
+      <footer><span>时间按本地时区显示</span><button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button></footer>
+    </main>
+  </div>
+  <dialog id="options" aria-labelledby="settings-title">
+    <div class="line"><h2 id="settings-title">设置</h2><button class="icon dismiss" aria-label="关闭设置"><svg><use href="#close"/></svg></button></div>
+    <div class="setting line"><span>外观</span><div class="seg" role="group" aria-label="外观"><button data-theme="auto">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div></div>
+    <div id="device-info"></div>
+    <details class="help"><summary>怎么看配速和进度条？</summary>
+      <p>配速表示当前用量与匀速预期相差的百分点。红色代表用得快，绿色代表有富余。切换到剩余视角时，差值符号随之反转。</p>
+      <p>进度条始终填充已用量。账号进度按原始额度绘制，竖线标出匀速位置，紫线标出自设上限。账号百分比按可用上限计算。</p>
+      <p>前台每 10 分钟同步一次，临近重置时会提早同步。同步只读取服务端快照。读数时间以供应商实测为准。</p>
+    </details>
+    <button class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+    <p class="muted">退出会撤销此浏览器的权限，再次访问需要新的配对码。</p>
+    <div id="exit-error" role="alert"></div>
+    <button id="logout" class="danger">退出并解除配对</button>
+  </dialog>
+  <dialog id="install-guide" aria-labelledby="install-title">
+    <div class="line"><h2 id="install-title">添加到主屏幕</h2><button class="icon dismiss" aria-label="关闭安装说明"><svg><use href="#close"/></svg></button></div>
+    <h3>iPad 和 iPhone</h3><p>在 Safari 中点共享按钮，选择「添加到主屏幕」，如有「作为网页 App 打开」选项，请打开它。</p>
+    <h3>Android 和电脑</h3><p>打开浏览器菜单，选择「安装 QuotaPace」或「添加到主屏幕」。电脑上也可使用地址栏里的安装按钮。</p>
+    <p class="muted">建议先安装再配对。主屏幕应用可能有独立的登录状态，首次打开时可能需要新的配对码。</p>
+    <button id="install-app" class="primary" hidden>安装 QuotaPace</button>
+  </dialog>
+</body>
+</html>

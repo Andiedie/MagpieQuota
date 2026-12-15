@@ -7,11 +7,12 @@
 | 平台 | 运行方式 |
 | --- | --- |
 | Linux 服务 | `python3 -B -m unittest discover -s Server -v` 和 `sh -n Server/install.sh`，无需登录上游 |
+| Web | 按 [Web 浏览器检查](Web/README.md#浏览器检查) 运行 `Web/checks.py`，检查 Chromium 和 WebKit |
 | Android | 在 `Android/` 使用 JDK 17 和 Android SDK 35，运行 `./gradlew testDebugUnitTest assembleDebug` |
 | iPad 和小组件 | 在 `iPad/` 运行 `xcodebuild -project QuotaPace.xcodeproj -scheme QuotaPace -destination 'generic/platform=iOS Simulator' build` |
 | macOS | 在仓库根目录运行 `sh scripts/check.sh` |
 
-服务端或客户端更改接口时，核对三个客户端的字段、空值和日期解析。测试使用临时配对和合成数据，提交前排除真实服务地址、配对码、设备令牌及私有快照。
+服务端或客户端更改接口时，核对各客户端的字段、空值和日期解析。测试使用临时配对和合成数据，提交前排除真实服务地址、配对码、设备令牌及私有快照。
 
 ## macOS 本地验证
 

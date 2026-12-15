@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center"><strong>还剩多少额度，什么时候重置？</strong><br>
-在 Mac 菜单栏、iPad 和 Android 桌面查看 Claude、Codex 和 Gemini 的额度与消耗配速。</p>
+在浏览器、Mac 菜单栏、iPad 和 Android 桌面查看 Claude、Codex 和 Gemini 的额度与消耗配速。</p>
 
 <p align="center">
   <a href="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml/badge.svg?branch=main"></a>
@@ -23,7 +23,7 @@
 
 <p align="center"><em>截图来自改名前的 macOS 1.4.1，账号和额度均为示例。</em></p>
 
-**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，再为每台设备生成单独的配对邀请。[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。升级后仍可使用原来的 Mac 本地来源。
+**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，再为每台设备生成单独的配对邀请。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。
 
 **Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。如果接下来不再使用 Claude，明天第一个账号重置后，合计剩余额度会回到 **75%**。
 

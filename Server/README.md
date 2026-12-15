@@ -42,6 +42,10 @@ QuotaPace 在运行 Magpie 的 Linux 主机上收集订阅用量，供已配对�
 
 `GET /v1/summary` 返回按 Claude、Codex、Gemini 排序的 `pools`。各比例用 0 至 100 的数值表示，配速用百分点，未知值为 `null`。时间用 UTC ISO 8601。`GET /v1/pools/{id}` 返回账号额度窗口与可选钱包信息。`GET /v1/forecast` 按时间返回未来七天的重置。`GET /v1/mac` 提供兼容 Mac 客户端的 Swift Codable 格式，此接口时间按 2001 年起的秒数表示。
 
+## 可选的网页入口
+
+按 [Web 部署说明](../Web/README.md) 在同一 HTTPS 域名提供静态文件和三个浏览器接口。浏览器发出请求时需要 `X-QuotaPace: web`，写请求还需同源 `Origin`。`POST /web/pair` 接受 `code` 和 `device`，只通过安全的 HttpOnly Cookie 保留浏览器凭据。`GET /web/data` 从同一份快照返回范围内的概览、预测和明细。`POST /web/logout` 接受当前 `deviceId`，撤销此浏览器授权。原生客户端仍按原来的 `/v1` 协议连接。
+
 ## 停用
 
 先从反向代理移除本站点，再执行 `systemctl --user disable --now quotapace-collect.timer quotapace.service`。已启动的一次性采集任务可用 `systemctl --user stop quotapace-collect.service` 停止。保留私有状态与配置后可以恢复原来的设备配对。

@@ -12,6 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -22,6 +23,8 @@ from views import detail, forecast, mac_snapshot, summary
 BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "quotapace"
 RULES = CONFIG / "quotapace/rules.json"
 MAX_BODY = 2048
+WEB_COOKIE = "__Host-qp"
+WEB_LIFETIME = 180 * 86400
 
 
 def encoded(obj):
@@ -69,12 +72,17 @@ class Store:
         now = int(time.time())
         with self.lock("devices"):
             data = load(self.auth)
+            data["devices"] = {
+                key: d
+                for key, d in data["devices"].items()
+                if "webUntil" not in d or d["webUntil"] > now
+            }
             data["invites"] = {k: v for k, v in data["invites"].items() if v["until"] > now}
             data["invites"][digest(code)] = {"until": now + 600, "scopes": scopes}
             save(self.auth, data)
         return "-".join(code[i : i + 4] for i in range(0, 16, 4))
 
-    def pair(self, code, device):
+    def pair(self, code, device, *, browser=False):
         if not isinstance(code, str) or not isinstance(device, str):
             return None
         code = code.upper().replace("-", "").strip()
@@ -92,6 +100,8 @@ class Store:
                 "created": iso(time.time()),
                 "scopes": invite["scopes"],
             }
+            if browser:
+                record["webUntil"] = int(time.time()) + WEB_LIFETIME
             data["devices"][digest(token)] = record
             save(self.auth, data)
             return {
@@ -102,7 +112,10 @@ class Store:
             }
 
     def devices(self):
-        return list(load(self.auth)["devices"].values())
+        now = time.time()
+        return [
+            r for r in load(self.auth)["devices"].values() if "webUntil" not in r or r["webUntil"] > now
+        ]
 
     def revoke(self, uid):
         with self.lock("devices"):
@@ -114,11 +127,21 @@ class Store:
                     return True
         return False
 
+    def web_device(self, cookie):
+        try:
+            value = SimpleCookie(cookie).get(WEB_COOKIE)
+        except CookieError:
+            return None
+        if not value:
+            return None
+        record = load(self.auth)["devices"].get(digest(value.value))
+        return record if record and record.get("webUntil", 0) > time.time() else None
+
     def permissions(self, header):
         if not header.startswith("Bearer ") or len(header) > 120:
             return set()
         record = load(self.auth)["devices"].get(digest(header[7:]))
-        return set(record["scopes"]) if record else set()
+        return set(record["scopes"]) if record and "webUntil" not in record else set()
 
 
 def merge(old, items):
@@ -192,18 +215,39 @@ class Handler(BaseHTTPRequestHandler):
         # Omit raw URLs, device IDs and headers from logs.
         pass
 
-    def send_json(self, code, body):
+    def send_json(self, code, body, *, cookie=None):
         payload = encoded(body)
         self.send_response(code)
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if cookie is not None:
+            age = WEB_LIFETIME if cookie else 0
+            self.send_header(
+                "Set-Cookie",
+                f"{WEB_COOKIE}={cookie}; Path=/; Max-Age={age}; Secure; HttpOnly; SameSite=Strict",
+            )
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
 
+    def web_request(self):
+        # Only the first-party UI sends this header. No cross-origin preflight is allowed.
+        origin = self.headers.get("Origin")
+        return (
+            self.headers.get("X-QuotaPace") == "web"
+            and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+            and (
+                (not origin and self.command == "GET")
+                or origin == "https://" + self.headers.get("Host", "")
+            )
+        )
+
     def do_POST(self):
-        if self.path != "/v1/pair":
+        browser = self.path in {"/web/pair", "/web/logout"}
+        if browser and not self.web_request():
+            return self.send_json(403, {"error": "same_origin_required"})
+        if not browser and self.path != "/v1/pair":
             return self.send_json(404, {"error": "not_found"})
         if self.headers.get_content_type() != "application/json":
             return self.send_json(415, {"error": "json_required"})
@@ -216,15 +260,46 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(400, {"error": "invalid_request"})
         except (ValueError, RecursionError):
             return self.send_json(400, {"error": "invalid_request"})
-        pair = self.server.store.pair(payload.get("code"), payload.get("device"))
+        if browser:
+            device = self.server.store.web_device(self.headers.get("Cookie", ""))
+            if self.path == "/web/logout":
+                if device:
+                    # Another tab may have paired a different account since this page loaded.
+                    if device["id"] != payload.get("deviceId"):
+                        return self.send_json(409, {"error": "device_changed"})
+                    self.server.store.revoke(device["id"])
+                return self.send_json(200, {"disconnected": True}, cookie="")
+            if device:
+                return self.send_json(409, {"error": "already_paired"})
+        pair = self.server.store.pair(payload.get("code"), payload.get("device"), browser=browser)
         if not pair:
             return self.send_json(401, {"error": "invalid_invitation"})
-        self.send_json(200, pair)
+        cookie = pair.pop("token") if browser else None
+        self.send_json(200, pair, cookie=cookie)
 
     def do_GET(self):
         store = self.server.store
         if self.path == "/healthz":
             return self.send_json(200, {"service": "QuotaPace", "version": 1})
+        if self.path == "/web/data":
+            if not self.web_request():
+                return self.send_json(403, {"error": "same_origin_required"})
+            device = store.web_device(self.headers.get("Cookie", ""))
+            if not device:
+                return self.send_json(401, {"error": "device_unauthorized"})
+            now = int(time.time())
+            data = load(store.snapshot)
+            body = {
+                "deviceId": device["id"],
+                "device": device["label"],
+                "scopes": device["scopes"],
+                "summary": summary(data, now),
+                "forecast": forecast(data, now),
+                "details": {},
+            }
+            if "detail" in device["scopes"]:
+                body["details"] = {p: detail(p, data, now, device["scopes"]) for p in LABELS}
+            return self.send_json(200, body)
         scopes = store.permissions(self.headers.get("Authorization", ""))
         if not scopes:
             return self.send_json(401, {"error": "device_unauthorized"})
