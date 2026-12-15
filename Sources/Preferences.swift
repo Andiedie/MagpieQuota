@@ -53,11 +53,24 @@ struct Preferences: Codable, Equatable {
     var staleMinutes = 10
     var perspective: Perspective = .remaining
     var showEmail = true
+    // Local sources, ordering and polling policy remain intact while the server is active.
+    var server: ServerLink? = nil
+    private static let serverRows = ["local|claude", "local|codex", "local|agy-cli"]
+    func usesFable(_ group: Group) -> Bool {
+        group.hasFable && (server != nil || fable.contains(group.id))
+    }
+    func providerName(_ provider: String) -> String {
+        server != nil && provider == "codex" ? "Codex" : brand(provider)
+    }
+    func sourceName(_ key: String) -> String {
+        server == nil ? (source(key)?.name ?? "") : "服务器"
+    }
     func shouldRefresh(read: Date?, at now: Date) -> Bool {
-        active && minutes > 0 && now.timeIntervalSince(read ?? .distantPast) > Double(staleMinutes) * 60
+        server == nil && active && minutes > 0 && now.timeIntervalSince(read ?? .distantPast) > Double(staleMinutes) * 60
     }
     var selected: [String] {
-        order.filter { key in sources.contains { $0.enabled && key.hasPrefix($0.id + "|") } }
+        if server != nil { return Self.serverRows }
+        return order.filter { key in sources.contains { $0.enabled && key.hasPrefix($0.id + "|") } }
     }
     var visible: [String] { Array(selected.prefix(3)) }
     func source(_ key: String) -> Source? { sources.first { key.hasPrefix($0.id + "|") } }
@@ -104,6 +117,7 @@ extension Preferences {
         }
         perspective = try box.decodeIfPresent(Perspective.self, forKey: .perspective) ?? .remaining
         showEmail = try box.decodeIfPresent(Bool.self, forKey: .showEmail) ?? true
+        server = try box.decodeIfPresent(ServerLink.self, forKey: .server)
     }
 }
 struct Snapshot: Codable {
@@ -144,22 +158,22 @@ enum Storage {
     }
 }
 enum Keys {
-    private static func query(_ id: String) -> JSON {
+    private static func query(_ id: String, service: String) -> JSON {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "fun.ssoo.MagpieQuota.gateway", kSecAttrAccount as String: id,
+            kSecAttrService as String: service, kSecAttrAccount as String: id,
             kSecAttrSynchronizable as String: false,
         ]
     }
-    static func get(_ id: String) -> String? {
-        var q = query(id)
+    static func get(_ id: String, service: String = "fun.ssoo.MagpieQuota.gateway") -> String? {
+        var q = query(id, service: service)
         q[kSecReturnData as String] = true
         var r: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &r) == errSecSuccess, let d = r as? Data else { return nil }
         return String(data: d, encoding: .utf8)
     }
-    static func set(_ id: String, _ value: String) -> Bool {
-        var q = query(id)
+    static func set(_ id: String, _ value: String, service: String = "fun.ssoo.MagpieQuota.gateway") -> Bool {
+        var q = query(id, service: service)
         if value.isEmpty {
             let result = SecItemDelete(q as CFDictionary)
             return result == errSecSuccess || result == errSecItemNotFound

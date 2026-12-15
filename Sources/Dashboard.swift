@@ -9,6 +9,8 @@ import AppKit
     private var pending = RefreshQueue(), worker: Task<Void, Never>?, revision = 0, pass = 0, sleeping = false,
         stopped = false
     private let service = Gateway(), persistent: Bool
+    private let serverClient: ServerClient, serverKeys: ServerKeys
+    private var localSnapshot: Snapshot?
     private let writes = DispatchQueue(label: "fun.ssoo.MagpieQuota.storage", qos: .utility)
     private var saveFailed = false
     // A short-lived cache only for an unchanged overview. Discard expanded content on close.
@@ -35,9 +37,15 @@ import AppKit
             return value
         }
     }
-    init(prefs: Preferences, snapshot: Snapshot, persistent: Bool = true) {
+    init(
+        prefs: Preferences, snapshot: Snapshot, persistent: Bool = true,
+        serverClient: ServerClient = ServerClient(), serverKeys: ServerKeys = .keychain
+    ) {
         self.prefs = prefs
-        data = snapshot
+        self.serverClient = serverClient
+        self.serverKeys = serverKeys
+        localSnapshot = prefs.server == nil ? nil : snapshot
+        data = prefs.server == nil ? snapshot : Snapshot()
         self.persistent = persistent
         super.init()
         if let button = item.button {
@@ -151,7 +159,7 @@ import AppKit
             paintCount += 1
             updateTip()
         }
-        button.setAccessibilityLabel("Magpie Quota")
+        button.setAccessibilityLabel("QuotaPace")
         button.setAccessibilityValue(tray.tooltip)
     }
     @objc private func updateTip() {
@@ -320,8 +328,9 @@ import AppKit
         popup?.performClose(nil)
         let menu = NSMenu()
         let rows: [(String, Selector, String)] = [
-            ("额度概览", #selector(openOverview), ""), ("全部刷新", #selector(refreshAll), "r"),
-            ("设置", #selector(settings), ","), ("退出 Magpie Quota", #selector(quit), "q"),
+            ("额度概览", #selector(openOverview), ""),
+            (prefs.server == nil ? "全部刷新" : "同步读数", #selector(refreshAll), "r"),
+            ("设置", #selector(settings), ","), ("退出 QuotaPace", #selector(quit), "q"),
         ]
         for (index, r) in rows.enumerated() {
             if index == 3 { menu.addItem(.separator()) }
@@ -338,7 +347,9 @@ import AppKit
         if editor == nil {
             let w = SettingsWindow(
                 prefs: prefs, snapshot: data, apply: { [weak self] in self?.configure($0) },
-                discover: { [weak self] in self?.request(.discover) })
+                discover: { [weak self] in self?.request(.discover) },
+                connect: { [weak self] address, code in try await self?.connect(address: address, code: code) },
+                disconnect: { [weak self] in try self?.disconnect() })
             w.window?.delegate = self
             editor = w
         }
@@ -350,6 +361,7 @@ import AppKit
     }
     func windowWillClose(_ note: Notification) {
         if note.object as? NSWindow === editor?.window {
+            editor?.cancelPairing()
             editor = nil
             schedule()
         }
@@ -369,7 +381,54 @@ import AppKit
         case .quit: quit()
         }
     }
+    func connect(address: String, code: String) async throws {
+        let pairing = try await serverClient.pair(address: address, code: code)
+        try Task.checkCancellation()
+        guard !stopped else { throw CancellationError() }
+        guard serverKeys.save(pairing.link.keyID, pairing.token) else {
+            throw ReadError("无法保存设备令牌，请检查钥匙串后使用新邀请码。")
+        }
+        do {
+            try switchServer(to: pairing.link)
+        } catch {
+            if prefs.server != pairing.link { _ = serverKeys.save(pairing.link.keyID, "") }
+            throw error
+        }
+    }
+    func disconnect() throws {
+        guard prefs.server != nil else { return }
+        try switchServer(to: nil)
+    }
+    private func switchServer(to link: ServerLink?) throws {
+        let old = prefs.server
+        var change = prefs
+        change.server = link
+        // Serialize with any outstanding local cache writes before publishing a new mode.
+        if persistent {
+            do { try writes.sync { try Storage.save(change, "preferences") } }
+            catch { throw ReadError("无法保存来源设置，请检查本机存储权限。") }
+        }
+        revision += 1
+        worker?.cancel()
+        pending = RefreshQueue()
+        expanded.removeAll()
+        notice = nil
+        clearAt = nil
+        if old == nil { localSnapshot = data }
+        prefs = change
+        data = link == nil ? localSnapshot ?? Snapshot() : Snapshot()
+        if link == nil { localSnapshot = nil }
+        paint()
+        refreshPanel()
+        scheduleSync()
+        editor?.update(prefs, data, busy: false)
+        if persistent || link != nil { request(.discover) } else { schedule() }
+        if let old, !serverKeys.save(old.keyID, "") {
+            throw ReadError("已切换来源，但无法移除旧设备令牌。请在服务器撤销旧设备。")
+        }
+    }
     func configure(_ new: Preferences) {
+        guard new.server == prefs.server else { return }
         let prev = prefs
         let changedSources = prev.sources != new.sources
         let changedSelection = Set(prev.selected) != Set(new.selected)
@@ -401,12 +460,12 @@ import AppKit
         if persistent && (changedSources || changedSelection) { request(.discover) } else { schedule() }
     }
     private func persist(includePreferences: Bool = false) {
-        guard persistent else { return }
-        let snapshot = data
+        guard persistent, includePreferences || prefs.server == nil else { return }
+        let snapshot = prefs.server == nil ? data : nil
         let config = prefs
         writes.async { [weak self] in
             do {
-                try Storage.save(snapshot, "snapshot")
+                if let snapshot { try Storage.save(snapshot, "snapshot") }
                 if includePreferences { try Storage.save(config, "preferences") }
             } catch {
                 DispatchQueue.main.async { [weak self] in
@@ -416,8 +475,9 @@ import AppKit
             }
         }
     }
-    func request(_ scope: Scope) {
+    func request(_ requested: Scope) {
         guard !stopped else { return }
+        let scope: Scope = prefs.server != nil && requested.manual ? .all : requested
         if let working, working.covers(scope), worker?.isCancelled != true {
             schedule()
             return
@@ -443,10 +503,16 @@ import AppKit
         let config = prefs
         let prior = data
         let service = self.service
+        let client = serverClient, keys = serverKeys
         refreshPanel()
         editor?.update(config, prior, busy: true)
         schedule()
         worker = Task.detached(priority: scope.manual ? .userInitiated : .utility) { [weak self] in
+            if let link = config.server {
+                let result = await client.collect(link, keys: keys, previous: prior)
+                await self?.finished(result, token: token, scope: scope)
+                return
+            }
             let result = await service.collect(config, previous: prior, scope: scope) { [weak self] snap in
                 if scope.manual || prior.groups.isEmpty {
                     DispatchQueue.main.async { [weak self] in

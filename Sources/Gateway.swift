@@ -26,7 +26,7 @@ struct ReadError: Error, LocalizedError {
     var errorDescription: String? { text }
     init(_ text: String) { self.text = text }
 }
-private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
@@ -84,7 +84,9 @@ private final class Limits {
 struct Outcome {
     var snapshot: Snapshot
     var attempts = 0, updated = 0, failed = 0, recent = 0
+    var serverMessage: String?
     var message: String {
+        if let serverMessage { return serverMessage }
         if failed > 0 { return "\(updated) 个已更新，\(failed) 个失败" + (recent > 0 ? "，\(recent) 个沿用原读数" : "") }
         if recent > 0 { return "\(updated) 个已更新，\(recent) 个沿用原读数" }
         return updated > 0 ? "已更新 \(updated) 个账号" : "已同步 Magpie 读数"
@@ -210,6 +212,7 @@ final class Gateway {
     func collect(_ prefs: Preferences, previous: Snapshot, scope: Scope, progress: ((Snapshot) -> Void)? = nil)
         async -> Outcome
     {
+        guard prefs.server == nil else { return Outcome(snapshot: Snapshot(), failed: 1) }
         var out = Outcome(snapshot: previous)
         let rules = Storage.rules()
         var shared = [String: [JSON]]()

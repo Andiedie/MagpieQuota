@@ -4,11 +4,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
-XDG_CONFIG_HOME=$(mktemp -d "${TMPDIR:-$PWD/build}/magpie-test.XXXXXX")
+XDG_CONFIG_HOME=$(mktemp -d "${TMPDIR:-$PWD/build}/quotapace-test.XXXXXX")
 export XDG_CONFIG_HOME
 trap 'rmdir "$XDG_CONFIG_HOME"' EXIT
 /usr/bin/python3 -B Tests/test_metadata.py
+/usr/bin/python3 -B Tests/test_bundle.py
 sh test.sh
+sh Tests/run.sh Server
 /usr/bin/python3 -B Tests/fixture.py
 sh build.sh
-codesign --verify --strict --verbose=2 build/MagpieQuota.app
+codesign --verify --strict --verbose=2 build/QuotaPace.app

@@ -1,0 +1,89 @@
+import Foundation
+
+struct Session: Codable {
+    let id: UUID
+    let base: URL
+    let serviceId, token: String
+    let scopes: Set<String>
+}
+
+struct Forecast: Decodable {
+    struct Event: Decodable {
+        let id: Provider
+        let at: Date
+        let recoveryPp, afterUsedPct: Double?
+    }
+    let events: [Event]
+
+    func upcoming(at now: Date, provider: Provider? = nil) -> [Event] {
+        events.filter { $0.at > now && $0.at.timeIntervalSince(now) <= 7 * 86400 && (provider == nil || $0.id == provider) }
+            .sorted { $0.at < $1.at }
+    }
+}
+
+// Never forward the invitation or the bearer token on a redirect.
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+struct Client {
+    typealias Transport = (URLRequest) async throws -> (Data, Int)
+    var transport: Transport = { request in
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw ServiceError.unavailable }
+        return (data, http.statusCode)
+    }
+
+    static func validate(status: Int, pairing: Bool) throws {
+        switch status {
+        case 200...299: return
+        case 400...499 where pairing && status != 429: throw ServiceError.invitation
+        case 401: throw ServiceError.expired
+        case 403: throw ServiceError.forbidden
+        default: throw ServiceError.unavailable
+        }
+    }
+
+    static func session(base: URL, response: Data) throws -> Session {
+        struct Grant: Decodable {
+            let token, serviceId: String
+            let scopes: Set<String>
+        }
+        let grant = try Wire.decode(Grant.self, response)
+        guard !grant.serviceId.isEmpty, !grant.token.isEmpty,
+              !grant.token.contains(where: { $0.isWhitespace }) else { throw ServiceError.incompatible }
+        guard grant.scopes.contains("summary") else { throw ServiceError.forbidden }
+        return Session(id: UUID(), base: base, serviceId: grant.serviceId, token: grant.token, scopes: grant.scopes)
+    }
+
+    static func parseSummary(_ data: Data) throws -> Summary {
+        let value = try Wire.decode(Summary.self, data)
+        guard value.schemaVersion == 1, Set(value.pools.map(\.id)).count == value.pools.count,
+              value.pools.allSatisfy({ $0.period == "7d" }) else { throw ServiceError.incompatible }
+        return value
+    }
+
+    func pair(address: String, code: String) async throws -> Session {
+        let base = try Endpoint.base(address)
+        let (data, status) = try await transport(Endpoint.pair(code).request(base, token: nil))
+        try Self.validate(status: status, pairing: true)
+        return try Self.session(base: base, response: data)
+    }
+
+    func get(_ resource: Endpoint, using session: Session) async throws -> Data {
+        let (data, status) = try await transport(resource.request(session.base, token: session.token))
+        try Self.validate(status: status, pairing: false)
+        return data
+    }
+}

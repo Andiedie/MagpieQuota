@@ -963,4 +963,7 @@ for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
         check(ratio >= 4.5, "readable reset time on a solid background")
     }
 }
+check(editor.window?.title == "QuotaPace 设置", "new settings window identity")
+check(Tray(prefs: Preferences(sources: [], order: []), data: Snapshot(), now: now).tooltip.hasPrefix("QuotaPace"),
+      "empty tray identifies QuotaPace")
 print("PASS \(tests) assertions")

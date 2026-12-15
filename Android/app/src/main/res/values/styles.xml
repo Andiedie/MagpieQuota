@@ -1,0 +1,25 @@
+<resources>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#1B242D</item>
+        <item name="android:statusBarColor">#1B242D</item>
+        <item name="android:navigationBarColor">#26333E</item>
+        <item name="android:colorAccent">#79E3CE</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <string name="widget_description">周额度、匀速偏差和重置时间。可固定一家或随尺寸展示三家。</string>
+    <style name="Cell">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">#F2F6FA</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+    <style name="Cell.Hint">
+        <item name="android:textColor">#B1C2CD</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+</resources>

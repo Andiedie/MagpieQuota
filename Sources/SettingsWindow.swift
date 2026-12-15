@@ -75,24 +75,33 @@ final class SettingsWindow: NSWindowController {
     private var scroll = OverlayScroll(), offsets = [Int: CGFloat](), page = 0
     private var searching = false
     private let login: LoginItem
+    private let connect: @MainActor (String, String) async throws -> Void
+    private let disconnect: @MainActor () throws -> Void
+    private var pairingTask: Task<Void, Never>?
+    private weak var invitation: NSSecureTextField?
+    private weak var submitPairing: TapButton?
     private weak var loginToggle: Toggle?
     private weak var loginApproval: TapButton?
     private let width: CGFloat = 506, height: CGFloat = 468
     init(
         prefs: Preferences, snapshot: Snapshot, apply: @escaping (Preferences) -> Void,
-        discover: @escaping () -> Void, login: LoginItem = .system
+        discover: @escaping () -> Void, login: LoginItem = .system,
+        connect: @escaping @MainActor (String, String) async throws -> Void = { _, _ in throw CancellationError() },
+        disconnect: @escaping @MainActor () throws -> Void = { throw CancellationError() }
     ) {
         self.prefs = prefs
         self.snapshot = snapshot
         self.apply = apply
         self.discover = discover
         self.login = login
+        self.connect = connect
+        self.disconnect = disconnect
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 506, height: 468),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: w)
         w.isReleasedWhenClosed = false
-        w.title = "Magpie Quota 设置"
+        w.title = "QuotaPace 设置"
         w.center()
         tabs.segmentStyle = .rounded
         tabs.target = self
@@ -140,7 +149,7 @@ final class SettingsWindow: NSWindowController {
         self.prefs = prefs
         snapshot = snap
         searching = busy
-        if window?.attachedSheet == nil { render(page) }
+        if invitation == nil && window?.attachedSheet == nil { render(page) }
     }
     private func change(_ adjust: (inout Preferences) -> Void) {
         adjust(&prefs)
@@ -174,6 +183,98 @@ final class SettingsWindow: NSWindowController {
             }
         }
     }
+    func cancelPairing() {
+        pairingTask?.cancel()
+        pairingTask = nil
+        invitation?.stringValue = ""
+        invitation = nil
+    }
+    private func pairingForm() {
+        let root = Surface(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        root.bg = .windowBackgroundColor
+        window?.contentView = root
+        root.text("连接 QuotaPace Server", 26, 26, 450, 19, .semibold)
+        root.text("配对后只读取服务器快照。本机来源会暂停，随时可以切回。", 26, 64, 454, 13)
+        root.text("服务器地址", 26, 112, 450, 13, .medium)
+        let address = NSTextField(string: prefs.server?.address ?? "")
+        address.placeholderString = "https://"
+        address.setAccessibilityLabel("服务器 HTTPS 地址")
+        address.frame = NSRect(x: 26, y: 138, width: 454, height: 26)
+        address.cell?.isScrollable = true
+        root.addSubview(address)
+        root.text("一次性邀请码", 26, 190, 450, 13, .medium)
+        let code = NSSecureTextField(frame: NSRect(x: 26, y: 216, width: 454, height: 26))
+        code.setAccessibilityLabel("一次性邀请码")
+        code.placeholderString = "16 位大写英文字母或数字，可含连字符"
+        root.addSubview(code)
+        invitation = code
+        root.text("只向此地址发送邀请码。设备令牌仅保存在本机钥匙串。", 26, 260, 454, 12, .regular, .secondaryLabelColor)
+        let status = root.text("", 26, 309, 454, 13, .regular, .systemRed)
+        status.maximumNumberOfLines = 3
+        status.lineBreakMode = .byWordWrapping
+        status.frame.size.height = 66
+        root.button(230, 413, 99, "取消") { [weak self] in
+            self?.cancelPairing()
+            self?.render(1)
+        }.keyEquivalent = "\u{1b}"
+        let submit = root.button(345, 411, 142, "配对并连接", blue: true, h: 32) { [weak self] in
+            guard let self, self.pairingTask == nil, let submit = self.submitPairing else { return }
+            let host = address.stringValue, value = code.stringValue
+            code.stringValue = ""
+            submit.isEnabled = false
+            address.isEnabled = false
+            code.isEnabled = false
+            status.textColor = .secondaryLabelColor
+            status.stringValue = "正在配对…"
+            let connect = self.connect
+            self.pairingTask = Task { @MainActor [weak self] in
+                do {
+                    try await connect(host, value)
+                    guard !Task.isCancelled, let self else { return }
+                    self.pairingTask = nil
+                    self.invitation = nil
+                    self.render(1)
+                } catch {
+                    guard !Task.isCancelled, let self else { return }
+                    self.pairingTask = nil
+                    submit.isEnabled = true
+                    address.isEnabled = true
+                    code.isEnabled = true
+                    status.textColor = .systemRed
+                    status.stringValue = error.localizedDescription
+                    self.window?.makeFirstResponder(code)
+                }
+            }
+        }
+        submit.keyEquivalent = "\r"
+        submitPairing = submit
+        window?.makeFirstResponder(address.stringValue.isEmpty ? address : code)
+    }
+    private func serverDetails(_ root: Surface, _ list: Surface, _ link: ServerLink) {
+        root.text("QuotaPace Server · 只读", 22, 64, 290, 15, .semibold)
+        root.button(366, 57, 118, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
+            [weak self] in self?.discover()
+        }.isEnabled = !searching
+        list.text(link.address, 18, 18, 432, 13, .medium)
+        let error = snapshot.errors["local"]
+        let status = snapshot.checked["local"].map { "上次同步 " + age($0) } ?? "等待读数"
+        list.text(error ?? status, 18, 46, 432, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
+        list.line(82, 16)
+        list.text("Claude、Codex、Gemini", 18, 101, 430, 13, .medium)
+        list.text("只读取服务器快照，不会向供应商发起刷新。本机来源已暂停。", 18, 130, 435, 12, .regular, .secondaryLabelColor)
+        list.text("断开会移除本机令牌。再次连接需要新邀请码。", 18, 160, 430, 12, .regular, .secondaryLabelColor)
+        list.button(14, 202, 128, "重新配对…", blue: true) { [weak self] in self?.pairingForm() }
+        list.button(290, 202, 164, "断开并返回本机") { [weak self] in
+            guard let self else { return }
+            do { try self.disconnect() }
+            catch {
+                guard let window = self.window else { return }
+                let alert = NSAlert()
+                alert.messageText = error.localizedDescription
+                alert.beginSheetModal(for: window)
+            }
+        }
+    }
     func render(_ index: Int) {
         if scroll.documentView != nil { offsets[page] = scroll.contentView.bounds.minY }
         page = index
@@ -189,6 +290,14 @@ final class SettingsWindow: NSWindowController {
         var y: CGFloat = 0
         switch index {
         case 1:
+            if let link = prefs.server {
+                serverDetails(root, list, link)
+                y = 251
+                break
+            }
+            root.button(15, 422, 254, "连接 QuotaPace Server…", "link", blue: true) { [weak self] in
+                self?.pairingForm()
+            }
             root.text("Magpie 来源", 22, 64, 230, 15, .semibold)
             let reload = root.button(266, 57, 104, searching ? "检测中…" : "重新检测", "arrow.clockwise", blue: true) {
                 [weak self] in self?.discover()
@@ -249,25 +358,29 @@ final class SettingsWindow: NSWindowController {
                     current: intervals.firstIndex(of: prefs.minutes) ?? 0, help: "自动刷新间隔"
                 ) { [weak self] i in self?.change { $0.minutes = intervals[i] } })
             list.line(50, 16)
-            let active = Toggle(list, 15, 64, 282, "读数过旧时主动刷新", prefs.active) { [weak self] v in
-                self?.change { $0.active = v }
-            }
-            active.isEnabled = prefs.minutes > 0
-            active.toolTip = "同步时只向供应商查询超过阈值的账号"
-            let values = Set([1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, prefs.staleMinutes]).sorted()
-            let current = values.firstIndex(of: prefs.staleMinutes) ?? 0
-            let threshold = Choice(
-                NSRect(x: 313, y: 62, width: 140, height: 25),
-                items: values.map { "超过 \($0) 分钟" } + ["自定义…"], current: current, help: "读数过旧阈值"
-            ) { [weak self] i in
-                if values.indices.contains(i) {
-                    self?.change { $0.staleMinutes = values[i] }
-                } else if i == values.count {
-                    self?.customThreshold()
+            if prefs.server != nil {
+                list.text("仅同步服务器快照，不会主动刷新供应商。", 18, 66, 435, 12, .regular, .secondaryLabelColor)
+            } else {
+                let active = Toggle(list, 15, 64, 282, "读数过旧时主动刷新", prefs.active) { [weak self] v in
+                    self?.change { $0.active = v }
                 }
+                active.isEnabled = prefs.minutes > 0
+                active.toolTip = "同步时只向供应商查询超过阈值的账号"
+                let values = Set([1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, prefs.staleMinutes]).sorted()
+                let current = values.firstIndex(of: prefs.staleMinutes) ?? 0
+                let threshold = Choice(
+                    NSRect(x: 313, y: 62, width: 140, height: 25),
+                    items: values.map { "超过 \($0) 分钟" } + ["自定义…"], current: current, help: "读数过旧阈值"
+                ) { [weak self] i in
+                    if values.indices.contains(i) {
+                        self?.change { $0.staleMinutes = values[i] }
+                    } else if i == values.count {
+                        self?.customThreshold()
+                    }
+                }
+                threshold.isEnabled = active.isEnabled && prefs.active
+                list.addSubview(threshold)
             }
-            threshold.isEnabled = active.isEnabled && prefs.active
-            list.addSubview(threshold)
             y = 103
             list.text("已选供应商", 18, y, 216, 13, .semibold)
             list.text("读数时间", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
@@ -277,7 +390,7 @@ final class SettingsWindow: NSWindowController {
                 list.line(y, 16)
                 y += 10
                 list.logo(g.provider, 18, y, 16)
-                list.text(brand(g.provider) + " · " + (prefs.source(k)?.name ?? ""), 43, y, 248)
+                list.text(prefs.providerName(g.provider) + " · " + prefs.sourceName(k), 43, y, 248)
                 list.text(age(g.oldest), 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
                 y += 27
             }
@@ -294,8 +407,12 @@ final class SettingsWindow: NSWindowController {
             _ = Toggle(root, 20, 94, 157, "显示额度百分比", prefs.numbers) { [weak self] v in
                 self?.change { $0.numbers = v }
             }
-            _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
-                self?.change { $0.showEmail = v }
+            if prefs.server == nil {
+                _ = Toggle(root, 191, 94, 154, "显示账号邮箱", prefs.showEmail) { [weak self] v in
+                    self?.change { $0.showEmail = v }
+                }
+            } else {
+                root.text("服务器 · 只读", 202, 96, 137, 12, .medium, .secondaryLabelColor)
             }
             let im = NSImageView(frame: NSRect(x: 315, y: 60, width: 170, height: 30))
             im.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
@@ -304,13 +421,25 @@ final class SettingsWindow: NSWindowController {
             let launch = Toggle(root, 362, 94, 120, "开机启动", false) { [weak self] enabled in
                 self?.changeLogin(enabled)
             }
-            launch.toolTip = "登录 Mac 时自动打开 Magpie Quota"
+            launch.toolTip = "登录 Mac 时自动打开 QuotaPace"
             loginToggle = launch
             loginApproval = root.button(344, 120, 138, "在登录项中允许", blue: true) { [weak self] in
                 self?.login.openSettings()
             }
             readLoginStatus()
             root.text("显示顺序", 22, 127, 250, 13, .medium)
+            if prefs.server != nil {
+                for (i, k) in prefs.visible.enumerated() {
+                    let group = snapshot.group(k)
+                    if i > 0 { list.line(y, 12) }
+                    list.logo(group.provider, 18, y + 15, 20)
+                    let name = prefs.providerName(group.provider) + (prefs.usesFable(group) ? " · Fable" : "")
+                    list.text(name, 54, y + 16, 249, 13, .medium)
+                    list.text("菜单栏 \(i + 1)", 307, y + 16, 140, 12, .regular, .secondaryLabelColor, .right)
+                    y += 50
+                }
+                break
+            }
             for (i, k) in prefs.order.enumerated() {
                 let g = snapshot.group(k)
                 let name = brand(g.provider)
@@ -372,7 +501,7 @@ final class SettingsWindow: NSWindowController {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y - scroll.bounds.height), offsets[index] ?? 0)))
         scroll.reflectScrolledClipView(scroll.contentView)
         if index == 0 {
-            root.button(12, 424, 167, "选择来源和供应商…", "plus", blue: true) { [weak self] in self?.render(1) }
+            root.button(12, 424, 167, prefs.server == nil ? "选择来源和供应商…" : "服务器设置…", "plus", blue: true) { [weak self] in self?.render(1) }
         }
         let done = NSButton(title: "完成", target: self, action: #selector(doneEditing))
         done.frame = NSRect(x: 398, y: 420, width: 93, height: 33)

@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget" android:orientation="vertical" android:background="@drawable/widget_bg"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:paddingHorizontal="12dp" android:paddingVertical="5dp">
+    <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/title" style="@style/Cell" android:layout_width="0dp" android:layout_weight="1" android:text="@string/app_name" />
+        <TextView android:id="@+id/oldest" style="@style/Cell.Hint" />
+        <TextView android:id="@+id/refresh" style="@style/Cell" android:text="@string/refresh" android:textSize="21sp"
+            android:layout_width="40dp" android:gravity="center" android:textColor="#79E3CE" android:contentDescription="@string/sync" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="center_vertical" android:orientation="vertical">
+        <TextView style="@style/Cell.Hint" android:text="@string/preview" />
+    </LinearLayout>
+</LinearLayout>

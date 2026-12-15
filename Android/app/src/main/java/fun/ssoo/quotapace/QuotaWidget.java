@@ -1,0 +1,152 @@
+package fun.ssoo.quotapace;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.SizeF;
+import android.util.TypedValue;
+import android.view.View;
+import android.widget.RemoteViews;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class QuotaWidget extends AppWidgetProvider {
+    private static final String REFRESH = "fun.ssoo.quotapace.SYNC";
+    private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+
+    private static PendingIntent sync(Context c) {
+        return PendingIntent.getBroadcast(c, 0, new Intent(c, QuotaWidget.class).setAction(REFRESH), FLAGS);
+    }
+    private static PendingIntent open(Context c, String id) {
+        Intent i = new Intent(c, MainActivity.class).setAction("open." + id).putExtra("pool", id)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c, 0, i, FLAGS);
+    }
+
+    @Override public void onReceive(Context c, Intent intent) {
+        String action = intent.getAction();
+        if (REFRESH.equals(action)) {
+            updateAll(c);
+            SyncJob.start(c);
+        } else if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+            local(c);
+        } else super.onReceive(c, intent);
+    }
+
+    @Override public void onUpdate(Context c, AppWidgetManager manager, int[] ids) {
+        local(c);
+        SyncJob.start(c);
+    }
+
+    private void local(Context c) {
+        PendingResult result = goAsync();
+        Sync.load(c, () -> {
+            try { updateAll(c); } finally { if (result != null) result.finish(); }
+        });
+    }
+
+    @Override public void onAppWidgetOptionsChanged(Context c, AppWidgetManager m, int id, Bundle options) {
+        local(c);
+    }
+
+    @Override public void onDeleted(Context c, int[] ids) {
+        for (int id : ids) Prefs.prefs(c).edit().remove("fixed" + id).remove("left" + id).apply();
+    }
+
+    @Override public void onDisabled(Context c) { c.getSystemService(AlarmManager.class).cancel(sync(c)); }
+
+    static void updateAll(Context c) {
+        AppWidgetManager m = AppWidgetManager.getInstance(c);
+        int[] ids = m.getAppWidgetIds(new ComponentName(c, QuotaWidget.class));
+        if (ids.length == 0) return;
+        Store s = Sync.state;
+        if (s == null) return;
+        for (int id : ids) m.updateAppWidget(id, views(c, s, id, m.getAppWidgetOptions(id)));
+        AlarmManager alarms = c.getSystemService(AlarmManager.class);
+        alarms.cancel(sync(c));
+        if (s.session != null) {
+            long now = System.currentTimeMillis();
+            long next = WidgetPlan.next(s.summary, now);
+            if (next < now + 1800000L) alarms.set(AlarmManager.RTC, next, sync(c));
+        }
+    }
+
+    private static RemoteViews views(Context c, Store s, int id, Bundle b) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            List<SizeF> sizes = b.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
+            if (sizes != null && !sizes.isEmpty() && sizes.size() <= 16) {
+                Map<SizeF, RemoteViews> layouts = new HashMap<>();
+                for (SizeF size : sizes) layouts.put(size, render(c, s, id, (int)size.getWidth(), (int)size.getHeight()));
+                return new RemoteViews(layouts);
+            }
+        }
+        int w = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 290);
+        int h = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 145);
+        return new RemoteViews(render(c, s, id, b.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, w), h),
+                render(c, s, id, w, b.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, h)));
+    }
+
+    static RemoteViews render(Context c, Store s, int widget, int width, int height) {
+        String fixed = Prefs.fixed(c, widget);
+        boolean left = Prefs.left(c, widget);
+        float scale = c.getResources().getConfiguration().fontScale;
+        boolean single = WidgetPlan.rows(width, height, scale, fixed) == 1;
+        boolean large = WidgetPlan.large(height, scale);
+        RemoteViews root = new RemoteViews(c.getPackageName(), R.layout.widget);
+        root.removeAllViews(R.id.rows);
+        root.setOnClickPendingIntent(R.id.widget, open(c, ""));
+        root.setOnClickPendingIntent(R.id.refresh, sync(c));
+        boolean empty = s.summary == null || s.summary.pools.isEmpty();
+        Quota.Pool target = empty ? null : fixed.isEmpty() ? s.summary.pools.get(0) : s.summary.pool(fixed);
+        if (target == null) {
+            String hint = s.session == null ? "点按配对" : !empty ? "重新选择" :
+                    !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
+            root.setTextViewText(R.id.title, hint);
+            if (!empty) {
+                Intent config = new Intent(c, WidgetSettings.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget);
+                root.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(c, widget, config, FLAGS));
+            }
+            return root;
+        }
+        String mode = Prefs.mode(left);
+        root.setTextViewText(R.id.title, (s.offline ? "离线 · " : single ? "周" : "周额度 · ") + mode);
+        if (!single) root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
+        else root.setOnClickPendingIntent(R.id.widget, open(c, target.id));
+        int count = single ? 1 : Math.min(3, s.summary.pools.size());
+        for (int i = 0; i < count; i++) {
+            Quota.Pool p = single ? target : s.summary.pools.get(i);
+            RemoteViews row = new RemoteViews(c.getPackageName(), single ? R.layout.single : R.layout.row);
+            String state = p.state(System.currentTimeMillis());
+            String name = Track.symbol(p.id) + p.label;
+            if (!large && !single && !state.isEmpty() && !state.equals("估算")) name = p.label + " !";
+            row.setTextViewText(R.id.name, name);
+            row.setTextViewText(R.id.amount, p.amount(left));
+            row.setTextViewText(R.id.pace, Quota.pace(p.paceUsedPp, left));
+            row.setTextColor(R.id.pace, Track.paceColor(p.paceUsedPp));
+            row.setImageViewBitmap(R.id.track, Track.bitmap(p));
+            if (single && (height < 142 * scale || width < 139 * scale)) {
+                row.setTextViewTextSize(R.id.amount, TypedValue.COMPLEX_UNIT_SP, 17);
+                row.setTextViewTextSize(R.id.pace, TypedValue.COMPLEX_UNIT_SP, 12);
+            }
+            String read = "读数 " + Quota.when(p.observedAt);
+            String reset = "重置 " + Quota.when(p.nextResetAt);
+            String info = read + (state.isEmpty() ? "" : " · " + state);
+            if (large) info += "\n" + reset + " 后" + mode + " " + Quota.percent(p.afterUsedPct, left);
+            else if (single && height >= 130 * scale) info += "\n" + reset;
+            if (single || large) row.setTextViewText(R.id.info, info);
+            else row.setViewVisibility(R.id.info, View.GONE);
+            row.setContentDescription(R.id.row, p.label + "，" + mode + p.amount(left) + "，" +
+                    Quota.explain(p.paceUsedPp) + "，" + info);
+            row.setOnClickPendingIntent(R.id.row, open(c, p.id));
+            root.addView(R.id.rows, row);
+        }
+        return root;
+    }
+}

@@ -1,0 +1,13 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row" android:orientation="vertical" android:gravity="center_vertical"
+    android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+    <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+        android:layout_width="match_parent" android:layout_height="wrap_content">
+        <TextView android:id="@+id/name" style="@style/Cell" android:layout_width="74dp" />
+        <ImageView android:id="@+id/track" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="15dp" android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/amount" style="@style/Cell" android:textSize="16sp" android:gravity="end" android:minWidth="56dp" />
+        <TextView android:id="@+id/pace" style="@style/Cell" android:gravity="end" android:minWidth="46dp" />
+    </LinearLayout>
+    <TextView android:id="@+id/info" style="@style/Cell.Hint" android:maxLines="2" />
+</LinearLayout>

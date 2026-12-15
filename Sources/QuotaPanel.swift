@@ -49,10 +49,11 @@ final class QuotaPanel: NSViewController {
             view.text(status, 100, 17, 139, 11.5, .regular, detailInk).toolTip = status
         }
         let all = view.button(
-            242, 10, 96, "全部刷新", working == .all ? "hourglass" : "arrow.clockwise",
-            "刷新所有已选供应商", blue: true, h: 29
+            242, 10, 96, prefs.server == nil ? "全部刷新" : "同步读数",
+            working == .all ? "hourglass" : "arrow.clockwise",
+            prefs.server == nil ? "刷新所有已选供应商" : "读取服务器最新快照", blue: true, h: 29
         ) { send(.refresh(.all)) }
-        all.isEnabled = !prefs.selected.isEmpty && working != .all
+        all.isEnabled = !prefs.selected.isEmpty && working != .all && (prefs.server == nil || working == nil)
         view.button(344, 10, 69, "设置", "gearshape", "打开设置 ⌘,", h: 29) { send(.settings) }
         if prefs.selected.isEmpty {
             content.text("选择来源与供应商", 18, 40, 388, 16, .semibold, .labelColor, .center)
@@ -97,7 +98,7 @@ final class QuotaPanel: NSViewController {
         scroller.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(pos - scroller.bounds.height, offset))))
         scroller.reflectScrolledClipView(scroller.contentView)
     }
-    func source(_ g: Group) -> String { prefs.source(g.id)?.name ?? g.source }
+    func source(_ g: Group) -> String { prefs.sourceName(g.id) }
     @discardableResult private func disclosure(
         _ row: Disclosure, _ rect: NSRect, _ hint: String, _ reload: TapButton? = nil
     ) -> Bool {
@@ -151,7 +152,7 @@ final class QuotaPanel: NSViewController {
     }
     private func overview(_ g: Group) {
         pos += 14
-        let main = prefs.fable.contains(g.id) && g.hasFable ? "fable/7d" : "7d"
+        let main = prefs.usesFable(g) ? "fable/7d" : "7d"
         let keys = g.hasFable ? [main, main == "7d" ? "fable/7d" : "7d"] : [main]
         var pools = [Pool]()
         for (i, key) in keys.enumerated() {
@@ -165,7 +166,7 @@ final class QuotaPanel: NSViewController {
             let start = pos + (first ? 0 : 10)
             if first {
                 content.logo(g.provider, 18, pos + 3, 21)
-                let label = content.text(brand(g.provider), 47, pos + 4, 117, 15, .semibold)
+                let label = content.text(prefs.providerName(g.provider), 47, pos + 4, 117, 15, .semibold)
                 let nameWidth = min(117, ceil(label.cell?.cellSize.width ?? label.intrinsicContentSize.width))
                 label.frame.size.width = nameWidth + 2
                 arrow(row, 49 + nameWidth, pos + 8)
@@ -174,7 +175,9 @@ final class QuotaPanel: NSViewController {
                     info.joined(separator: " · "), 66 + nameWidth, pos + 7, 195 - nameWidth, 11.5, .regular,
                     detailInk)
                 infoLine.toolTip = info.joined(separator: " · ") + " · " + age(g.oldest, now: now)
-                reload = refresh(content, .provider(g.id), 380, pos, "刷新 " + source(g) + " · " + brand(g.provider))
+                if prefs.server == nil {
+                    reload = refresh(content, .provider(g.id), 380, pos, "刷新 " + source(g) + " · " + brand(g.provider))
+                }
             } else {
                 pos += 10
                 let sub = content.text(window + " 周额度", 18, pos + 3, 156, 13, .semibold)
@@ -202,7 +205,7 @@ final class QuotaPanel: NSViewController {
             content.text(next(p), 174, pos, 232, 12, .regular, detailInk, .right, true)
             pos += 20
             var hint =
-                "\(brand(g.provider)) · " + (g.hasFable ? window + " · " : "")
+                "\(prefs.providerName(g.provider)) · " + (g.hasFable ? window + " · " : "")
                 + "\(source(g)) · \(mode.label) \(value) · 配速 \(pace) · \(age(g.oldest,now:now))"
             hint += (mode == .used ? "\n匀速应使用 " : "\n匀速应剩 ") + percent(mode.value(p.expected), precise: true)
             if let date = p.events.first?.at ?? p.rows.compactMap(\.reset).min() {
@@ -286,7 +289,8 @@ final class QuotaPanel: NSViewController {
         arrow(row, 18, firstLine + 2)
         let plan = a.planSummary(g.provider)
         accountHeader(a, plan: plan, age: ageText, y: firstLine)
-        let reload = refresh(content, .account(g.id, a.id), 379, y + 1, "刷新 " + a.alias)
+        let reload = prefs.server == nil
+            ? refresh(content, .account(g.id, a.id), 379, y + 1, "刷新 " + a.alias) : nil
         let baseline: String
         switch family(g.provider) {
         case "codex": baseline = "Plus"

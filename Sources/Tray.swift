@@ -75,18 +75,18 @@ struct Tray {
     }
     let lines: [Line]
     let numbers: Bool
-    var tooltip: String { lines.isEmpty ? "Magpie Quota · 点击设置来源" : lines.map(\.tip).joined(separator: "\n") }
+    var tooltip: String { lines.isEmpty ? "QuotaPace · 点击设置来源" : lines.map(\.tip).joined(separator: "\n") }
     init(prefs: Preferences, data: Snapshot, now: Date) {
         numbers = prefs.numbers
         lines = prefs.visible.map { k in
             let g = data.group(k)
-            let fable = prefs.fable.contains(k) && g.hasFable
+            let fable = prefs.usesFable(g)
             let pool = g.pool(now, fable ? "fable/7d" : "7d")
             let mode = prefs.perspective
             let text = percent(mode.value(pool.remaining))
             let pace = mode.pace(pool)
             let issue = data.errors[g.source] ?? g.issue ?? pool.note
-            let name = (prefs.source(k)?.name ?? "") + " · " + brand(g.provider) + (fable ? " Fable" : "")
+            let name = prefs.sourceName(k) + " · " + prefs.providerName(g.provider) + (fable ? " Fable" : "")
             let tip =
                 "\(name)　\(mode.label) \(text)　配速 \(pace)　\(age(g.oldest,now:now))"
                 + (issue.map { " · " + $0 } ?? "")
@@ -133,7 +133,7 @@ struct Tray {
     var width: CGFloat { logo + 11 + trackWidth + numericWidth + paceWidth }
     func image() -> NSImage {
         if lines.isEmpty,
-            let icon = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "Magpie Quota")
+            let icon = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "QuotaPace")
         {
             icon.isTemplate = true
             return icon

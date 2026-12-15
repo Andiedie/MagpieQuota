@@ -44,11 +44,14 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200,[rows[ix]])
 
 if __name__=='__main__':
+    # Keep compiler time outside the deadline for the loopback requests.
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(['sh', 'Tests/run.sh', 'Integration', '--build-only'], check=True, cwd=root)
     with HTTPServer(('127.0.0.1',0),Handler) as http:
         thread=threading.Thread(target=http.serve_forever,daemon=True)
         thread.start()
         try:
-            subprocess.run(['sh','Tests/run.sh','Integration',str(http.server_port)],check=True,timeout=110,cwd=Path(__file__).resolve().parents[1])
+            subprocess.run(['build/Integration', str(http.server_port)], check=True, timeout=110, cwd=root)
             assert posted[:1]==[0] and sorted(posted[1:3])==[0,1] and sorted(posted[3:8])==list(range(5))
             assert posted[8:9]==[4] and sorted(posted[9:11])==[0,1] and len(posted)==12
             assert sum('/offline/' in x for x in gets)==1

@@ -1,0 +1,677 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0BD62102543DEEEF75CD5C85 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6FC94195842BB2D89E4DA0BB /* Foundation.framework */; };
+		1109C6C68622C2EDAC7AB2CB /* Dashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF3BE1989FADFA0EDC4D7BE2 /* Dashboard.swift */; };
+		18CF4937866602AA1B48CB04 /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F08196E225959B967283BC6 /* Presentation.swift */; };
+		215059849709199E8E6FD8CF /* Endpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116B674500BBCF0706AC964C /* Endpoint.swift */; };
+		226FBF035F97D0E8E6E51597 /* QuotaPaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBDC17BD3DF9D24C943B892D /* QuotaPaceApp.swift */; };
+		2CDC847A918B2FE222140A85 /* Endpoint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 116B674500BBCF0706AC964C /* Endpoint.swift */; };
+		3CAB825735DCFE20C18081D3 /* QuotaPaceWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B8FD39022CDC2A88A081C22 /* QuotaPaceWidget.swift */; };
+		44CBE5DCCFC0D03B1CE487C2 /* DetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE7BF5AEAE4161B24A807AE /* DetailView.swift */; };
+		4EE27EFA657967BB2F75C797 /* Repository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA8C3461F94D8FBA2355160 /* Repository.swift */; };
+		565E1D862A6A5C9212D195EA /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58EF986E3F5658079B894D7 /* Model.swift */; };
+		73588CEF6807F1872FB0EF11 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6FC94195842BB2D89E4DA0BB /* Foundation.framework */; };
+		8503DEF079E62FA9636328C4 /* SyncIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16813517E143CD0067C6F2AE /* SyncIntent.swift */; };
+		852353B5B364F33719C5A559 /* SyncIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16813517E143CD0067C6F2AE /* SyncIntent.swift */; };
+		8F1F8958155F134631984003 /* Repository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA8C3461F94D8FBA2355160 /* Repository.swift */; };
+		A792DA80F76D37B6038BFE41 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6FC94195842BB2D89E4DA0BB /* Foundation.framework */; };
+		ABEE20A5B2497E9C70D99E4C /* Presentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F08196E225959B967283BC6 /* Presentation.swift */; };
+		BA2E572B6B60F475433B5054 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537769F1807595FFB94C9417 /* Storage.swift */; };
+		BB53E826C98DE3C8ADC1DD25 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58EF986E3F5658079B894D7 /* Model.swift */; };
+		BC3577FAB4003AB724D582BE /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = A217D6FA6130966BD78EAA4A /* Client.swift */; };
+		BCDC2DBCE269B08B9DF99650 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D1794AEE1EB3CC876DC9460A /* Assets.xcassets */; };
+		C9E7F074D8F29A50FCB81670 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = A217D6FA6130966BD78EAA4A /* Client.swift */; };
+		D5BB069CB6D09AD3C0700FCC /* Checks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7046A2760EFB1959F621BB2C /* Checks.swift */; };
+		D6B6E9E1DE1630F2D877999C /* RenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBCFCD4B0DE73953531D5534 /* RenderTests.swift */; };
+		D94C65FF406CE4529DB22523 /* QuotaPaceWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 255CFE171E91FCBC9B6C00F1 /* QuotaPaceWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EA4E03A204043E474456BE15 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 537769F1807595FFB94C9417 /* Storage.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B3B32A250027424CF9B9AF90 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 37140010AFA9BEE01F9E5F9A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 632D3DB78A5C231AB88B5CB6;
+			remoteInfo = QuotaPaceWidget;
+		};
+		E6002F30DC16E3BF415EA166 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 37140010AFA9BEE01F9E5F9A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CC1B1E06B6C2EB08C342296B;
+			remoteInfo = QuotaPace;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D5043A853CB142E19717826E /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				D94C65FF406CE4529DB22523 /* QuotaPaceWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		116B674500BBCF0706AC964C /* Endpoint.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Endpoint.swift; sourceTree = "<group>"; };
+		16813517E143CD0067C6F2AE /* SyncIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncIntent.swift; sourceTree = "<group>"; };
+		255CFE171E91FCBC9B6C00F1 /* QuotaPaceWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuotaPaceWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2EA8C3461F94D8FBA2355160 /* Repository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Repository.swift; sourceTree = "<group>"; };
+		3AE7BF5AEAE4161B24A807AE /* DetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DetailView.swift; sourceTree = "<group>"; };
+		3B16E782857EE711AEBFD143 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		537769F1807595FFB94C9417 /* Storage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Storage.swift; sourceTree = "<group>"; };
+		5B680DF3C853D1ABAE3D27D4 /* QuotaPace.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuotaPace.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5B8FD39022CDC2A88A081C22 /* QuotaPaceWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaPaceWidget.swift; sourceTree = "<group>"; };
+		60E856BAA83786C84F2DB588 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		6FC94195842BB2D89E4DA0BB /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		7046A2760EFB1959F621BB2C /* Checks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Checks.swift; sourceTree = "<group>"; };
+		9F08196E225959B967283BC6 /* Presentation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Presentation.swift; sourceTree = "<group>"; };
+		A217D6FA6130966BD78EAA4A /* Client.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
+		A609CF0F730DAC39C269A1A1 /* QuotaPaceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuotaPaceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0F17A64A725ACD786BA0EB0 /* QuotaPace.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = QuotaPace.entitlements; sourceTree = "<group>"; };
+		D1794AEE1EB3CC876DC9460A /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		DBCFCD4B0DE73953531D5534 /* RenderTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RenderTests.swift; sourceTree = "<group>"; };
+		DBDC17BD3DF9D24C943B892D /* QuotaPaceApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuotaPaceApp.swift; sourceTree = "<group>"; };
+		EF3BE1989FADFA0EDC4D7BE2 /* Dashboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Dashboard.swift; sourceTree = "<group>"; };
+		F58EF986E3F5658079B894D7 /* Model.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0C1C2B34B4F3324884B41ADD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0BD62102543DEEEF75CD5C85 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		1039A5FEEC733D03C04457F0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				73588CEF6807F1872FB0EF11 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7FD85D50F6895B97750C9976 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A792DA80F76D37B6038BFE41 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1E1493774E76218ED86F1DDB /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				A217D6FA6130966BD78EAA4A /* Client.swift */,
+				116B674500BBCF0706AC964C /* Endpoint.swift */,
+				F58EF986E3F5658079B894D7 /* Model.swift */,
+				9F08196E225959B967283BC6 /* Presentation.swift */,
+				B0F17A64A725ACD786BA0EB0 /* QuotaPace.entitlements */,
+				2EA8C3461F94D8FBA2355160 /* Repository.swift */,
+				537769F1807595FFB94C9417 /* Storage.swift */,
+				16813517E143CD0067C6F2AE /* SyncIntent.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		26646EB22F28721C018DAE20 = {
+			isa = PBXGroup;
+			children = (
+				42DC1603ACEC59B2487C91B9 /* Products */,
+				34C176EB866FADA0D5BD0AC8 /* Frameworks */,
+				C6F44317308FD232D3C21B80 /* App */,
+				7BE8D75E30BA4F2415FB9D36 /* Widget */,
+				1E1493774E76218ED86F1DDB /* Shared */,
+				7061D075A4B6C5A7B08F38ED /* Tests */,
+			);
+			sourceTree = "<group>";
+		};
+		34C176EB866FADA0D5BD0AC8 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				4FF97839B05C6F961E0301F2 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		42DC1603ACEC59B2487C91B9 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				5B680DF3C853D1ABAE3D27D4 /* QuotaPace.app */,
+				255CFE171E91FCBC9B6C00F1 /* QuotaPaceWidget.appex */,
+				A609CF0F730DAC39C269A1A1 /* QuotaPaceTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4FF97839B05C6F961E0301F2 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				6FC94195842BB2D89E4DA0BB /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		7061D075A4B6C5A7B08F38ED /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				7046A2760EFB1959F621BB2C /* Checks.swift */,
+				DBCFCD4B0DE73953531D5534 /* RenderTests.swift */,
+			);
+			name = Tests;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		7BE8D75E30BA4F2415FB9D36 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				60E856BAA83786C84F2DB588 /* Info.plist */,
+				5B8FD39022CDC2A88A081C22 /* QuotaPaceWidget.swift */,
+			);
+			name = Widget;
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		C6F44317308FD232D3C21B80 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				D1794AEE1EB3CC876DC9460A /* Assets.xcassets */,
+				EF3BE1989FADFA0EDC4D7BE2 /* Dashboard.swift */,
+				3AE7BF5AEAE4161B24A807AE /* DetailView.swift */,
+				3B16E782857EE711AEBFD143 /* Info.plist */,
+				DBDC17BD3DF9D24C943B892D /* QuotaPaceApp.swift */,
+			);
+			name = App;
+			path = App;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		632D3DB78A5C231AB88B5CB6 /* QuotaPaceWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2E018416D93CE9D04D4C75E7 /* Build configuration list for PBXNativeTarget "QuotaPaceWidget" */;
+			buildPhases = (
+				60680E2850B1F33274D42011 /* Sources */,
+				7FD85D50F6895B97750C9976 /* Frameworks */,
+				60E7A986E23263DE56795285 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = QuotaPaceWidget;
+			productName = QuotaPaceWidget;
+			productReference = 255CFE171E91FCBC9B6C00F1 /* QuotaPaceWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		C07419CB71AED96341032071 /* QuotaPaceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C47D9472B0DE50726DC9FA4A /* Build configuration list for PBXNativeTarget "QuotaPaceTests" */;
+			buildPhases = (
+				153D351CD455B3D079348326 /* Sources */,
+				1039A5FEEC733D03C04457F0 /* Frameworks */,
+				59ACC6E5399D9061D365780B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5786B2ECD372ED0C9656C6ED /* PBXTargetDependency */,
+			);
+			name = QuotaPaceTests;
+			productName = QuotaPaceTests;
+			productReference = A609CF0F730DAC39C269A1A1 /* QuotaPaceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		CC1B1E06B6C2EB08C342296B /* QuotaPace */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C65F358CCCAD75C8A8266911 /* Build configuration list for PBXNativeTarget "QuotaPace" */;
+			buildPhases = (
+				313E9287B929DCF4BECF2974 /* Sources */,
+				0C1C2B34B4F3324884B41ADD /* Frameworks */,
+				023BA6C895F37C5F722FA955 /* Resources */,
+				D5043A853CB142E19717826E /* Embed App Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4CA94771879598BB2815E4CB /* PBXTargetDependency */,
+			);
+			name = QuotaPace;
+			productName = QuotaPace;
+			productReference = 5B680DF3C853D1ABAE3D27D4 /* QuotaPace.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		37140010AFA9BEE01F9E5F9A /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1500;
+				LastUpgradeCheck = 1500;
+			};
+			buildConfigurationList = DE075C65EA39DBD563FB3FDE /* Build configuration list for PBXProject "QuotaPace" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = "zh-Hans";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				"zh-Hans",
+				en,
+				Base,
+			);
+			mainGroup = 26646EB22F28721C018DAE20;
+			productRefGroup = 42DC1603ACEC59B2487C91B9 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				CC1B1E06B6C2EB08C342296B /* QuotaPace */,
+				632D3DB78A5C231AB88B5CB6 /* QuotaPaceWidget */,
+				C07419CB71AED96341032071 /* QuotaPaceTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		023BA6C895F37C5F722FA955 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BCDC2DBCE269B08B9DF99650 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		59ACC6E5399D9061D365780B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		60E7A986E23263DE56795285 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		153D351CD455B3D079348326 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5BB069CB6D09AD3C0700FCC /* Checks.swift in Sources */,
+				D6B6E9E1DE1630F2D877999C /* RenderTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		313E9287B929DCF4BECF2974 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1109C6C68622C2EDAC7AB2CB /* Dashboard.swift in Sources */,
+				44CBE5DCCFC0D03B1CE487C2 /* DetailView.swift in Sources */,
+				226FBF035F97D0E8E6E51597 /* QuotaPaceApp.swift in Sources */,
+				BC3577FAB4003AB724D582BE /* Client.swift in Sources */,
+				215059849709199E8E6FD8CF /* Endpoint.swift in Sources */,
+				BB53E826C98DE3C8ADC1DD25 /* Model.swift in Sources */,
+				ABEE20A5B2497E9C70D99E4C /* Presentation.swift in Sources */,
+				8F1F8958155F134631984003 /* Repository.swift in Sources */,
+				BA2E572B6B60F475433B5054 /* Storage.swift in Sources */,
+				852353B5B364F33719C5A559 /* SyncIntent.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		60680E2850B1F33274D42011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3CAB825735DCFE20C18081D3 /* QuotaPaceWidget.swift in Sources */,
+				C9E7F074D8F29A50FCB81670 /* Client.swift in Sources */,
+				2CDC847A918B2FE222140A85 /* Endpoint.swift in Sources */,
+				565E1D862A6A5C9212D195EA /* Model.swift in Sources */,
+				18CF4937866602AA1B48CB04 /* Presentation.swift in Sources */,
+				4EE27EFA657967BB2F75C797 /* Repository.swift in Sources */,
+				EA4E03A204043E474456BE15 /* Storage.swift in Sources */,
+				8503DEF079E62FA9636328C4 /* SyncIntent.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4CA94771879598BB2815E4CB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = QuotaPaceWidget;
+			target = 632D3DB78A5C231AB88B5CB6 /* QuotaPaceWidget */;
+			targetProxy = B3B32A250027424CF9B9AF90 /* PBXContainerItemProxy */;
+		};
+		5786B2ECD372ED0C9656C6ED /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = QuotaPace;
+			target = CC1B1E06B6C2EB08C342296B /* QuotaPace */;
+			targetProxy = E6002F30DC16E3BF415EA166 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2126C55058435E7F61008F0F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace.tests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TEST_BUNDLE";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QuotaPace.app/QuotaPace";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		27C0DB0EF62156305F4EE827 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace.tests;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) TEST_BUNDLE";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QuotaPace.app/QuotaPace";
+			};
+			name = Debug;
+		};
+		734A78D82756FCBED15EF2AD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		7A4EFB3C122D7B64B520C3D0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Shared/QuotaPace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7A6BBE9943715ABF3FF996E8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		9A520986E4F05ADDD4B995F8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Shared/QuotaPace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace.widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		A9202F8A1CC87DC01A707E83 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Shared/QuotaPace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = Widget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace.widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		B57A10331F1595778C13B2AF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = Shared/QuotaPace.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = App/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = fun.ssoo.quotapace;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2E018416D93CE9D04D4C75E7 /* Build configuration list for PBXNativeTarget "QuotaPaceWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A9202F8A1CC87DC01A707E83 /* Release */,
+				9A520986E4F05ADDD4B995F8 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C47D9472B0DE50726DC9FA4A /* Build configuration list for PBXNativeTarget "QuotaPaceTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2126C55058435E7F61008F0F /* Release */,
+				27C0DB0EF62156305F4EE827 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C65F358CCCAD75C8A8266911 /* Build configuration list for PBXNativeTarget "QuotaPace" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7A4EFB3C122D7B64B520C3D0 /* Release */,
+				B57A10331F1595778C13B2AF /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DE075C65EA39DBD563FB3FDE /* Build configuration list for PBXProject "QuotaPace" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				734A78D82756FCBED15EF2AD /* Debug */,
+				7A6BBE9943715ABF3FF996E8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 37140010AFA9BEE01F9E5F9A /* Project object */;
+}

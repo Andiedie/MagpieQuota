@@ -1,0 +1,137 @@
+import SwiftUI
+import WidgetKit
+import AppIntents
+
+enum SourceChoice: String, AppEnum {
+    case automatic, claude, codex, gemini
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "供应商"
+    static var caseDisplayRepresentations: [SourceChoice: DisplayRepresentation] = [
+        .automatic: "按服务顺序（小号显示第一家）", .claude: "Claude", .codex: "Codex", .gemini: "Gemini"
+    ]
+    var provider: Provider? { Provider(rawValue: rawValue) }
+}
+
+enum ViewChoice: String, AppEnum {
+    case used, left
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "额度视角"
+    static var caseDisplayRepresentations: [ViewChoice: DisplayRepresentation] = [.used: "已用", .left: "剩余"]
+    var mode: Mode { self == .used ? .used : .left }
+}
+
+struct QuotaConfiguration: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "每周额度"
+    static var description = IntentDescription("按服务顺序显示，或固定一家供应商。")
+    @Parameter(title: "供应商", default: .automatic) var source: SourceChoice
+    @Parameter(title: "视角", default: .used) var perspective: ViewChoice
+}
+
+struct QuotaEntry: TimelineEntry {
+    let date: Date
+    let configuration: QuotaConfiguration
+    let snapshot: Snapshot?
+    let paired: Bool
+}
+
+struct QuotaTimeline: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> QuotaEntry {
+        QuotaEntry(date: .now, configuration: QuotaConfiguration(), snapshot: nil, paired: false)
+    }
+
+    func snapshot(for configuration: QuotaConfiguration, in context: Context) async -> QuotaEntry {
+        entry(configuration, at: .now)
+    }
+
+    private func entry(_ configuration: QuotaConfiguration, at date: Date) -> QuotaEntry {
+        let store = SharedStore.live
+        return QuotaEntry(date: date, configuration: configuration, snapshot: store.snapshot(), paired: (try? store.session()) != nil)
+    }
+
+    func timeline(for configuration: QuotaConfiguration, in context: Context) async -> Timeline<QuotaEntry> {
+        // All instances share one fetch. Reloading after a manual sync reuses that snapshot.
+        _ = try? await Repository.shared.sync(minimumAge: 15 * 60)
+        let now = Date()
+        let first = entry(configuration, at: now)
+        let changes = first.snapshot?.summary.transitions(from: now) ?? []
+        let future = changes.map { QuotaEntry(date: $0, configuration: configuration, snapshot: first.snapshot, paired: first.paired) }
+        let due = now.addingTimeInterval(30 * 60)
+        let reset = first.snapshot?.summary.pools.compactMap(\.nextResetAt).filter { $0 > now }.min()
+        return Timeline(entries: [first] + future, policy: .after(min(due, reset ?? due)))
+    }
+}
+
+struct QuotaWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: QuotaEntry
+    private var mode: Mode { entry.configuration.perspective.mode }
+    private var fixed: Provider? { entry.configuration.source.provider }
+    private var pools: [Pool] { entry.snapshot?.summary.displayPools(fixed: fixed) ?? [] }
+    private var offline: Bool { entry.snapshot?.offline == true }
+
+    var body: some View {
+        Group {
+            if family == .systemSmall {
+                if let pool = pools.first {
+                    VStack(alignment: .leading, spacing: 2) {
+                        if offline { Text("离线").font(.caption2).foregroundStyle(.orange) }
+                        PoolRow(pool: pool, mode: mode, now: entry.date, layout: .small)
+                    }.widgetURL(Route.pool(pool.id).url)
+                } else { empty.widgetURL(Route.overview.url) }
+            } else {
+                VStack(spacing: 0) {
+                    header
+                    if pools.isEmpty { empty.frame(maxHeight: .infinity) }
+                    ForEach(pools) { pool in
+                        if family == .systemLarge { Divider() }
+                        Link(destination: Route.pool(pool.id).url) {
+                            PoolRow(pool: pool, mode: mode, now: entry.date, layout: family == .systemMedium ? .medium : .large)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                        }
+                    }
+                }.widgetURL(Route.overview.url)
+            }
+        }
+        .containerBackground(.background, for: .widget)
+        .privacySensitive()
+    }
+
+    private var header: some View {
+        HStack(spacing: 2) {
+            Link(destination: Route.overview.url) {
+                HStack {
+                    Text("周额度 · \(mode.rawValue)").font(.subheadline.bold())
+                    Spacer(minLength: 2)
+                    if offline { Text("离线").font(.caption).foregroundStyle(.orange) }
+                    if !pools.isEmpty {
+                        let oldest = pools.compactMap(\.observedAt).min()
+                        Text("最早 \(Stamp.time(oldest, now: entry.date, short: true))").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.lineLimit(1).minimumScaleFactor(0.7).contentShape(Rectangle())
+            }
+            Button(intent: SyncIntent()) {
+                Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.teal)
+                    .frame(width: 40, height: family == .systemLarge ? 44 : 32).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("同步")
+        }
+    }
+
+    private var empty: some View {
+        VStack(spacing: 5) {
+            Image(systemName: "chart.bar.xaxis").font(.title2).foregroundStyle(.teal)
+            Text("QuotaPace").font(.headline)
+            if !entry.paired { Text("轻点连接服务") }
+            else if fixed != nil && entry.snapshot != nil { Text("请长按重新选择供应商") }
+            else { Text("暂无读数，轻点查看") }
+        }.font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+    }
+}
+
+@main struct QuotaPaceWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: "QuotaPace", intent: QuotaConfiguration.self, provider: QuotaTimeline()) { entry in
+            QuotaWidgetView(entry: entry)
+        }
+        .configurationDisplayName("QuotaPace 周额度")
+        .description("查看配速、最近读数和下次重置。轻点供应商打开明细。")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+    }
+}

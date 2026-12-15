@@ -1,0 +1,88 @@
+package fun.ssoo.quotapace;
+
+import java.io.IOException;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class StoreTest {
+    int status = 200;
+    String lastPath;
+    final Api api = new Api((url, bearer, body) -> {
+        lastPath = url.getPath();
+        if (status == 0) throw new IOException();
+        String response = switch (lastPath) {
+            case "/v1/pair" -> "{\"token\":\"abc\",\"serviceId\":\"id\",\"scopes\":[\"summary\",\"detail\"]}";
+            case "/v1/summary" -> """
+                {"schemaVersion":1,"revision":"r","generatedAt":"2026-12-12T08:00:00Z","pools":[
+                 {"id":"codex","period":"7d","usedPct":0,"status":"estimated","observedAt":"2026-12-12T07:05:00Z"}]}
+                """;
+            case "/v1/pools/codex" -> """
+                {"id":"codex","accounts":[{"label":"A","windows":[{"period":"5h","usedPct":12}]}],"wallet":{"credits":123}}
+                """;
+            case "/v1/forecast" -> """
+                {"events":[{"id":"claude","at":"2026-12-13T06:00:00Z"},{"id":"codex","at":"2026-12-12T10:00:00Z"}]}
+                """;
+            default -> throw new AssertionError(lastPath);
+        };
+        return new Api.Reply(status, response);
+    });
+
+    Store paired() throws Exception {
+        Store s = new Store();
+        s.session = api.pair("https://example.org", "ABCD1234EFGH5678");
+        s.refresh(api, "summary", 100L);
+        return s;
+    }
+
+    @Test public void failedRefreshKeepsTimestampAndRevocationPurges() throws Exception {
+        Store s = paired();
+        s.refresh(api, "summary", 200L);
+        assertEquals(200L, s.received);
+        assertEquals("2026-12-12T07:05:00Z", s.summary.oldest());
+        assertEquals("≈100%", s.summary.pool("codex").amount(true));
+        status = 0;
+        s.refresh(api, "summary", 300L);
+        assertTrue(s.offline);
+        assertNotNull(s.summary);
+        assertEquals(200L, s.received);
+        status = 401;
+        s.refresh(api, "forecast", 400L);
+        assertNull(s.session);
+        assertNull(s.summary);
+        assertEquals(0L, s.received);
+    }
+
+    @Test public void detailIsEphemeralAndWalletGated() throws Exception {
+        Store s = paired();
+        s.refresh(api, "pools/codex", 200L);
+        assertEquals(12d, s.detail.accounts.get(0).windows.get(0).usedPct, 0d);
+        assertNull(s.detail.wallet);
+        assertFalse(Quota.JSON.toJson(s).contains("windows"));
+        status = 403;
+        s.refresh(api, "pools/codex", 300L);
+        assertNull(s.detail);
+        assertNotNull(s.summary);
+        assertTrue(s.denied.contains("pools/codex"));
+        s.refresh(api, "summary", 400L);
+        assertNull(s.summary);
+        assertNotNull(s.session);
+    }
+
+    @Test public void usesRawScaleForAccountPaceAndReportsUsableFable() {
+        Store.Detail detail = Quota.JSON.fromJson("""
+            {"id":"claude","usableFablePct":40,"accounts":[{"windows":[
+             {"period":"7d","capPct":80,"rawUsedPct":30,"expectedUsedPct":50},
+             {"period":"5h","capPct":80}]}]}
+            """, Store.Detail.class);
+        assertEquals(40d, detail.usableFablePct, 0d);
+        assertEquals(40d, detail.accounts.get(0).week().rawExpected(), 0d);
+        assertNull(detail.accounts.get(0).windows.get(1).rawExpected());
+    }
+
+    @Test public void ordersForecastWithoutInventingNumbers() throws Exception {
+        Store s = paired();
+        s.refresh(api, "forecast", 300L);
+        assertEquals("codex", s.forecast.events.get(0).id);
+        assertNull(s.forecast.events.get(0).afterUsedPct);
+    }
+}
