@@ -1,8 +1,19 @@
 # 参与开发
 
-欢迎用中文或英文提交 [Issue](https://github.com/Andiedie/MagpieQuota/issues) 和 Pull Request。复现问题时请用虚构数据，尤其要遮住邮箱、网关地址、余额和卡片信息。
+欢迎用中文或英文提交 [Issue](https://github.com/Andiedie/QuotaPace/issues) 和 Pull Request。复现问题时请用虚构数据，尤其要遮住邮箱、网关地址、余额和卡片信息。
 
-## 本地验证
+## 各平台验证
+
+| 平台 | 运行方式 |
+| --- | --- |
+| Linux 服务 | `python3 -B -m unittest discover -s Server -v` 和 `sh -n Server/install.sh`，无需登录上游 |
+| Android | 在 `Android/` 使用 JDK 17 和 Android SDK 35，运行 `./gradlew testDebugUnitTest assembleDebug` |
+| iPad 和小组件 | 在 `iPad/` 运行 `xcodebuild -project QuotaPace.xcodeproj -scheme QuotaPace -destination 'generic/platform=iOS Simulator' build` |
+| macOS | 在仓库根目录运行 `sh scripts/check.sh` |
+
+服务端或客户端更改接口时，核对三个客户端的字段、空值和日期解析。测试使用临时配对和合成数据，提交前排除真实服务地址、配对码、设备令牌及私有快照。
+
+## macOS 本地验证
 
 在已登录图形桌面的 Mac 上安装 Xcode 或命令行工具，确认 `xcrun swiftc --version` 和 `/usr/bin/python3 --version` 可用。Python 需要 3.9 或更新版本。项目不依赖第三方 Swift 或 Python 包。
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=QuotaPace provider snapshot
+After=network.target magpie.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h
+ExecStart=/usr/bin/python3 -B %h/.local/share/quotapace/service.py collect
+TimeoutStartSec=180
+UMask=0077
+NoNewPrivileges=yes
+Environment=PYTHONNOUSERSITE=1
+Environment=AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1

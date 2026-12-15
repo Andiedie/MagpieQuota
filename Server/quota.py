@@ -1,0 +1,282 @@
+"""QuotaPace calculations, using Unix seconds internally and percentages in [0,100]."""
+
+import hashlib
+import math
+import re
+from collections import defaultdict
+from datetime import datetime, timezone
+from typing import Any
+
+WEEK = 604800
+PERIODS = {"5h": 18000, "7d": WEEK, "fable/7d": WEEK}
+LABELS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
+WEIGHTS = {
+    "claude": {"pro": 1, "max": 5, "ultra": 10, "team-premium": 6.25},
+    "fable": {"max": 2.5, "ultra": 5},
+    "codex": {"plus": 1, "pro-100": 10, "pro-200": 20, "pro-500": 50},
+    "gemini": {"pro": 1, "ultra": 20, "ultra-5x": 5, "ultra-20x": 20},
+}
+
+
+def iso(t):
+    if t is None:
+        return None
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def timepoint(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return int(d.timestamp()) if d.tzinfo and d.timestamp() > 0 else None
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def number(v):
+    return type(v) in (int, float) and math.isfinite(v) and v >= 0
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def account_id(provider, user):
+    return provider + "-" + digest(provider + "\0" + user.strip().lower())[:24]
+
+
+def agy_windows(report):
+    command = report.get("command") or {}
+    if report.get("status") != "SUCCESS" or command.get("name") != "usage":
+        raise ValueError("usage failed")
+    output = {}
+    for group in command["data"]["groups"]:
+        name = group.get("name") or group.get("display_name") or group.get("displayName") or ""
+        if name.lower().strip() not in ("gemini", "gemini models"):
+            continue
+        for b in group["buckets"]:
+            if b.get("disabled") or not (b.get("id") or b.get("bucketId") or b.get("bucket_id")):
+                continue
+            k = {"weekly": "7d", "7d": "7d", "5h": "5h"}.get(b.get("window"))
+            if not k:
+                continue
+            r = b.get("remaining") or {}
+            frac = b.get("remaining_fraction", b.get("remainingFraction", r.get("remainingFraction")))
+            if frac is None and r.get("case") == "remainingFraction":
+                frac = r.get("value")
+            if frac is None or k in output or not number(frac) or frac > 1:
+                raise ValueError("invalid or duplicated Gemini measurement")
+            output[k] = {
+                "used": round((1 - frac) * 100, 6),
+                "reset": timepoint(b.get("reset_time") or b.get("resetTime")),
+            }
+    if not output:
+        raise ValueError("no Gemini measurement")
+    return output
+
+
+def plan_name(provider, raw):
+    name = re.sub("[ _]+", "-", raw.strip().lower()).replace("×", "x")
+    if provider == "codex":
+        name = re.sub("^pro(100|200|500)$", r"pro-\1", name.removeprefix("chatgpt-").replace("$", ""))
+        name = {"prolite": "pro-100", "pro": "pro-200", "promax": "pro-500"}.get(name, name)
+    elif provider == "claude":
+        name = {
+            "max-5x": "max",
+            "max5": "max",
+            "max-20x": "ultra",
+            "max20": "ultra",
+            "team-premium-seat": "team-premium",
+            "team-standard-seat": "team-standard",
+        }.get(name, name)
+    return name if re.fullmatch("[a-z0-9-]{1,40}", name) else "unknown"
+
+
+def weight(provider, plan, key, custom, rules):
+    for weights in (
+        custom.get("weights", {}),
+        rules.get("weights", {}).get(provider, {}).get(plan, {}),
+    ):
+        if key in weights or "*" in weights:
+            v = weights.get(key, weights.get("*"))
+            return v if number(v) and v else None
+    return WEIGHTS["fable" if key == "fable/7d" else provider].get(plan)
+
+
+def cap_for(w, meta):
+    key = w["name"].lower().strip()
+    fixed = meta.get("amounts", {}).get(key)
+    limit = w.get("limit")
+    if number(fixed) and fixed and number(limit) and limit:
+        return min(100, fixed * 100 / limit)
+    cap = meta.get("windows", {}).get(key)
+    if not (number(cap) and cap):
+        cap = None if w.get("aside") else meta.get("all")
+    return min(100, cap) if number(cap) and cap else 100
+
+
+def parse_wallet(row):
+    result = {}
+    m = re.fullmatch(
+        r"([\d,]+(?:\.\d+)?)\s+credits?", str(row.get("balance", "")).strip(), re.IGNORECASE
+    )
+    if m:
+        result["credits"] = float(m[1].replace(",", ""))
+    resets = row.get("resets") or {}
+    seen, dates = set(), []
+    for e in (resets.get("each") or [])[:1000]:
+        key = e.get("id")
+        if key and key in seen:
+            continue
+        seen.add(key)
+        dates.append(timepoint(e.get("until")))
+    size = resets.get("count", len(dates) if dates else None)
+    if type(size) is int and size >= 0:
+        size = min(size, 1000)
+        if not dates and size:
+            dates.append(timepoint(resets.get("until")))
+        result["quantity"] = size
+        result["expiries"] = (dates + [None] * size)[:size]
+    return result
+
+
+def cards(provider, rows, limits, rules):
+    unique: dict[str, dict[str, Any]] = {}
+    keys = {
+        "7 days": "7d",
+        "7 day": "7d",
+        "7d": "7d",
+        "weekly": "7d",
+        "5 hours": "5h",
+        "5 hour": "5h",
+        "5h": "5h",
+    }
+    for row in rows:
+        if not isinstance(row, dict) or row.get("provider") != provider or not row.get("user"):
+            continue
+        uid = account_id(provider, row["user"])
+        meta = limits.get(uid, {})
+        if meta.get("enabled") is not True:
+            continue
+        custom = rules.get("accounts", {}).get(uid, {})
+        plan = plan_name(provider, custom.get("plan") or row.get("plan") or "unknown")
+        excluded = set(custom.get("not_applicable", []))
+        windows = {}
+        for w in row.get("windows", []):
+            parts = [x.strip().lower() for x in w.get("name", "").split("·")]
+            periods = [keys[x] for x in parts if x in keys]
+            if len(periods) != 1:
+                continue
+            tag = (w.get("pool") or " · ".join(x for x in parts if x not in keys)).lower()
+            key = periods[0]
+            if tag == "fable" and key == "7d" and provider == "claude":
+                key = "fable/7d"
+            elif tag:
+                continue
+            if key in excluded or w.get("unlimited"):
+                excluded.add(key)
+                continue
+            used = w.get("used")
+            if w.get("notReadSince") or w.get("text") or "balance" in w or not number(used):
+                used = None
+            windows[key] = {
+                "cap": cap_for(w, meta),
+                "used": used,
+                "reset": timepoint(w.get("resetsAt")),
+                "since": timepoint(w.get("notReadSince")),
+                "weight": weight(provider, plan, key, custom, rules),
+            }
+        if provider == "claude" and "fable/7d" not in windows and plan in ("pro", "team-standard"):
+            excluded.add("fable/7d")
+        read = timepoint(row.get("readAt"))
+        item: dict[str, Any] = {
+            "id": uid,
+            "plan": plan,
+            "windows": windows,
+            "excluded": sorted(excluded),
+            "cached": read is None,
+            "failed": bool(row.get("readError")),
+            "read": read or timepoint(row.get("asOf")),
+        }
+        if provider == "codex":
+            item.update(parse_wallet(row))
+        if uid not in unique or (item["read"] or 0) > (unique[uid]["read"] or 0):
+            unique[uid] = item
+    return [unique[k] for k in sorted(unique)]
+
+
+def window(w, key, now):
+    span = PERIODS[key]
+    cap, used, reset = (w.get(k) for k in ("cap", "used", "reset"))
+    past = w.get("since") or reset
+    estimated = past is not None and past <= now
+    if estimated:
+        used = 0
+        if not reset or reset <= now:
+            reset = past + ((now - past) // span + 1) * span
+    pct = min(100, used * 100 / cap) if number(used) and cap else None
+    tick = min(100, max(0, 100 - (reset - now) * 100 / span)) if reset else None
+    return {
+        "period": key,
+        "usedPct": pct,
+        "rawUsedPct": used,
+        "capPct": cap,
+        "expectedUsedPct": tick,
+        "resetAt": iso(reset),
+        "estimated": estimated,
+        "weight": w.get("weight"),
+    }
+
+
+def pool(accounts, now, key="7d"):
+    ws = [
+        window(a["windows"].get(key, {}), key, now)
+        for a in accounts
+        if key not in a.get("excluded", [])
+    ]
+    capacity = [(w["weight"] or 0) * (w["capPct"] or 0) / 100 for w in ws]
+    total = sum(capacity) if all(capacity) else 0
+
+    def avg(field):
+        vs = [w[field] for w in ws]
+        if not vs or None in vs:
+            return None
+        if all(x == vs[0] for x in vs):
+            return vs[0]
+        if total:
+            return sum(x * c for x, c in zip(vs, capacity)) / total
+        return None
+
+    used, tick = avg("usedPct"), avg("expectedUsedPct")
+    pace = used - tick if used is not None and tick is not None else None
+    at = defaultdict(list)
+    after = used
+    for j, w in enumerate(ws):
+        t = timepoint(w["resetAt"])
+        if not t and w["usedPct"] != 0:
+            after = None
+        if t and now < t <= now + WEEK and w["usedPct"]:
+            at[t].append(j)
+    events = []
+    for t, ids in sorted(at.items()):
+        gain = (
+            sum(ws[i]["usedPct"] * capacity[i] for i in ids) / total
+            if total
+            else used
+            if len(ws) == 1
+            else None
+        )
+        after = max(0, after - gain) if gain is not None and after is not None else None
+        events.append({"at": iso(t), "recoveryPp": gain, "afterUsedPct": after})
+    event = events[0] if events else {}
+    return {
+        "usedPct": used,
+        "expectedUsedPct": tick,
+        "paceUsedPp": pace,
+        "estimated": any(w["estimated"] for w in ws),
+        "events": events,
+        "nextResetAt": event.get("at"),
+        "recoveryPp": event.get("recoveryPp"),
+        "afterUsedPct": event.get("afterUsedPct"),
+    }

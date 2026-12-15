@@ -10,6 +10,19 @@ xcuserdata/
 .DS_Store
 __pycache__/
 *.py[cod]
+.ruff_cache/
+/Android/.gradle/
+/Android/.kotlin/
+/Android/**/build/
+/Android/local.properties
+/Android/.idea/
+*.keystore
+*.jks
+*.apk
+*.aab
+*.ipa
+*.xcarchive/
+/iPad/build/
 .venv/
 
 # Machine-specific data and private test exports
@@ -22,6 +35,7 @@ __pycache__/
 *.mobileprovision
 *.json
 *.jsonl
+!/iPad/**/Contents.json
 /exports/
 /screenshots/
 /*.png

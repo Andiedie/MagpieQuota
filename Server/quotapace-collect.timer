@@ -1,0 +1,11 @@
+[Unit]
+Description=Check whether a QuotaPace collection is due
+
+[Timer]
+OnStartupSec=20s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=quotapace-collect.service
+
+[Install]
+WantedBy=timers.target

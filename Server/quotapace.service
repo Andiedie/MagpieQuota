@@ -1,0 +1,17 @@
+[Unit]
+Description=QuotaPace local read API
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/quotapace
+ExecStart=/usr/bin/python3 -B %h/.local/share/quotapace/service.py serve
+Restart=on-failure
+RestartSec=8
+UMask=0077
+NoNewPrivileges=yes
+Environment=PYTHONNOUSERSITE=1
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=default.target

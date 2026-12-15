@@ -2,46 +2,52 @@
 
 <h1 align="center">
   <img src="docs/images/icon.png" width="76" alt=""><br>
-  Magpie Quota
+  QuotaPace
 </h1>
 
 <p align="center"><strong>还剩多少额度，什么时候重置？</strong><br>
-在 Mac 菜单栏查看 <a href="https://github.com/yetone/magpie">Magpie</a> 中 OpenAI、Claude 和 Gemini 的用量。</p>
+在 Mac 菜单栏、iPad 和 Android 桌面查看 Claude、Codex 和 Gemini 的额度与消耗配速。</p>
 
 <p align="center">
-  <a href="https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="https://github.com/Andiedie/MagpieQuota/commits/main/"><img alt="主分支最近提交" src="https://img.shields.io/github/last-commit/Andiedie/MagpieQuota/main?label=updated&amp;color=276e78"></a>
-  <a href="https://github.com/Andiedie/MagpieQuota/releases/latest"><img alt="最新可下载版本" src="https://img.shields.io/github/v/release/Andiedie/MagpieQuota?label=zip&amp;color=286895"></a>
+  <a href="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/Andiedie/QuotaPace/commits/main/"><img alt="主分支最近提交" src="https://img.shields.io/github/last-commit/Andiedie/QuotaPace/main?label=updated&amp;color=276e78"></a>
+  <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="最新可下载版本" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=zip&amp;color=286895"></a>
 </p>
 
-<p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="#最近更新">最近更新</a> · <a href="https://github.com/Andiedie/MagpieQuota/issues">问题反馈</a></p>
+<p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="#最近更新">最近更新</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
 
 <p align="center">
   <img width="398" src="docs/images/overview.png" alt="OpenAI、Claude、Fable 和 Gemini 的剩余额度、配速和下次重置时间">
   <img width="330" src="docs/images/windows.png" alt="深色模式下两个 Claude 账号的 5 小时、7 天和 Fable 额度及重置预测">
 </p>
 
-<p align="center"><em>截图来自 Mac 上运行的 Magpie Quota 1.4.1，账号和额度均为模拟数据。</em></p>
+<p align="center"><em>截图来自改名前的 macOS 1.4.1，账号和额度均为示例。</em></p>
+
+**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，再为每台设备生成单独的配对邀请。[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。升级后仍可使用原来的 Mac 本地来源。
 
 **Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。如果接下来不再使用 Claude，明天第一个账号重置后，合计剩余额度会回到 **75%**。
 
 ## 安装
 
-需要 **macOS 13 或更高版本**，以及能提供订阅额度的 [Magpie](https://github.com/yetone/magpie) 网关。Magpie Quota 是独立的第三方菜单栏应用，连接你已经在用的 Magpie 即可。
+Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或配对自己的 QuotaPace 服务。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/MagpieQuota/releases/latest)** · 当前安装包为 **v1.2.1**。下载以 `arm64.zip` 结尾的压缩包和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c MagpieQuota-*.zip.sha256`，确认显示 `OK` 后解压，将应用移到「应用程序」并打开。
-- **使用截图里的版本** · `main` 分支的 **1.4.1** 支持红绿配速、并排查看各项额度和自定义刷新阈值。装好 Xcode 或 Xcode 命令行工具后，在终端运行以下命令。
+- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/latest)** · 旧版安装包为 **v1.2.1**。下载以 `arm64.zip` 结尾的压缩包和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c MagpieQuota-*.zip.sha256`，确认显示 `OK` 后解压，将应用移到「应用程序」并打开。
+- **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
 
 ```sh
-git clone https://github.com/Andiedie/MagpieQuota.git
-cd MagpieQuota
+git clone https://github.com/Andiedie/QuotaPace.git
+cd QuotaPace
 sh build.sh
-open build/MagpieQuota.app
+open build/QuotaPace.app
 ```
 
 下载包使用本地签名，未经 Apple 公证。如果 macOS 阻止打开，请先阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
 
 ## 首次使用
+
+**使用服务器**　每台设备用一份配对码。填写 HTTPS 根地址，保留域名，去掉末尾的 `/v1`。Mac 用户在「设置 → 来源」点「连接 QuotaPace Server…」，选择含明细权限的邀请。连接后暂停本机采集，点「断开并返回本机」可恢复原来的来源。iPad 和 Android 用户先在应用内完成配对，再从系统桌面添加小组件。
+
+**在 Mac 上直接读取 Magpie**
 
 1. 点菜单栏图标，打开「设置 → 来源」。本机默认地址是 `http://127.0.0.1:3425`。点「编辑」可以修改地址，点「添加来源」可以连接远端 HTTPS 网关。
 2. 如果网关需要鉴权，填入网关密钥。修改后点「保存并检测」，勾选想看的供应商。
@@ -89,7 +95,7 @@ open build/MagpieQuota.app
 <details>
 <summary>为什么刚同步过，读数还是几小时前的？</summary>
 
-默认每 5 分钟从 Magpie 读取一次已有数据。想立刻查询最新用量，可以点账号或供应商旁的刷新按钮。
+本地模式默认每 5 分钟从 Magpie 读取一次已有数据。想立刻查询最新用量，可以点账号或供应商旁的刷新按钮。
 
 在「设置 → 刷新」勾选「读数过旧时主动刷新」后，每次同步都会检查各账号的读数时间。按下图设置，应用只会为读数超过 30 分钟或没有读数时间的账号查询最新用量。关闭定时同步会暂停这项检查。
 
@@ -99,18 +105,20 @@ open build/MagpieQuota.app
 
 ## 最近更新
 
+开发中的 QuotaPace 版本新增服务器配对、iPad 和 Android 小组件。GitHub 的旧版下载只含 Mac 本地模式。1.5 系列还补充了账号套餐与周额度倍率，详情见[更新记录](CHANGELOG.md)。
+
 | 主分支版本 | 使用上的变化 |
 | --- | --- |
-| [1.4.1](https://github.com/Andiedie/MagpieQuota/commit/5d737ebdd22acb368eb7080f17b49876e0699cc0) | 弹窗改用不透明底色，背后窗口的文字不再干扰阅读。 |
-| [1.4.0](https://github.com/Andiedie/MagpieQuota/commit/530de670aba2ada3adad8f1ba850e117f1a831a9) | 菜单栏用红绿区分配速。读数过旧阈值可以和同步间隔分开设置。 |
-| [1.3.0](https://github.com/Andiedie/MagpieQuota/commit/505b97976dce475400bf3226e85619e20871ae9f) | 同一账号的多项额度并排显示，支持登录 Mac 时自动启动。 |
+| [1.4.1](https://github.com/Andiedie/QuotaPace/commit/5d737ebdd22acb368eb7080f17b49876e0699cc0) | 弹窗改用不透明底色，背后窗口的文字不再干扰阅读。 |
+| [1.4.0](https://github.com/Andiedie/QuotaPace/commit/530de670aba2ada3adad8f1ba850e117f1a831a9) | 菜单栏用红绿区分配速。读数过旧阈值可以和同步间隔分开设置。 |
+| [1.3.0](https://github.com/Andiedie/QuotaPace/commit/505b97976dce475400bf3226e85619e20871ae9f) | 同一账号的多项额度并排显示，支持登录 Mac 时自动启动。 |
 
-[已发布版本](https://github.com/Andiedie/MagpieQuota/releases) · [完整更新记录](CHANGELOG.md) · [macOS 构建与测试记录](https://github.com/Andiedie/MagpieQuota/actions/workflows/ci.yml)
+[已发布版本](https://github.com/Andiedie/QuotaPace/releases) · [完整更新记录](CHANGELOG.md) · [macOS 构建与测试记录](https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml)
 
 ## 隐私与反馈
 
 分享屏幕前，可以在「设置 → 菜单栏」关闭「显示账号邮箱」。网关密钥保存在 macOS 钥匙串。本地快照不含邮箱和卡片 ID，但包含用量、余额和到期时间。向供应商刷新用量时，应用会把账号标识发给你选择的网关。
 
-欢迎用中文或英文[反馈问题](https://github.com/Andiedie/MagpieQuota/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/MagpieQuota/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
+欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
 
 [使用与排查指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可](LICENSE) · [LobeHub 图标许可](Logos/LICENSE.txt)

@@ -1,0 +1,70 @@
+"""Offline coverage for converting partial Magpie responses into per-provider snapshots."""
+
+import unittest
+from typing import Any
+from unittest.mock import patch
+
+from quota import account_id, iso
+from sources import magpie
+
+
+class SourcesTest(unittest.TestCase):
+    def setUp(self):
+        self.limits: dict[str, dict[str, Any]] = {
+            account_id(p, "sample"): {"enabled": True} for p in ("codex", "claude")
+        }
+        self.rows: list[dict[str, Any]] = [
+            {
+                "provider": p,
+                "user": "sample",
+                "plan": "pro",
+                "readAt": iso(1800000000),
+                "windows": [{"name": "7 days", "used": 15}],
+            }
+            for p in ("codex", "claude")
+        ]
+
+    def test_bad_card_does_not_suppress_healthy_provider(self):
+        self.rows[0]["windows"] = None
+        with (
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.gateway", return_value=self.rows),
+        ):
+            data = magpie({})
+        self.assertNotIn("codex", data)
+        self.assertEqual(data["claude"][0]["windows"]["7d"]["used"], 15)
+
+    def test_refresh_enabled_account_without_a_cached_card(self):
+        self.limits[account_id("codex", "sample")]["user"] = "sample"
+        self.limits[account_id("codex", "off")] = {"enabled": False, "user": "off"}
+        with (
+            patch("sources.time.time", return_value=1800000000),
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.gateway", side_effect=[self.rows[1:], None, self.rows]) as http,
+        ):
+            data = magpie({"refreshStale": True})
+        self.assertIn("codex", data)
+        self.assertEqual(http.call_count, 3)
+        self.assertEqual(
+            http.call_args_list[1].args, ("refresh", {"provider": "codex", "user": "sample"}, "POST")
+        )
+        self.assertNotIn("sample", str(data))
+
+    def test_broken_record_is_ignored_without_losing_sibling_cards(self):
+        with (
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.gateway", return_value=[None, *self.rows]),
+        ):
+            data = magpie({"refreshStale": True})
+        self.assertEqual(set(data), {"codex", "claude"})
+
+    def test_missing_weekly_read_is_not_fresh_just_because_the_card_is_new(self):
+        self.rows[0]["windows"][0]["used"] = None
+        self.limits[account_id("codex", "sample")]["user"] = "sample"
+        with (
+            patch("sources.time.time", return_value=1800000000),
+            patch("sources.metadata", return_value=self.limits),
+            patch("sources.gateway", side_effect=[self.rows, None, self.rows]) as http,
+        ):
+            magpie({"refreshStale": True})
+        self.assertEqual(http.call_count, 3)
