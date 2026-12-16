@@ -135,12 +135,10 @@ let panel = QuotaPanel { commands.append($0) }
 panel.display(prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
 func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
 func labelText() -> [String] { views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue } }
-func modeSwitch() -> NSSegmentedControl? { panel.view.subviews.compactMap { $0 as? NSSegmentedControl }.first }
-func selectedMode() -> String? {
-    guard let control = modeSwitch(), control.selectedSegment >= 0 else { return nil }
-    return control.label(forSegment: control.selectedSegment)
+func hasModeControl(_ root: NSView) -> Bool {
+    views(root).contains { $0 is NSSegmentedControl || ($0 as? Choice)?.toolTip == "额度视角" }
 }
-check(selectedMode() == "剩余" && modeSwitch()?.label(forSegment: 0) == "已用", "header reflects preference")
+check(!hasModeControl(panel.view) && labelText().contains("剩余"), "overview labels the value without a mode picker")
 check(labelText().contains("+64%") && labelText().contains("72%"), "actual home labels")
 check(!labelText().joined().contains("百分点"), "no verbose labels")
 check(views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "全部刷新" }, "all refresh")
@@ -169,7 +167,7 @@ justCached.groups[shown.id]?.accounts[0].read = Date()
 justCached.groups[shown.id]?.accounts[0].cached = true
 editor.update(newPrefs, justCached, busy: false)
 let cacheLabels = views(editor.window!.contentView!).compactMap { ($0 as? NSTextField)?.stringValue }
-check(cacheLabels.contains("上次实测") && cacheLabels.contains("缺少实测时间") && !cacheLabels.contains("刚刚"),
+check(cacheLabels.contains("最近读数") && cacheLabels.contains("缺少实测时间") && !cacheLabels.contains("刚刚"),
       "automatic refresh ignores a recent cache timestamp even while editing")
 editor.update(newPrefs, uiSnap, busy: false)
 editor.render(0)
@@ -245,12 +243,16 @@ MainActor.assumeIsolated {
     check(dashboard.expanded.isEmpty, "toggle again folds section")
     let connected = QuotaPanel { dashboard.handle($0) }
     connected.display(dashboard.prefs, uiSnap, expanded: [], working: nil, message: nil, now: now)
-    let mode = connected.view.subviews.compactMap { $0 as? NSSegmentedControl }.first!
-    mode.selectedSegment = 0
+    let device = SettingsWindow(prefs: dashboard.prefs, snapshot: uiSnap,
+                                apply: { dashboard.configure($0) }, discover: {})
+    let mode = controls(device).compactMap { $0 as? Choice }.first { $0.toolTip == "额度视角" }!
+    mode.selectItem(withTitle: "已用")
     NSApp.sendAction(mode.action!, to: mode.target, from: mode)
-    check(dashboard.prefs.perspective == .used, "popover action updates global preference")
+    check(dashboard.prefs.perspective == .used, "only settings change the perspective")
+    device.close()
     views(connected.view).compactMap { $0 as? TapButton }.first { $0.title == "重置日历" }?.performClick(nil)
     connected.display(dashboard.prefs, uiSnap, expanded: dashboard.expanded, working: nil, message: nil, now: now)
+    check(!hasModeControl(connected.view), "calendar has no perspective switch")
     let calendar = views(connected.view).compactMap { ($0 as? NSTextField)?.stringValue }
     check(calendar.contains("七天重置预测") && calendar.contains("-28%") && calendar.contains("QuotaPace")
         && !calendar.contains { $0.contains("→") || $0 == "0%" || $0 == "28%" },
@@ -443,8 +445,13 @@ check(
     "spent above time budget is positive in usage view")
 let choices = controls(editor).compactMap { $0 as? Choice }
 let perspectiveMenu = choices.first { $0.toolTip == "额度视角" }
-check(perspectiveMenu?.itemTitles == ["剩余", "已用"], "settings perspective")
-perspectiveMenu?.selectItem(at: 1)
+check(perspectiveMenu?.itemTitles == ["已用", "剩余"] && perspectiveMenu?.title == "剩余", "settings perspective")
+let displayChecks = controls(editor).compactMap { $0 as? Toggle }.sorted { $0.frame.minY < $1.frame.minY }
+check(displayChecks.map(\.title) == ["显示额度百分比", "显示账号数", "开机启动"], "display choices precede startup")
+let displayFrames = displayChecks.map { $0.convert($0.bounds, to: editor.window!.contentView) }
+check(Set(displayFrames.map(\.minX)).count == 1 && displayFrames[1].midY - displayFrames[0].midY == displayFrames[2].midY - displayFrames[1].midY,
+      "align local checkboxes and use a constant row height")
+perspectiveMenu?.selectItem(withTitle: "已用")
 perspectiveMenu?.choose()
 check(newPrefs.perspective == .used, "change global perspective")
 check(!controls(editor).contains { $0.title.contains("邮箱") }, "no email toggle")
@@ -469,7 +476,7 @@ for perspective in [prefs, usage] {
     let text = labelText()
     check(!text.contains { $0.contains("上限内") || $0 == "账号明细" || $0 == "重置后" + perspective.perspective.label },
         "do not repeat the perspective or add a caption above the first account")
-    check(selectedMode() == perspective.perspective.label && !text.contains("重置后")
+    check(!hasModeControl(panel.view) && text.contains(perspective.perspective.label) && !text.contains("重置后")
         && !text.contains { $0.contains("→") } && text.contains("Pro 200 · 20×"), "no before or after balances")
 }
 
@@ -477,7 +484,7 @@ check(
     !views(panel.view).compactMap { $0 as? NSButton }.contains { $0.title == "读图说明" || $0.toolTip == "返回" },
     "no help or navigation")
 check(
-    selectedMode() == "已用" && labelText().contains("28%") && labelText().contains("-64%")
+    labelText().contains("已用") && labelText().contains("28%") && labelText().contains("-64%")
         && labelText().contains("-28%") && labelText().contains { $0.hasSuffix(" 重置 -28%") },
     "used view covers inline account, pace, and projected usage")
 check(labelText().contains(uiSample.alias), "email in used view")

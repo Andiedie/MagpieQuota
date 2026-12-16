@@ -3,7 +3,7 @@ import SwiftUI
 struct DetailView: View {
     @ObservedObject var model: Dashboard
     let pool: Pool
-    @Binding var mode: Mode
+    let mode: Mode
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -42,9 +42,6 @@ struct DetailContent: View {
                 accounts
             } else { Text("超过一天未同步，请重新同步以查看明细。").foregroundStyle(.secondary) }
             if !isFable { forecast }
-            if let checked = pool.checkedAt {
-                Text("服务检查 · \(Stamp.time(checked, now: now))").font(.caption).foregroundStyle(.secondary)
-            }
         }.frame(maxWidth: 900, alignment: .leading).padding(wide ? 30 : 18).frame(maxWidth: .infinity)
             .onAppear { cardsOpen = model.route == .wallet }
     }
@@ -74,7 +71,7 @@ struct DetailContent: View {
                         HStack(spacing: 12) {
                             Text("账号").frame(maxWidth: .infinity, alignment: .leading)
                             Text("套餐 · 倍率").frame(maxWidth: .infinity, alignment: .leading)
-                            Text("周额度\(mode.rawValue)").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("周额度").frame(maxWidth: .infinity, alignment: .leading)
                             Text("下次重置").frame(width: 116, alignment: .trailing)
                             Color.clear.frame(width: 14, height: 1)
                         }.font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 10)
@@ -142,10 +139,12 @@ struct DetailContent: View {
     }
 
     private func reading(_ window: Details.Window?) -> some View {
-        HStack(spacing: 8) {
-            UsageBar(used: window?.rawUsedPct, expected: window?.rawExpected, cap: window?.capPct, thickness: 5)
-            Text(mode.percent(window?.usedPct, estimated: window?.estimated == true))
-                .bold().monospacedDigit().fixedSize().frame(minWidth: 48, alignment: .trailing)
+        let bar = UsageBar(used: window?.rawUsedPct, expected: window?.rawExpected, cap: window?.capPct, thickness: 5)
+        let value = QuotaValue(mode: mode, used: window?.usedPct, estimated: window?.estimated == true,
+                               font: .subheadline.bold()).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { bar.frame(minWidth: 44); value }
+            VStack(alignment: .trailing, spacing: 4) { value; bar }
         }
     }
 
@@ -190,7 +189,6 @@ struct CalendarView: View {
             TimelineView(.periodic(from: .now, by: 60)) { tick in
                 VStack(alignment: .leading, spacing: 12) {
                     Text("七天重置预测").font(.title2.bold())
-                    Text("按当前用量，假设此后没有新增消耗。").font(.caption).foregroundStyle(.secondary)
                     EventsView(model: model, mode: mode, now: tick.date)
                 }.frame(maxWidth: 760, alignment: .leading).padding(24).frame(maxWidth: .infinity)
             }

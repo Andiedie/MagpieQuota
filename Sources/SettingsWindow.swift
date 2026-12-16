@@ -108,6 +108,7 @@ final class SettingsWindow: NSWindowController {
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: w)
         w.isReleasedWhenClosed = false
+        w.isRestorable = false
         w.title = "QuotaPace 设置"
         w.center()
         serverTabs.segmentStyle = .rounded
@@ -200,9 +201,9 @@ final class SettingsWindow: NSWindowController {
         window?.contentView = root
         root.brandMark()
         root.text("连接服务器", 310, 17, 170, 14, .semibold, .labelColor, .right)
-        root.text("连接后暂停本机采集，断开后恢复本机来源。", 26, 64, 454, 13)
+        root.text("连接后，这台 Mac 将从服务器读取额度。", 26, 64, 454, 13)
         root.text("服务器 HTTPS 地址", 26, 112, 450, 13, .medium)
-        let address = NSTextField(string: prefs.server?.address ?? "")
+        let address = NSTextField(string: "")
         address.placeholderString = "https://"
         address.setAccessibilityLabel("服务器 HTTPS 地址")
         address.frame = NSRect(x: 26, y: 138, width: 454, height: 26)
@@ -211,18 +212,18 @@ final class SettingsWindow: NSWindowController {
         root.text("Token", 26, 190, 450, 13, .medium)
         let tokenField = NSSecureTextField(frame: NSRect(x: 26, y: 216, width: 454, height: 26))
         tokenField.setAccessibilityLabel("Token")
-        tokenField.placeholderString = "输入服务器 Token，区分大小写，请保留连字符"
+        tokenField.placeholderString = "输入服务器 Token，区分大小写"
         tokenField.cell?.isScrollable = true
         root.addSubview(tokenField)
         sharedTokenField = tokenField
-        root.text("只向上方地址发送 Token。本机不保存 Token，钥匙串仅保存设备凭据。", 26, 260, 454, 12, .regular, .secondaryLabelColor)
+        root.text("Token 仅用于本次连接，设备凭据保存在钥匙串中。", 26, 260, 454, 12, .regular, .secondaryLabelColor)
         let status = root.text("", 26, 309, 454, 13, .regular, .systemRed)
         status.maximumNumberOfLines = 3
         status.lineBreakMode = .byWordWrapping
         status.frame.size.height = 66
         root.button(230, 413, 99, "取消") { [weak self] in
             self?.cancelPairing()
-            if let self { self.render(self.prefs.server == nil ? 1 : 2) }
+            self?.render(1)
         }.keyEquivalent = "\u{1b}"
         let submit = root.button(345, 411, 142, "连接", blue: true, h: 32) { [weak self] in
             guard let self, self.pairingTask == nil, let submit = self.submitPairing else { return }
@@ -255,20 +256,51 @@ final class SettingsWindow: NSWindowController {
         }
         submit.keyEquivalent = "\r"
         submitPairing = submit
-        window?.makeFirstResponder(address.stringValue.isEmpty ? address : tokenField)
+        window?.makeFirstResponder(address)
     }
-    private func deviceDisplay(_ parent: NSView, y: CGFloat) {
-        _ = Toggle(parent, 14, y, 165, "显示账号数", prefs.showCount) { [weak self] on in
+    private func deviceDisplay(_ parent: NSView, compact: Bool) {
+        let left: CGFloat = compact ? 22 : 14
+        let right = parent.bounds.width - left
+        let first: CGFloat = compact ? 70 : 22
+        let step: CGFloat = compact ? 30 : 44
+        let themeY = compact ? first : first + step
+        let togglesY = themeY + step
+        let modes: [Perspective] = [.used, .remaining]
+        let themes = DisplayTheme.allCases
+        parent.text("额度视角", left, first - 9, 75, 13, .medium)
+        parent.addSubview(Choice(NSRect(x: compact ? left + 75 : right - 144, y: first - 13, width: 144, height: 26),
+                                 items: modes.map(\.label), current: modes.firstIndex(of: prefs.perspective) ?? 0,
+                                 help: "额度视角") { [weak self] index in
+            self?.change { $0.perspective = modes[index] }
+        })
+        parent.text("外观", compact ? right - 192 : left, themeY - 9, 44, 13, .medium)
+        parent.addSubview(Choice(NSRect(x: right - 144, y: themeY - 13, width: 144, height: 26),
+                                 items: themes.map(\.title), current: themes.firstIndex(of: prefs.theme) ?? 0,
+                                 help: "外观") { [weak self] index in
+            self?.change { $0.theme = themes[index] }
+        })
+        if !compact {
+            for row in 1...4 { parent.line(CGFloat(row) * step, left) }
+        }
+        let y = togglesY - 11
+        _ = Toggle(parent, left, y, 195, "显示额度百分比", prefs.numbers) { [weak self] on in
+            self?.change { $0.numbers = on }
+        }
+        let preview = NSImageView(frame: NSRect(x: right - 178, y: togglesY - 14, width: 178, height: 28))
+        preview.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
+        parent.addSubview(preview)
+        _ = Toggle(parent, left, y + step, 195, "显示账号数", prefs.showCount) { [weak self] on in
             self?.change { $0.showCount = on }
         }
-        let right = parent.frame.width - 15
-        parent.text("外观", right - 189, y + 3, 43, 13, .medium)
-        let themes = DisplayTheme.allCases
-        let theme = Choice(NSRect(x: right - 143, y: y - 2, width: 143, height: 27), items: themes.map(\.title),
-                           current: themes.firstIndex(of: prefs.theme) ?? 0, help: "外观") { [weak self] index in
-            self?.change { $0.theme = themes[index] }
+        let launch = Toggle(parent, left, y + 2 * step, 195, "开机启动", false) { [weak self] on in
+            self?.changeLogin(on)
         }
-        parent.addSubview(theme)
+        launch.toolTip = "登录 Mac 时自动打开 QuotaPace"
+        loginToggle = launch
+        loginApproval = parent.button(right - 144, y + 2 * step - 3, 144, "在登录项中允许", blue: true) { [weak self] in
+            self?.login.openSettings()
+        }
+        readLoginStatus()
     }
     private func serverPage(_ index: Int, link: ServerLink) {
         page = index
@@ -294,54 +326,43 @@ final class SettingsWindow: NSWindowController {
         shared?.cancel()
         shared = nil
         root.text("本机显示", 18, 125, 350, 17, .semibold)
-        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 170))
+        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 220))
         display.border = .separatorColor
         display.corner = 12
         root.addSubview(display)
-        display.text("额度视角", 14, 14, 176, 13, .medium)
-        display.addSubview(Choice(NSRect(x: 389, y: 10, width: 143, height: 27), items: ["已用", "剩余"],
-                                  current: prefs.perspective == .used ? 0 : 1, help: "额度视角") { [weak self] index in
-            self?.change { $0.perspective = index == 0 ? .used : .remaining }
-        })
-        display.line(43, 14)
-        _ = Toggle(display, 12, 54, 209, "显示额度百分比", prefs.numbers) { [weak self] on in
-            self?.change { $0.numbers = on }
-        }
-        let preview = NSImageView(frame: NSRect(x: 350, y: 52, width: 178, height: 28))
-        preview.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
-        display.addSubview(preview)
-        display.line(86, 14)
-        let launch = Toggle(display, 12, 95, 193, "开机启动", false) { [weak self] on in self?.changeLogin(on) }
-        loginToggle = launch
-        loginApproval = display.button(375, 92, 151, "在登录项中允许", blue: true) { [weak self] in
-            self?.login.openSettings()
-        }
-        readLoginStatus()
-        display.line(127, 14)
-        deviceDisplay(display, y: 137)
-        root.text("服务器连接", 18, 357, 200, 16, .semibold)
-        root.button(440, 351, 123, searching ? "同步中…" : "同步读数", "arrow.clockwise", blue: true) {
-            [weak self] in self?.discover()
-        }.isEnabled = !searching
-        let list = Surface(frame: NSRect(x: 18, y: 390, width: 546, height: 173))
-        list.border = .separatorColor
-        list.corner = 12
-        root.addSubview(list)
-        list.text(link.address, 14, 15, 518, 14, .medium)
+        deviceDisplay(display, compact: false)
+        root.text("服务器", 18, 410, 200, 17, .semibold)
+        let server = Surface(frame: NSRect(x: 18, y: 448, width: 546, height: 86))
+        server.border = .separatorColor
+        server.corner = 12
+        root.addSubview(server)
+        server.text(link.address, 14, 18, 395, 14, .medium).lineBreakMode = .byTruncatingMiddle
         let error = snapshot.errors["local"]
         let status = snapshot.checked["local"].map { "上次同步 " + age($0) } ?? "等待读数"
-        list.text(error ?? status, 14, 43, 518, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
-        list.line(75, 14)
-        list.text("断开会移除本机的设备凭据。再次连接可使用同一 Token。", 14, 89, 518, 12, .regular, .secondaryLabelColor)
-        list.button(8, 125, 100, "重新连接…", blue: true) { [weak self] in self?.pairingForm() }
-        list.button(375, 125, 158, "断开并返回本机") { [weak self] in
-            guard let self else { return }
+        server.text(error ?? status, 14, 47, 395, 12, .regular, error == nil ? .secondaryLabelColor : .systemOrange)
+        let remove = server.button(424, 28, 108, "删除服务器", h: 30) { [weak self] in
+            self?.confirmRemoval(link)
+        }
+        remove.contentTintColor = .systemRed
+        remove.hasDestructiveAction = true
+    }
+    private func confirmRemoval(_ link: ServerLink) {
+        guard let window, window.attachedSheet == nil, prefs.server == link else { return }
+        let alert = NSAlert()
+        alert.messageText = "从这台 Mac 删除服务器？"
+        alert.informativeText = "将移除 \(link.address) 的连接，恢复本机来源。服务器和其他设备不受影响。"
+        let cancel = alert.addButton(withTitle: "取消")
+        cancel.keyEquivalent = "\r"
+        let remove = alert.addButton(withTitle: "删除")
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = ""
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn, self.prefs.server == link else { return }
             do { try self.disconnect() }
             catch {
-                guard let window = self.window else { return }
-                let alert = NSAlert()
-                alert.messageText = error.localizedDescription
-                alert.beginSheetModal(for: window)
+                let failure = NSAlert()
+                failure.messageText = error.localizedDescription
+                failure.beginSheetModal(for: window)
             }
         }
     }
@@ -365,7 +386,7 @@ final class SettingsWindow: NSWindowController {
         var y: CGFloat = 0
         switch index {
         case 1:
-            root.button(15, 422, 254, "连接 QuotaPace Server…", "link", blue: true) { [weak self] in
+            root.button(12, 422, 120, "连接服务器", "link", blue: true) { [weak self] in
                 self?.pairingForm()
             }
             root.text("Magpie 来源", 22, 64, 230, 15, .semibold)
@@ -434,7 +455,7 @@ final class SettingsWindow: NSWindowController {
             list.addSubview(save)
             y = 76
             list.text("已选供应商", 18, y, 216, 13, .semibold)
-            list.text("上次实测", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
+            list.text("最近读数", 295, y, 154, 12, .regular, .secondaryLabelColor, .right)
             y += 28
             for k in prefs.selected {
                 let g = snapshot.group(k)
@@ -447,32 +468,8 @@ final class SettingsWindow: NSWindowController {
             }
             y += 6
         default:
-            root.text("额度视角", 22, 62, 72, 13, .medium)
-            root.addSubview(
-                Choice(
-                    NSRect(x: 94, y: 57, width: 95, height: 26), items: Perspective.allCases.map(\.label),
-                    current: prefs.perspective == .used ? 1 : 0, help: "额度视角"
-                ) { [weak self] i in
-                    self?.change { $0.perspective = Perspective.allCases[i] }
-                })
-            _ = Toggle(root, 20, 94, 157, "显示额度百分比", prefs.numbers) { [weak self] v in
-                self?.change { $0.numbers = v }
-            }
-            let im = NSImageView(frame: NSRect(x: 315, y: 60, width: 170, height: 30))
-            im.image = Tray(prefs: prefs, data: snapshot, now: Date()).image()
-            im.contentTintColor = .labelColor
-            root.addSubview(im)
-            let launch = Toggle(root, 362, 94, 120, "开机启动", false) { [weak self] enabled in
-                self?.changeLogin(enabled)
-            }
-            launch.toolTip = "登录 Mac 时自动打开 QuotaPace"
-            loginToggle = launch
-            loginApproval = root.button(344, 153, 138, "在登录项中允许", blue: true) { [weak self] in
-                self?.login.openSettings()
-            }
-            readLoginStatus()
-            deviceDisplay(root, y: 125)
-            root.text("显示顺序", 22, 158, 250, 13, .medium)
+            deviceDisplay(root, compact: true)
+            root.text("显示顺序", 22, 185, 250, 13, .medium)
             for (i, k) in prefs.order.enumerated() {
                 let g = snapshot.group(k)
                 let name = prefs.providerName(g.provider)
@@ -524,7 +521,7 @@ final class SettingsWindow: NSWindowController {
         }
         list.frame.size.height = y
         scroll = OverlayScroll(
-            frame: NSRect(x: 18, y: index == 0 ? 186 : 98, width: 470, height: min(y, index == 0 ? 221 : 309)))
+            frame: NSRect(x: 18, y: index == 0 ? 211 : 98, width: 470, height: min(y, index == 0 ? 196 : 309)))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true

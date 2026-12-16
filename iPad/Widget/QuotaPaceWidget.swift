@@ -115,16 +115,18 @@ struct QuotaWidgetView: View {
                     }
                 }.lineLimit(1).minimumScaleFactor(0.7).contentShape(Rectangle())
             }
-            Button(intent: SyncIntent()) {
-                Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.teal)
-                    .frame(width: 40, height: family == .systemLarge ? 44 : 32).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("同步")
+            if entry.connected {
+                Button(intent: SyncIntent()) {
+                    Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.teal)
+                        .frame(width: 40, height: family == .systemLarge ? 44 : 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("同步")
+            }
         }
     }
 
     private var empty: some View {
         VStack(spacing: 5) {
-            if !entry.connected { Text("轻点用 Token 连接") }
+            if !entry.connected { Text("连接服务器") }
             else if fixed != nil && entry.snapshot != nil { Text("请长按重新选择供应商") }
             else { Text("暂无读数，轻点查看") }
         }.font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

@@ -22,7 +22,6 @@ enum Disclosure: Hashable {
 enum Action: Equatable {
     case toggle(Disclosure)
     case settings
-    case perspective(Perspective)
     case refresh(Scope)
     case quit
 }

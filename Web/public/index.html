@@ -38,17 +38,16 @@
     <button class="quiet" id="done" hidden>完成</button>
   </header>
   <div id="loading" role="status">正在连接…<noscript>请启用 JavaScript 查看额度。</noscript></div>
-  <main id="pair" hidden>
+  <main id="pair" aria-labelledby="connect" hidden>
     <div class="pair-box">
       <div class="pair-form">
-        <h1>连接服务器</h1>
         <form id="pair-form" autocomplete="off" method="post" novalidate>
           <label for="server">服务器地址</label>
           <input id="server" type="url" required autocapitalize="none" spellcheck="false" autocorrect="off" placeholder="https://quota.example.com" aria-describedby="pair-error">
           <label for="token">Token</label>
           <input id="token" type="password" required autocomplete="off" autocapitalize="none" spellcheck="false" autocorrect="off" placeholder="粘贴服务器 Token" aria-describedby="pair-error">
           <div id="pair-error" role="alert"></div>
-          <button class="primary" id="connect">连接并查看额度 <svg><use href="#arrow"/></svg></button>
+          <button class="primary" id="connect">连接服务器 <svg aria-hidden="true"><use href="#arrow"/></svg></button>
         </form>
         <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
       </div>
@@ -60,8 +59,8 @@
       <div id="overview">
         <div class="line heading">
           <h1>额度概览</h1>
-          <button id="back" class="quiet">‹ 返回概览</button>
-          <div class="seg" aria-label="额度视角" role="group"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div>
+          <button id="back" class="quiet"><span aria-hidden="true">‹</span>返回概览</button>
+          <span id="detail-mode" class="read"></span>
         </div>
         <div id="pools" aria-label="供应商"></div>
         <section class="agenda">
@@ -94,15 +93,15 @@
             <div class="setting line"><span>额度视角</span><div class="seg" role="group" aria-label="额度视角"><button data-mode="used">已用</button><button data-mode="left">剩余</button></div></div>
             <label class="setting line">显示账号数<input type="checkbox" role="switch" id="counts"></label>
             <div class="setting line"><span>外观</span><div class="seg" role="group" aria-label="外观"><button data-theme="auto">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div></div>
+            <button class="setting quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
           </div>
-          <h3>仅此浏览器</h3>
+          <h3>服务器</h3>
           <div class="inset">
-            <div class="setting line"><span>服务器地址</span><span id="host"></span></div>
-            <div id="device-info"></div>
-            <button class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+            <div class="setting line">
+              <span id="host"></span>
+              <button id="logout" class="quiet remove" aria-haspopup="dialog">删除服务器</button>
+            </div>
           </div>
-          <div id="exit-error" role="alert"></div>
-          <button id="logout" class="danger">退出此浏览器</button>
         </div>
       </div>
     </section>
@@ -112,6 +111,15 @@
       <button id="mobile-settings"><svg><use href="#tune"/></svg>设置</button>
     </nav>
   </div>
+  <dialog id="logout-dialog" aria-labelledby="logout-title" aria-describedby="logout-description">
+    <h2 id="logout-title">删除服务器？</h2>
+    <p id="logout-description">仅在此浏览器中移除连接并退出登录，不影响服务器和其他设备。</p>
+    <div id="exit-error" role="alert"></div>
+    <div class="actions">
+      <button class="outline dismiss" autofocus>取消</button>
+      <button class="danger" id="confirm-logout">确认删除</button>
+    </div>
+  </dialog>
   <dialog id="install-guide" aria-labelledby="install-title">
     <div class="line"><h2 id="install-title">添加到主屏幕</h2><button class="icon dismiss" aria-label="关闭安装说明"><svg><use href="#close"/></svg></button></div>
     <h3>iPad 和 iPhone</h3><p>在 Safari 中点共享按钮，选择「添加到主屏幕」，如有「作为网页 App 打开」选项，请打开它。</p>

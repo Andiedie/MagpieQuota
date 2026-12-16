@@ -140,7 +140,7 @@ final class ServerClient {
         case 200..<300: break
         case 300..<400: throw ReadError("不接受重定向，请使用服务器的最终 HTTPS 地址。")
         case 400 where pairing, 401 where pairing, 410 where pairing: throw ReadError("Token 无效，请核对服务器地址和 Token。")
-        case 401: throw AccessError("设备授权已撤销，请在「本机」中重新连接。")
+        case 401: throw AccessError("设备授权已撤销。请在「本机」中删除服务器后重新连接。")
         case 403: throw AccessError("权限不足，请联系管理员检查设备权限。")
         case 429: throw ReadError("请求过于频繁，请稍后重试。")
         default: throw ReadError("服务器返回 HTTP \(http.statusCode)。")
@@ -212,7 +212,7 @@ enum SettingsFailure: Int, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalid: return "请检查设置内容。"
-        case .expired: return "设备授权已失效，请重新连接。"
+        case .expired: return "设备授权已失效。请在「本机」中删除服务器后重新连接。"
         case .readOnly: return "当前连接只读，无法管理服务器设置。"
         case .unsupported: return "当前服务器不支持共享设置。"
         case .conflict: return "服务器设置已更新，请重新载入。"

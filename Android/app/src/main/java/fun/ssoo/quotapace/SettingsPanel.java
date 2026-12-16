@@ -22,10 +22,11 @@ import java.util.function.Supplier;
 
 /** The editor and its response live only while the settings screen is open. */
 final class SettingsPanel {
-    private static final String[] TABS = {"来源", "自动刷新", "本机"};
+    private static final String[] TABS = {"来源", "自动刷新", "本机显示"};
     private static final int SOURCES = 0, REFRESH = 1, DEVICE = 2;
     private final MainActivity a;
     final Api.Session owner;
+    AlertDialog removal;
     int section;
     private Settings data;
     private Settings.Source original;
@@ -44,7 +45,7 @@ final class SettingsPanel {
     void start() {
         scope = a.text(a.actions, "", 13, a.MUTED);
         a.gap(a.actions, 8);
-        a.button(a.actions, "完成", () -> a.go(0, ""));
+        a.button(a.actions, "完成", a::closeSettings);
         tabs = a.box(a.root, false);
         a.pad(tabs, a.narrow() ? 15 : 22, 13);
         a.content();
@@ -62,7 +63,7 @@ final class SettingsPanel {
         if (index != DEVICE && data == null && !pending && message.isEmpty()) request(null);
     }
 
-    void draw() {
+    private void draw() {
         scope.setText(section == DEVICE ? "此设备" : "服务器");
         tabs.removeAllViews();
         a.segments(tabs, TABS, section, this::page);
@@ -315,7 +316,7 @@ final class SettingsPanel {
         saveBar(() -> page(REFRESH), () -> submit(() -> data.refresh(Integer.parseInt(value(age)))));
         Quota.Summary summary = Sync.state.summary;
         if (summary != null && !summary.pools.isEmpty()) {
-            a.note(a.body, "上次实测");
+            a.note(a.body, "上次读数");
             LinearLayout reads = a.card();
             for (Quota.Pool p : summary.pools) {
                 LinearLayout line = a.box(reads, true);
@@ -327,10 +328,19 @@ final class SettingsPanel {
         }
     }
     private void device() {
-        title("本机显示");
         LinearLayout group = a.card();
-        LinearLayout mode = row(group, "额度视角");
-        a.modes(mode).setLayoutParams(new LinearLayout.LayoutParams(a.dp(125), Screen.WRAP));
+        LinearLayout mode = a.narrow() ? group : row(group, "额度视角");
+        if (a.narrow()) a.text(group, "额度视角", 14, a.TEXT);
+        LinearLayout choices = a.segments(mode, new String[]{Prefs.mode(false), Prefs.mode(true)},
+                Prefs.left(a) ? 1 : 0, index -> {
+                    boolean left = index == 1;
+                    if (left == Prefs.left(a)) return;
+                    Prefs.prefs(a).edit().putBoolean("left", left).apply();
+                    QuotaWidget.updateAll(a);
+                    draw();
+                });
+        if (!a.narrow()) choices.setLayoutParams(new LinearLayout.LayoutParams(a.dp(136), Screen.WRAP));
+        a.rule(group);
         Switch counts = toggle(row(group, "显示账号数"), "显示账号数", Prefs.counts(a));
         counts.setOnCheckedChangeListener((v, checked) -> Prefs.prefs(a).edit().putBoolean("counts", checked).apply());
         a.note(group, "外观");
@@ -341,19 +351,26 @@ final class SettingsPanel {
         });
         a.gap(group, 8);
         a.pin();
-        a.heading("已连接服务");
+        a.heading("服务器");
         LinearLayout service = a.card();
-        pair(service, "服务器", owner.base);
-        pair(service, "标识", owner.serviceId);
-        pair(service, "权限", "汇总 " + permission("summary") + "  明细 " + permission("detail") + "  钱包 " + permission("wallet"));
-        Store store = Sync.state;
-        pair(service, "最近同步", Quota.when(store.received));
-        if (store.summary != null) {
-            pair(service, "生成时间", Quota.when(store.summary.generatedAt));
-            for (Quota.Pool p : store.summary.pools)
-                pair(service, p.label, p.observation() + " · " + Quota.when(p.checkedAt) + " 检查");
-        }
-        a.button(a.body, "断开并清除本机数据", a::disconnect).setTextColor(a.RED);
+        pair(service, "地址", owner.base);
+        pair(service, "最近同步", Quota.when(Sync.state.received));
+        a.rule(service);
+        Button remove = a.button(service, "删除服务器", this::confirmRemoval);
+        remove.setTextColor(a.RED);
+        remove.setLayoutParams(new LinearLayout.LayoutParams(Screen.MATCH, Screen.WRAP));
     }
-    private String permission(String scope) { return owner.has(scope) ? "✓" : "未授权"; }
+
+    private void confirmRemoval() {
+        if (removal != null) return;
+        removal = new AlertDialog.Builder(a).setTitle("删除服务器？")
+                .setMessage("只从本机移除服务器连接、凭据和缓存，不影响服务器和其他设备。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除服务器", (dialog, which) -> {
+                    if (a.panel == this && Sync.state.session == owner) Sync.disconnect(a);
+                })
+                .setOnDismissListener(dialog -> removal = null)
+                .show();
+        removal.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(a.RED);
+    }
 }

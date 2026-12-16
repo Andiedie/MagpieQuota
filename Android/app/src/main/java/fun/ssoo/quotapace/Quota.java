@@ -75,7 +75,7 @@ final class Quota {
         boolean estimated;
 
         String observation() {
-            return time(observedAt) == 0 ? "实测 —" : when(observedAt) + " 实测";
+            return when(observedAt);
         }
 
         String reset(boolean left, long now) {

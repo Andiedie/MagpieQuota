@@ -51,8 +51,20 @@ struct Checks {
         precondition(Mode.left.reset(at: tomorrow, recovery: 17, now: day) == "明天 1:00 重置 +17%")
         precondition(Mode.left.reset(at: tomorrow, recovery: nil, now: day) == "明天 1:00 重置")
         print("PASS relative timestamps and signed reset changes in both perspectives")
-        precondition(p.state(at: now) == "读数")
-        precondition(p.state(at: p.nextResetAt!) == "重置待读")
+        precondition(p.readingTime(at: now) == "5 分钟前" && p.warning(at: now) == nil)
+        precondition(p.readingTime(at: p.nextResetAt!) == "25 分钟前 重置待读")
+        for (status, label) in [(Pool.Status.estimated, "估算"), (.missing, "暂无读数"), (.auth, "登录失效"),
+                                (.partial, "部分缺失"), (.stale, "旧读数")] {
+            let example = raw.replacingOccurrences(of: "\"ok\"", with: "\"\(status.rawValue)\"")
+            let pool = try Wire.decode(Summary.self, Data(example.utf8)).pools[0]
+            precondition(pool.readingTime(at: now) == "5 分钟前 " + label)
+        }
+        let missing = try Wire.decode(Pool.self, Data(#"{"id":"gemini","label":"Gemini","period":"7d","status":"ok"}"#.utf8))
+        precondition(missing.readingTime(at: now) == "暂无读数")
+        let normal = try Wire.decode(Pool.self, Data(#"{"id":"codex","label":"Codex","period":"7d","usedPct":0,"status":"ok","observedAt":"2026-01-01T10:00:00Z"}"#.utf8))
+        precondition(normal.readingTime(at: now) == "刚刚")
+        precondition(normal.readingTime(at: now.addingTimeInterval(45 * 60)) == "45 分钟前 旧读数")
+        print("PASS plain reading ages, missing values and warning states")
         precondition(summary.transitions(from: now).contains(p.nextResetAt!))
         let cached = Snapshot(summary: summary, receivedAt: now, offline: false)
         let next = cached.accepting(summary, at: now.addingTimeInterval(600))

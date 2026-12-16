@@ -283,7 +283,7 @@ final class ServerSettingsView: NSView {
     private func refreshPolicy(_ state: SharedSettings) {
         heading("自动刷新")
         let stale = RefreshThreshold(card(50, 58), value: state.refresh.staleMinutes)
-        list.text("上次实测", 0, 134, 190, 12, .medium, muted)
+        list.text("最近读数", 0, 134, 190, 12, .medium, muted)
         let readings = card(158, 114)
         for (index, provider) in providers.enumerated() {
             let y = CGFloat(index) * 38

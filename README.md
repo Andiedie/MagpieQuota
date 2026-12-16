@@ -17,11 +17,11 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 <p align="center"><a href="#install"><strong>Get the app</strong></a> · <a href="#first-run">First run</a> · <a href="#recent-changes">What’s new</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">Issues</a></p>
 
 <p align="center">
-  <img width="398" src="docs/images/overview.png" alt="Weekly quota remaining for OpenAI, Claude, Fable and Gemini, with the next reset for each">
+  <img width="398" src="docs/images/overview.png" alt="Weekly quota remaining for Codex, Claude, Fable and Gemini, with the next reset for each">
   <img width="330" src="docs/images/windows.png" alt="Two Claude accounts in dark mode with 5-hour, weekly and Fable limits and upcoming resets">
 </p>
 
-<p align="center"><em>These screenshots show the earlier macOS 1.4.1 client with sample data.</em></p>
+<p align="center"><em>The macOS screenshots use sample accounts and quota readings.</em></p>
 
 **Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage individual accounts and limits in Magpie. Existing read-only connections retain their permissions.
 
@@ -45,7 +45,9 @@ The download uses an ad hoc signature and hasn’t been notarized by Apple. If m
 
 ## First run
 
-**Using a server** · Enter the HTTPS base URL without `/v1` and the server token. The web app fills in its own address. On the Mac, select **设置 → 来源 → 连接 QuotaPace Server…** and enter both values. This pauses local collection. Choose **断开并返回本机** to resume your previous sources. On iPad and Android, connect in the app before adding a home screen widget.
+**Using a server** · Enter the HTTPS base URL without `/v1` and the server token. The web app fills in its own address. On the Mac, choose **设置 → 来源 → 连接服务器**. To remove a server from this device, select **删除服务器** in Settings and confirm. The Mac resumes its saved local sources. Other devices keep their connections. On iPad and Android, connect in the app before adding a home screen widget.
+
+Choose **额度视角** in Settings to display usage or remaining quota on this device. The menu bar button opens the overview. Use the gear or ⌘, in the overview to open Settings.
 
 **Reading Magpie directly on a Mac**
 
@@ -57,7 +59,7 @@ The download uses an ad hoc signature and hasn’t been notarized by Apple. If m
 <summary>View source settings, provider order and account limits</summary>
 
 <p align="center">
-  <img width="362" src="docs/images/sources.png" alt="Sources tab with local Gemini and a second Magpie source for OpenAI and Claude">
+  <img width="362" src="docs/images/sources.png" alt="Sources tab with local Gemini and a second Magpie source for Codex and Claude">
 </p>
 
 For local account status and custom limits, you need Magpie Desktop or the Magpie CLI and Python 3.9+ at `/usr/bin/python3`. For a remote gateway, provide an SSH alias for the machine holding the accounts, or select **没有 SSH 时，按返回账号的原始额度计算** to use the raw quotas. With raw quotas the app cannot check custom limits or exclude disabled accounts on that host.
@@ -69,7 +71,7 @@ For local account status and custom limits, you need Magpie Desktop or the Magpi
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img width="350" src="docs/images/menu.png" alt="One, two and three menu bar rows. The same OpenAI balance shows 72% remaining or 28% used.">
+    <img width="350" src="docs/images/menu.png" alt="One, two and three menu bar rows. The same Codex balance shows 72% remaining or 28% used.">
   </picture>
 </p>
 
@@ -80,12 +82,12 @@ The left column shows **剩余** (remaining) and the right shows **已用** (use
 - **The countdown** tells you when each window resets. Hover for the exact time. Expand a provider to see how resets over the next seven days affect its total, weighted by plan size and account limits.
 
 <details>
-<summary>Check OpenAI credits and expiring reset cards</summary>
+<summary>Check Codex credits and expiring reset cards</summary>
 
-Click OpenAI to compare accounts. Click the Credits row for individual expiry times. Cards expiring within 24 hours appear in orange. QuotaPace never spends credits or redeems cards.
+Click Codex to compare accounts. Click the row showing credits for individual expiry times. Cards expiring within 24 hours appear in orange. QuotaPace never spends credits or redeems cards.
 
 <p align="center">
-  <img width="346" src="docs/images/accounts.png" alt="Two OpenAI accounts with weekly balances, credits and upcoming resets">
+  <img width="346" src="docs/images/accounts.png" alt="Two Codex accounts with weekly balances, credits and upcoming resets">
   <img width="377" src="docs/images/wallet.png" alt="Credit balances by account and three reset cards sorted by expiry">
 </p>
 

@@ -110,12 +110,12 @@ function fableMeter(target, d) {
 function pool(p, d, select, view, counts) {
   const node = el(d ? 'button' : 'div', 'pool');
   node.dataset.provider = p.id;
-  const name = span('name', logo(p.id), p.label, d ? span('chev') : null);
+  const name = span('name', span('provider',logo(p.id),p.label,d ? span('chev') : null));
   if (d && counts) name.append(span('count', `${d.accounts.length} 个账号`));
   node.append(
     span('line',name,quota(p)),
     track(p.usedPct, p.expectedUsedPct),
-    span('meta', pace(p.paceUsedPp), span('read',moment(p.observedAt,true),' 实测'),
+    span('meta', pace(p.paceUsedPp), span('read',moment(p.observedAt,true)),
       upcoming(p))
   );
   if (p.status !== 'ok') node.append(span('warning', (d ? statuses[p.status] : p.reason) || '待确认'));
@@ -151,7 +151,7 @@ function account(a, period) {
     el('strong','owner',owner(a)), span('tier',tier),
     span('measurement',windowTrack(week),el('strong','amount',pct(week?.usedPct,week?.estimated))),
     span('when',moment(week?.resetAt)),span('chev')));
-  const more = el('div','expanded',span('read', moment(a.observedAt,true),' 实测'));
+  const more = el('div','expanded',span('read',moment(a.observedAt,true)));
   if (!week) more.append(span('warning', '暂无周额度读数'));
   for (const w of a.windows) {
     const line = el('div','window',span('period',periods[w.period] || w.period),windowTrack(w),
@@ -181,7 +181,8 @@ function showAccounts(d,view,preserve) {
   target.replaceChildren();
   if (target.hidden) return;
   const fable = view === 'fable';
-  const title = el('h2','name',logo(d.id),fable ? 'Fable' : d.label,span('count',fable ? '周额度' : '账号明细'));
+  const provider = span('provider',logo(d.id),fable ? 'Fable' : d.label);
+  const title = el('h2','name',provider,span('count',fable ? '周额度' : '账号明细'));
   target.append(el('div','line section-title',title));
   if (d.reason) target.append(el('p','warning',d.reason));
   if (fable) target.append(fableMeter(el('div','submeter expanded'),d));
@@ -232,14 +233,14 @@ export function dashboard(data, mode, lastSync, counts) {
   left = mode === 'left';
   $('last-sync').classList.toggle('off',!!$('notice').textContent);
   $('last-sync').replaceChildren(moment(new Date(lastSync).toISOString(),true),' 同步');
-  for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === mode);
-  const detail = data.scopes.includes('detail');
+
   const pools = data.summary.pools;
   if (!data.details[selected]) selected = pools.find(p => data.details[p.id])?.id || 'claude';
   const select = (id, view = 'accounts', preserve = false) => {
     selected = id;
     $('panels').dataset.view = view;
     const calendar = view === 'forecast';
+    $('detail-mode').textContent = calendar ? perspective() + '额度变化' : '周额度' + perspective();
     updateNavigation();
     $('pools').replaceChildren(...pools.map(p => pool(p,data.details[p.id],select,view,counts)));
     const d = data.details[selected];
@@ -250,10 +251,6 @@ export function dashboard(data, mode, lastSync, counts) {
   $('home').onclick = $('back').onclick = () => select(selected,'overview');
   $('calendar').onclick = $('more').onclick = () => select(selected,'forecast');
   select(selected,$('panels').dataset.view,true);
-  const scope = data.scopes.includes('wallet') ? '明细、积分和重置卡' : detail ? '概览和明细' : '仅概览与预测';
-  const info = (key,...val) => el('div','line setting',span('',key),span('',...val));
-  $('device-info').replaceChildren(info('此浏览器',data.device),info('读取权限',scope),info('概览计算',moment(data.summary.generatedAt,true)));
-  for (const p of pools) $('device-info').append(info(p.label,'实测 ',moment(p.observedAt,true),' · 检查 ',moment(p.checkedAt,true)));
 }
 
 export { el, span, button, logo };

@@ -1,6 +1,5 @@
 package fun.ssoo.quotapace;
 
-import android.app.AlertDialog;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Intent;
@@ -24,7 +23,8 @@ public final class MainActivity extends Screen {
     private static final String[] TABS = {"概览", "重置", "设置"};
     private static final long DAY = 86_400_000L;
     private static final long SYNC_INTERVAL = 10 * 60_000L;
-    private int tab, restoreY;
+    private static final int SETTINGS = 2;
+    private int tab, restoreY, returnTab, returnY;
     private String pool = "";
     private boolean left, fable, needsDetails;
     private long lastSync;
@@ -35,7 +35,7 @@ public final class MainActivity extends Screen {
     private final Runnable redraw = () -> render(true);
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (Sync.state != null && Sync.state.session != null && tab != 2) {
+            if (Sync.state != null && Sync.state.session != null && tab != SETTINGS) {
                 if (android.os.SystemClock.elapsedRealtime() - lastSync >= SYNC_INTERVAL) refresh();
                 else render(true);
             }
@@ -52,6 +52,8 @@ public final class MainActivity extends Screen {
         if (b == null) pool = route(getIntent());
         else {
             tab = b.getInt("tab");
+            returnTab = b.getInt("returnTab");
+            returnY = b.getInt("returnY");
             fable = b.getBoolean("fable");
             section = b.getInt("section");
             pool = b.getString("pool", "");
@@ -66,6 +68,8 @@ public final class MainActivity extends Screen {
     @Override protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putInt("tab", tab);
+        b.putInt("returnTab", returnTab);
+        b.putInt("returnY", returnY);
         b.putBoolean("fable", fable);
         b.putInt("section", panel == null ? section : panel.section);
         b.putString("pool", pool);
@@ -89,28 +93,57 @@ public final class MainActivity extends Screen {
         if (Sync.listener == redraw) Sync.listener = null;
         super.onPause();
     }
+    @Override protected void onDestroy() {
+        clearPanel();
+        super.onDestroy();
+    }
+
+    private void clearPanel() {
+        if (panel != null && panel.removal != null) panel.removal.dismiss();
+        panel = null;
+    }
+
     @Override public void onBackPressed() { back(); }
     void back() {
         if (panel != null && panel.cancelEdit()) return;
-        if (!pool.isEmpty() || tab != 0) go(0, ""); else finish();
+        if (tab == SETTINGS) closeSettings();
+        else if (!pool.isEmpty()) go(tab, "");
+        else if (tab != 0) go(0, "");
+        else finish();
+    }
+
+    void closeSettings() {
+        clearPanel();
+        tab = returnTab;
+        restoreY = returnY;
+        needsDetails = true;
+        Sync.fetch(this, "summary", null);
+        render(false);
     }
 
     void go(int page, String id) { open(page, id, false, false); }
     private void open(int page, String id, boolean showFable, boolean cards) {
-        boolean leavingSettings = tab == 2;
-        panel = null;
+        if (page == SETTINGS) {
+            if (tab == SETTINGS) return;
+            returnTab = tab;
+            returnY = scroll.getScrollY();
+            tab = SETTINGS;
+            section = 0;
+            render(false);
+            return;
+        }
+        if (tab == SETTINGS) Sync.fetch(this, "summary", null);
+        clearPanel();
         tab = page;
         pool = id;
         fable = showFable;
-        section = 0;
         expanded.clear();
         if (cards) expanded.add("wallet");
-        if (leavingSettings && page != 2) Sync.fetch(this, "summary", null);
         needsDetails = true;
         render(false);
     }
     private void extra(Store s) {
-        if (!needsDetails || tab == 2 || s.session == null) return;
+        if (!needsDetails || tab == SETTINGS || s.session == null) return;
         if (pool.isEmpty() && tab == 0 && s.summary == null && !s.offline) return;
         needsDetails = false;
         if (s.permits("forecast")) Sync.fetch(this, "forecast", null);
@@ -132,9 +165,7 @@ public final class MainActivity extends Screen {
     private void render(boolean preserve) {
         Store s = Sync.state;
         if (s != null && s.session == null && address != null) {
-            connectionStatus.setText(s.message == null ? "" : s.message);
-            submit.setEnabled(!Sync.busy());
-            submit.setText(Sync.busy() ? "正在连接…" : "连接并同步");
+            updateForm(s);
             return;
         }
         // Background widget updates and the minute clock must not replace an active editor.
@@ -144,8 +175,13 @@ public final class MainActivity extends Screen {
         actions.removeAllViews();
         if (s == null) { content(); note(body, "正在读取本机缓存…"); return; }
         if (s.session == null) {
-            panel = null;
+            clearPanel();
             tab = 0;
+            section = 0;
+            restoreY = 0;
+            pool = "";
+            fable = false;
+            expanded.clear();
             needsDetails = true;
             connectionForm(s);
             return;
@@ -154,7 +190,7 @@ public final class MainActivity extends Screen {
         connectionStatus = submit = null;
         left = Prefs.left(this);
         extra(s);
-        if (tab == 2) {
+        if (tab == SETTINGS) {
             panel = new SettingsPanel(this, s.session, section);
             panel.start();
         } else {
@@ -188,17 +224,10 @@ public final class MainActivity extends Screen {
     }
 
     private void toolbar() {
-        LinearLayout controls = actions;
-        if (narrow()) {
-            controls = box(root, true);
-            pad(controls, 12, 4);
-            if (pool.isEmpty()) stretch(strong(controls, tab == 0 ? "额度概览" : "重置日历", 16, TEXT));
-            else stretch(button(controls, "‹  概览", this::back));
-        } else if (!pool.isEmpty()) {
-            button(actions, "‹", this::back).setContentDescription("返回概览");
+        if (!pool.isEmpty()) {
+            button(actions, narrow() ? "‹" : "‹  " + TABS[tab], this::back)
+                    .setContentDescription("返回" + TABS[tab]);
         }
-        LinearLayout mode = modes(controls);
-        mode.setLayoutParams(new LinearLayout.LayoutParams(dp(116), WRAP));
         Button sync = button(actions, "", this::refresh);
         sync.setCompoundDrawablesWithIntrinsicBounds(null, icon(R.drawable.ic_sync, MUTED), null, null);
         sync.setContentDescription(Sync.busy() ? "同步中" : "同步读数");
@@ -206,27 +235,25 @@ public final class MainActivity extends Screen {
         sync.setAlpha(Sync.busy() ? .45f : 1f);
     }
 
-    LinearLayout modes(LinearLayout row) {
-        return segments(row, new String[]{Prefs.mode(false), Prefs.mode(true)}, left ? 1 : 0, index -> {
-            if (left == (index == 1)) return;
-            left = index == 1;
-            Prefs.prefs(this).edit().putBoolean("left", left).apply();
-            QuotaWidget.updateAll(this);
-            if (panel != null) panel.draw(); else render(true);
-        });
+    private void updateForm(Store s) {
+        connectionStatus.setText(s.message);
+        connectionStatus.setVisibility(s.message == null ? View.GONE : View.VISIBLE);
+        boolean busy = Sync.busy();
+        submit.setEnabled(!busy);
+        submit.setText(busy ? "正在连接…" : "连接服务器");
     }
 
     private void connectionForm(Store s) {
         content();
-        heading("连接服务器");
         LinearLayout form = card();
         text(form, "服务器地址", 15, TEXT);
         address = input(form, "https://", InputType.TYPE_TEXT_VARIATION_URI);
         gap(form, 10);
         text(form, "服务器 Token", 15, TEXT);
         tokenField = input(form, "请输入服务器 Token", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        connectionStatus = text(form, s.message, 14, RED);
-        submit = button(form, "连接并同步", () -> {
+        connectionStatus = text(form, "", 14, RED);
+        gap(form, 14);
+        submit = button(form, "连接服务器", () -> {
             String base, token;
             try { base = Api.base(address.getText().toString()); }
             catch (IllegalArgumentException e) { address.setError("请输入完整 HTTPS 地址，不含账号、查询或片段"); return; }
@@ -240,6 +267,7 @@ public final class MainActivity extends Screen {
             render(true);
         });
         primary(submit);
+        updateForm(s);
     }
 
     void pin() {
@@ -315,7 +343,7 @@ public final class MainActivity extends Screen {
     private void secondary(LinearLayout parent, Store.Detail d) {
         if (d.fable == null && d.usableFablePct == null) return;
         LinearLayout section = box(parent, false);
-        rowAction(section, 6, () -> open(0, "claude", true, false));
+        rowAction(section, 6, () -> open(tab, "claude", true, false));
         LinearLayout top = box(section, true);
         strong(top, "Fable", 15, TEXT);
         pad(text(top, "›", 16, MUTED), 9, 0);
@@ -397,24 +425,28 @@ public final class MainActivity extends Screen {
         LinearLayout row = box(account, true);
         if (w != null) track(row, w.rawUsedPct, w.rawExpected(), w.capPct, 13);
         else stretch(newSpace(row));
-        pad(strong(row, w == null ? "—" : windowAmount(w), 15, TEXT), 9, 0);
+        windowReading(row, w, 15);
         text(row, open ? "⌄" : "›", 17, MUTED);
         if (!open) return;
-        if (a.observedAt != null) note(body, Quota.when(a.observedAt) + " 实测");
+        if (a.observedAt != null) note(body, Quota.when(a.observedAt));
         if (a.windows.isEmpty()) note(body, "暂无窗口");
         for (Store.Window window : a.windows) {
             LinearLayout line = box(body, true);
             pad(text(line, window.name(), 14, TEXT), 5, 2);
             track(line, window.rawUsedPct, window.rawExpected(), window.capPct, 13);
-            pad(strong(line, windowAmount(window), 14, TEXT), 7, 0);
-            text(line, Quota.when(window.resetAt), 13, MUTED);
+            windowReading(line, window, 14);
+            if (!narrow()) text(line, Quota.when(window.resetAt), 13, MUTED);
+            else note(body, "重置 " + Quota.when(window.resetAt));
             text(body, "上限 " + Quota.percent(window.capPct, false) + " · 原始已用 "
                     + Quota.percent(window.rawUsedPct, false) + (window.estimated ? " · 估算" : ""), 12, PURPLE);
         }
         gap(body, 8);
     }
-    private String windowAmount(Store.Window w) {
-        return (w.estimated && w.usedPct != null ? "≈" : "") + Quota.percent(w.usedPct, left);
+    private void windowReading(LinearLayout row, Store.Window w, int size) {
+        gap(row, 7);
+        if (w != null && w.usedPct != null) text(row, Prefs.mode(left), 12, MUTED);
+        String prefix = w != null && w.estimated && w.usedPct != null ? "≈" : "";
+        pad(strong(row, w == null ? "—" : prefix + Quota.percent(w.usedPct, left), size, TEXT), 5, 0);
     }
     private void wallet(LinearLayout parent, Store.Wallet w, boolean link) {
         gap(parent, 9);
@@ -454,7 +486,8 @@ public final class MainActivity extends Screen {
             long time = Quota.time(e.at);
             if (time < now || time > now + 7 * DAY || (!pool.isEmpty() && !pool.equals(e.id))) continue;
             LinearLayout line = box(body, true);
-            rowAction(line, 6, () -> go(0, e.id));
+            if (pool.isEmpty()) rowAction(line, 6, () -> go(tab, e.id));
+            else pad(line, 0, 6);
             logo(line, e.id, 20);
             LinearLayout event = box(line, false);
             stretch(event);
@@ -464,16 +497,5 @@ public final class MainActivity extends Screen {
             if (++shown == 3 && preview) break;
         }
         if (shown == 0) note(body, "此期间没有重置事件");
-    }
-
-    void disconnect() {
-        new AlertDialog.Builder(this).setTitle("断开连接？")
-                .setMessage("将清除本机凭据和缓存。重新连接时，请输入服务器地址和服务器 Token。")
-                .setNegativeButton("取消", null).setPositiveButton("断开", (d, w) -> {
-                    tab = 0;
-                    pool = "";
-                    expanded.clear();
-                    Sync.disconnect(this);
-                }).show();
     }
 }

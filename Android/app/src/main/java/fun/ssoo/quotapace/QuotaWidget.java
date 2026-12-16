@@ -110,11 +110,12 @@ public final class QuotaWidget extends AppWidgetProvider {
         root.setViewVisibility(R.id.empty, View.GONE);
         root.removeAllViews(R.id.rows);
         root.setOnClickPendingIntent(R.id.widget, open(c, ""));
+        root.setViewVisibility(R.id.refresh, s.session == null ? View.GONE : View.VISIBLE);
         root.setOnClickPendingIntent(R.id.refresh, sync(c));
         boolean empty = s.summary == null || s.summary.pools.isEmpty();
         Quota.Pool target = empty ? null : fixed.isEmpty() ? s.summary.pools.get(0) : s.summary.pool(fixed);
         if (target == null) {
-            String hint = s.session == null ? "点按连接" : !empty ? "重新选择" :
+            String hint = s.session == null ? "连接服务器" : !empty ? "重新选择" :
                     !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
             root.setViewVisibility(R.id.empty, View.VISIBLE);
             root.setTextViewText(R.id.empty, hint);

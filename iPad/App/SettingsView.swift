@@ -66,7 +66,7 @@ enum Appearance: String, CaseIterable {
 }
 
 private enum SettingsPage: String, CaseIterable, Identifiable {
-    case sources = "来源", refresh = "自动刷新", device = "本机显示"
+    case device = "本机显示", sources = "来源", refresh = "自动刷新"
     var id: Self { self }
     var icon: String {
         switch self {
@@ -81,7 +81,7 @@ struct SettingsView: View {
     @ObservedObject var model: Dashboard
     @Binding var mode: Mode
     @StateObject private var editor = SettingsController()
-    @State private var page: SettingsPage = .sources
+    @State private var page: SettingsPage = .device
     @State private var column: NavigationSplitViewColumn = .detail
     @State private var visibility: NavigationSplitViewVisibility = .all
     @Environment(\.horizontalSizeClass) private var size
@@ -113,10 +113,10 @@ struct SettingsView: View {
                 if size == .compact || visibility == .detailOnly {
                     Picker("设置", selection: $page) {
                         ForEach(SettingsPage.allCases) { item in Text(item.rawValue).tag(item) }
-                    }.pickerStyle(.menu).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.horizontal)
+                    }.pickerStyle(.segmented).frame(minHeight: 48).padding(.horizontal)
                 }
                 if page == .device {
-                    DeviceSettings(model: model, mode: $mode)
+                    ScrollView { DeviceSettings(model: model, mode: $mode) }
                 } else {
                     if editor.busy { ProgressView().padding(.vertical, 8) }
                     if let notice = editor.notice {
@@ -135,7 +135,6 @@ struct SettingsView: View {
                         }.disabled(editor.busy).scrollDismissesKeyboard(.interactively)
                     } else if !editor.busy {
                         Button("重新载入") { Task { await editor.load(model) } }.padding()
-                        Button("本机显示") { page = .device }
                     }
                     Spacer(minLength: 0)
                 }
@@ -144,7 +143,9 @@ struct SettingsView: View {
         .navigationSplitViewStyle(.balanced)
         .environmentObject(editor).environmentObject(model)
         .disabled(model.savingSettings)
-        .task { await editor.load(model) }
+        .task(id: page != .device) {
+            if page != .device, editor.value == nil { await editor.load(model) }
+        }
     }
 }
 
@@ -218,12 +219,6 @@ private struct SourceSettings: View {
                         Text("Gemini CLI").font(.headline)
                         Text("服务器本机").font(.subheadline).foregroundStyle(.secondary)
                     }
-                }.settingsCard()
-                Text("共享设置").font(.subheadline.bold()).foregroundStyle(.secondary)
-                VStack(spacing: 16) {
-                    LabeledContent("保存到", value: model.session?.base.host ?? "—")
-                    Divider()
-                    LabeledContent("生效范围", value: "所有连接的设备")
                 }.settingsCard()
             }
         }
@@ -329,7 +324,7 @@ struct RefreshSettings: View {
                 Task { await editor.apply(.refresh(minutes), model: model) }
             })
             if !model.pools.isEmpty {
-                Text("上次实测").font(.headline)
+                Text("最近读数").font(.headline)
                 VStack(spacing: 14) {
                     ForEach(model.pools) { pool in
                         LabeledContent { Text(Stamp.time(pool.observedAt)) } label: { ProviderTitle(provider: pool.id) }
@@ -340,47 +335,47 @@ struct RefreshSettings: View {
     }
 }
 
-private struct DeviceSettings: View {
+struct DeviceSettings: View {
     @ObservedObject var model: Dashboard
     @Binding var mode: Mode
     @AppStorage("showCount") private var showCount = true
     @AppStorage("appearance") private var appearance: Appearance = .system
     @State private var confirm = false
 
-    private var permissions: String {
-        [("summary", "汇总与预测"), ("detail", "账号明细"), ("wallet", "积分"), ("manage", "共享设置")]
-            .compactMap { model.session?.scopes.contains($0.0) == true ? $0.1 : nil }.joined(separator: "、")
-    }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("本机显示").font(.title2.bold())
-                VStack(spacing: 16) {
-                    LabeledContent("额度视角") { PerspectivePicker(mode: $mode).frame(maxWidth: 160) }
+        VStack(alignment: .leading, spacing: 20) {
+            Text("本机显示").font(.title2.bold())
+            VStack(spacing: 16) {
+                LabeledContent("额度视角") {
+                    Picker("额度视角", selection: $mode) {
+                        ForEach(Mode.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+                    }.pickerStyle(.segmented).frame(maxWidth: 160)
+                }
+                Divider()
+                Toggle("显示账号数", isOn: $showCount)
+                Divider()
+                LabeledContent("外观") {
+                    Picker("外观", selection: $appearance) {
+                        ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }.labelsHidden()
+                }
+            }.settingsCard()
+            if let session = model.session {
+                Text("服务器").font(.headline)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(verbatim: session.base.absoluteString).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Divider()
-                    Toggle("显示账号数", isOn: $showCount)
-                    Divider()
-                    LabeledContent("外观") {
-                        Picker("外观", selection: $appearance) {
-                            ForEach(Appearance.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }.labelsHidden()
-                    }
+                    Button("删除服务器", role: .destructive) { confirm = true }
+                        .frame(minHeight: 44)
+                        .alert("删除服务器？", isPresented: $confirm) {
+                            Button("取消", role: .cancel) {}
+                            Button("删除服务器", role: .destructive) { model.disconnect() }
+                        } message: {
+                            Text("仅从本机移除连接并清除缓存，不影响服务器和其他设备。")
+                        }
                 }.settingsCard()
-                Text("仅此设备").font(.headline)
-                VStack(spacing: 16) {
-                    DisclosureGroup("桌面小组件") { Text("编辑主屏幕 → 添加小组件 → QuotaPace").font(.callout) }
-                    Divider()
-                    LabeledContent("服务器地址", value: model.session?.base.absoluteString ?? "—")
-                    LabeledContent("本机权限", value: permissions)
-                    LabeledContent("服务计算", value: Stamp.time(model.snapshot?.summary.generatedAt))
-                    LabeledContent("最近同步", value: Stamp.time(model.snapshot?.receivedAt))
-                }.settingsCard()
-                Button("断开连接", role: .destructive) { confirm = true }
-                    .confirmationDialog("断开连接并删除本机凭证和缓存？", isPresented: $confirm, titleVisibility: .visible) {
-                        Button("断开连接", role: .destructive) { model.disconnect() }
-                        Button("取消", role: .cancel) {}
-                    }
-            }.frame(maxWidth: 710, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-        }
+            }
+        }.frame(maxWidth: 710, alignment: .leading).padding(24).frame(maxWidth: .infinity)
     }
 }

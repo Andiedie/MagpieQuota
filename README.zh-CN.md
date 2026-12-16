@@ -17,11 +17,11 @@
 <p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="#最近更新">最近更新</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
 
 <p align="center">
-  <img width="398" src="docs/images/overview.png" alt="OpenAI、Claude、Fable 和 Gemini 的剩余额度、配速和下次重置时间">
+  <img width="398" src="docs/images/overview.png" alt="Codex、Claude、Fable 和 Gemini 的剩余额度、配速和下次重置时间">
   <img width="330" src="docs/images/windows.png" alt="深色模式下两个 Claude 账号的 5 小时、7 天和 Fable 额度及重置预测">
 </p>
 
-<p align="center"><em>截图来自改名前的 macOS 1.4.1，账号和额度均为示例。</em></p>
+<p align="center"><em>macOS 截图使用示例账号和额度。</em></p>
 
 **多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源和自动刷新时间。账号及额度上限在 Magpie 管理。
 
@@ -45,7 +45,9 @@ open build/QuotaPace.app
 
 ## 首次使用
 
-**使用服务器**　填写 HTTPS 根地址和 Token。地址无需加 `/v1`，网页版会自动填入本站地址。Mac 用户在「设置 → 来源」点「连接 QuotaPace Server…」，填入地址和 Token。连接后暂停本机采集，点「断开并返回本机」可恢复原来的来源。iPad 和 Android 用户先在应用内连接服务器，再从系统桌面添加小组件。
+**使用服务器**　填写 HTTPS 根地址和 Token。地址无需加 `/v1`，网页版会自动填入本站地址。Mac 用户在「设置 → 来源」点「连接服务器」。在设置里点「删除服务器」并确认后，只有这台设备会移除连接，Mac 会自动恢复原来的本机来源。iPad 和 Android 用户先在应用内连接服务器，再从系统桌面添加小组件。
+
+在设置的「额度视角」里选择「已用」或「剩余」，每台设备单独保存。点击 Mac 菜单栏图标打开概览，点齿轮或按 ⌘, 打开设置。
 
 **在 Mac 上直接读取 Magpie**
 
@@ -57,7 +59,7 @@ open build/QuotaPace.app
 <summary>查看来源设置、菜单栏排序和账号上限的读取方式</summary>
 
 <p align="center">
-  <img width="362" src="docs/images/sources.png" alt="来源设置，本机选择 Gemini，另一个来源选择 OpenAI 和 Claude">
+  <img width="362" src="docs/images/sources.png" alt="来源设置，本机选择 Gemini，另一个来源选择 Codex 和 Claude">
 </p>
 
 读取本机账号的启用状态和自设上限，需要 Magpie 桌面版或命令行工具，以及 `/usr/bin/python3`（Python 3.9 或更高版本）。连接远端时，可填写账号所在主机的 SSH 别名。也可以勾选「没有 SSH 时，按返回账号的原始额度计算」，这种方式无法读取远端的自设上限，也无法排除已停用的账号。
@@ -69,7 +71,7 @@ open build/QuotaPace.app
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-    <img width="350" src="docs/images/menu.png" alt="菜单栏显示一至三行，左列为剩余，右列为已用，同一份 OpenAI 额度剩余 72%，已用 28%">
+    <img width="350" src="docs/images/menu.png" alt="菜单栏显示一至三行，左列为剩余，右列为已用，同一份 Codex 额度剩余 72%，已用 28%">
   </picture>
 </p>
 
@@ -80,12 +82,12 @@ open build/QuotaPace.app
 - **倒计时**显示离重置还有多久，悬停可看准确时间。展开供应商，还能看到未来 7 天每次重置能恢复多少额度。合计时会考虑各账号的套餐倍率和上限。
 
 <details>
-<summary>查看 OpenAI 余额和即将到期的重置卡</summary>
+<summary>查看 Codex 余额和即将到期的重置卡</summary>
 
-点开 OpenAI 比较各账号的余额。点 Credits 一行可以查看每张重置卡的到期时间，24 小时内到期的卡会标成橙色。应用只展示余额和重置卡，不会消费余额或使用卡片。
+点开 Codex 比较各账号的余额。点积分一行可以查看每张重置卡的到期时间，24 小时内到期的卡会标成橙色。应用只展示余额和重置卡，不会消费余额或使用卡片。
 
 <p align="center">
-  <img width="346" src="docs/images/accounts.png" alt="两个 OpenAI 账号的周额度、余额和下次重置时间">
+  <img width="346" src="docs/images/accounts.png" alt="两个 Codex 账号的周额度、余额和下次重置时间">
   <img width="377" src="docs/images/wallet.png" alt="按账号查看 Credits 和三张按到期时间排序的重置卡">
 </p>
 

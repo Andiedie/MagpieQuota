@@ -1,6 +1,7 @@
 package fun.ssoo.quotapace;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.RemoteViews;
@@ -51,6 +53,32 @@ public final class Checks extends Instrumentation {
             }
         }
         return null;
+    }
+
+    private int buttons(View view, String label) {
+        if (view instanceof Button button && label.contentEquals(button.getText())) return 1;
+        int count = 0;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) count += buttons(group.getChildAt(i), label);
+        }
+        return count;
+    }
+
+    private void readOnlyMode(View decor) {
+        check(buttons(decor, "已用") == 0 && buttons(decor, "剩余") == 0, "mode controls outside device settings");
+        check(buttons(decor, "连接服务器") == 0 && buttons(decor, "删除服务器") == 0, "unexpected server action");
+    }
+
+    private void selectMode(View decor, boolean left) {
+        find(decor, "设置").performClick();
+        find(decor, "本机显示").performClick();
+        check(buttons(decor, "已用") == 1 && buttons(decor, "剩余") == 1, "one perspective selector");
+        check(find(decor, Prefs.mode(Prefs.left(getTargetContext()))).isSelected(), "saved selection");
+        find(decor, Prefs.mode(left)).performClick();
+        check(find(decor, Prefs.mode(left)).isSelected() && !find(decor, Prefs.mode(!left)).isSelected(), "selection changed");
+        check(Prefs.left(getTargetContext()) == left, "perspective saved");
+        find(decor, "完成").performClick();
+        readOnlyMode(decor);
     }
 
     private int countViews(View view, Class<?> type) {
@@ -115,17 +143,19 @@ public final class Checks extends Instrumentation {
         runOnMainSync(() -> {
             View root = a.getWindow().getDecorView();
             brand(a);
-            check(text(root).contains("连接服务器") && countViews(root, EditText.class) == 2, "connection screen");
+            check(buttons(root, "连接服务器") == 1 && countViews(root, Button.class) == 1
+                    && countViews(root, EditText.class) == 2, "single connection action");
             check((a.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0, "screen capture");
             View widget = QuotaWidget.render(c, Sync.state, 123, 150, 155).apply(c, new FrameLayout(c));
-            check(text(widget).contains("点按连接"), "signed-out widget");
+            check(text(widget).contains("连接服务器") && widget.findViewById(R.id.refresh).getVisibility() == View.GONE,
+                    "signed-out widget");
             TextView field = (TextView) find(root, "https://");
             check(field != null && field.length() == 0, "address must be blank");
             EditText secret = (EditText) find(root, "请输入服务器 Token");
             check(secret.length() == 0 && secret.getTransformationMethod() instanceof PasswordTransformationMethod, "mask");
             check(!secret.isSaveEnabled() && !secret.isImportantForAutofill(), "sensitive field state");
             check((secret.getImeOptions() & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0, "keyboard learning");
-            View submit = find(root, "连接并同步");
+            View submit = find(root, "连接服务器");
             field.setText("http://example.org");
             submit.performClick();
             check(field.getError() != null, "insecure address not rejected");
@@ -147,7 +177,7 @@ public final class Checks extends Instrumentation {
             check(text(root).contains("重新连接") && !text(root).contains("test-invalid"), "connection error");
             EditText secret = (EditText) find(root, "请输入服务器 Token");
             secret.setText(" test-Shared ");
-            find(root, "连接并同步").performClick();
+            find(root, "连接服务器").performClick();
             check(secret.length() == 0, "input retained");
         });
         // Pair, summary and overview details are scheduled by successive UI callbacks.
@@ -165,6 +195,54 @@ public final class Checks extends Instrumentation {
         waitForIdleSync();
         Sync.state = null;
         return saved;
+    }
+
+    private void removeServer(MainActivity activity, Context c) throws Exception {
+        Store original = Sync.state;
+        java.util.Map<String, ?> cache = c.getSharedPreferences("vault", 0).getAll();
+        java.util.Map<String, ?> display = Prefs.prefs(c).getAll();
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Sync.api = new Api((url, auth, body) -> {
+            calls.incrementAndGet();
+            throw new AssertionError("local action made a request");
+        });
+        runOnMainSync(() -> {
+            View root = activity.getWindow().getDecorView();
+            check(buttons(root, "连接服务器") == 0 && buttons(root, "删除服务器") == 1
+                    && !text(root).contains("断开") && !text(root).contains("退出"), "one removal action");
+            find(root, "删除服务器").performClick();
+            AlertDialog dialog = activity.panel.removal;
+            check(dialog != null && dialog.isShowing(), "confirmation required");
+            String prompt = text(dialog.getWindow().getDecorView());
+            check(prompt.contains("只从本机移除") && prompt.contains("不影响服务器和其他设备"), "scope of removal");
+            Button cancel = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+            check("取消".contentEquals(cancel.getText()), "cancel label");
+            cancel.performClick();
+        });
+        waitForIdleSync();
+        settle();
+        check(Sync.state == original && cache.equals(c.getSharedPreferences("vault", 0).getAll())
+                && display.equals(Prefs.prefs(c).getAll()) && calls.get() == 0, "cancel leaves connection intact");
+        runOnMainSync(() -> {
+            View root = activity.getWindow().getDecorView();
+            check(find(root, "本机显示").isSelected(), "cancel stays on device settings");
+            find(root, "删除服务器").performClick();
+            Button confirm = activity.panel.removal.getButton(AlertDialog.BUTTON_POSITIVE);
+            check("删除服务器".contentEquals(confirm.getText()), "confirm label");
+            confirm.performClick();
+        });
+        waitForIdleSync();
+        settle();
+        check(calls.get() == 0 && c.getSharedPreferences("vault", 0).getAll().isEmpty(), "local removal only");
+        check(Sync.state.session == null && Sync.state.summary == null && Sync.state.forecast == null
+                && Sync.state.detail("codex", System.currentTimeMillis()) == null, "cached readings removed");
+        check(display.equals(Prefs.prefs(c).getAll()), "display choices retained");
+        runOnMainSync(() -> {
+            View root = activity.getWindow().getDecorView();
+            check(buttons(root, "连接服务器") == 1 && buttons(root, "删除服务器") == 0
+                    && find(root, "设置") == null && !text(root).contains("example.org"), "back to blank form");
+            activity.finish();
+        });
     }
 
     @Override public void onStart() {
@@ -236,11 +314,11 @@ public final class Checks extends Instrumentation {
                 case "/v1/pools/gemini" -> "{\"id\":\"gemini\",\"accounts\":[]}";
                 case "/v1/summary" -> data;
                 case "/v1/pools/codex" -> String.format("""
-                    {"id":"codex","accounts":[{"label":"账号 A","email":"%s","plan":"%s","windows":[
+                    {"id":"codex","accounts":[{"label":"账号 A","email":"%s","plan":"%s","observedAt":"%s","windows":[
                     {"period":"7d","usedPct":33,"rawUsedPct":26,"expectedUsedPct":50,"weight":5,"capPct":80},
                     {"period":"5h","usedPct":45,"rawUsedPct":36,"capPct":80}]},
                     {"label":"账号 B","windows":[]}],"wallet":{"credits":314,"expiries":[null]}}
-                    """, EMAIL, PLAN);
+                    """, EMAIL, PLAN, now.minusSeconds(300).toString());
                 case "/v1/forecast" -> forecast;
                 default -> throw new AssertionError(url.getPath());
             }));
@@ -251,6 +329,8 @@ public final class Checks extends Instrumentation {
                 String content = text(a.getWindow().getDecorView());
                 brand(a);
                 View decor = a.getWindow().getDecorView();
+                readOnlyMode(decor);
+                check(content.contains("已用28%"), "detail perspective label");
                 check(content.contains("Codex") && content.contains("账号 B") && content.contains("314"), "detail");
                 check(!content.contains("管理账号") && countViews(decor, EditText.class) == 0, "read-only account detail");
                 check(!content.contains("账号 A") && content.contains(EMAIL), "prefer email over label");
@@ -268,6 +348,12 @@ public final class Checks extends Instrumentation {
                 check(!text(widget).contains(EMAIL), "email in widget");
                 ((View) email.getParent()).performClick();
                 check(text(decor).contains("上限 80%") && text(decor).contains("5 小时"), "account windows");
+                check(!text(decor).contains("实测") && text(decor).contains("分钟前"), "account observation");
+                check(text(decor).contains("已用33%") && text(decor).contains("已用45%"), "window labels");
+                selectMode(decor, true);
+                check(text(decor).contains(EMAIL) && text(decor).contains("剩余67%")
+                        && text(decor).contains("剩余55%"), "settings preserve expanded detail");
+                selectMode(decor, false);
                 find(decor, "概览").performClick();
             });
             settle();
@@ -275,18 +361,25 @@ public final class Checks extends Instrumentation {
                 View decor = a.getWindow().getDecorView();
                 brand(a);
                 String overview = text(decor);
+                check(!overview.contains("实测") && overview.contains("读数延迟") && overview.contains("暂无读数"),
+                        "relative readings retain warnings");
                 check(overview.contains("可用 20%") && overview.contains("已用28%") && overview.contains("已用72%")
                         && overview.contains("314.00 积分") && overview.contains("近期重置"), "overview details");
                 check(overview.contains("重置 -17%") && find(decor, "-17%") != null
                         && !overview.contains("→") && !overview.contains("25%"), "recovery, no balance");
                 check(find(decor, "28%").getParent() != find(decor, "−26%").getParent()
                         && countViews(decor, Track.class) >= 4, "Fable amount and pace on separate lines");
-                find(decor, "剩余").performClick();
+                readOnlyMode(decor);
+                Prefs.prefs(c).edit().putBoolean("left124", false).apply();
+                selectMode(decor, true);
                 check(text(decor).contains("−14%") && text(decor).contains("剩余28%")
                         && text(decor).contains("重置 +17%") && find(decor, "+17%") != null, "remaining perspective");
                 View widget = QuotaWidget.render(c, Sync.state, 123, 350, 300).apply(c, new FrameLayout(c));
                 check(text(widget).contains("剩余28%") && text(widget).contains("重置 +17%"), "widget perspective");
+                View fixed = QuotaWidget.render(c, Sync.state, 124, 350, 300).apply(c, new FrameLayout(c));
+                check(text(fixed).contains("已用72%") && text(fixed).contains("重置 -17%"), "widget override");
                 find(decor, "重置").performClick();
+                readOnlyMode(decor);
                 brand(a);
                 String list = text(decor);
                 check(list.contains("七天重置预测") && list.contains("Claude") && list.contains("Codex")
@@ -296,7 +389,14 @@ public final class Checks extends Instrumentation {
                 View event = (View) find(decor, "+17%").getParent();
                 check(event.isClickable() && event.getBackground() != null && event.getPaddingLeft() > 0
                         && event.getPaddingRight() == event.getPaddingLeft(), "padded reset highlight");
-                find(decor, "已用").performClick();
+                event.performClick();
+                readOnlyMode(decor);
+                check(find(decor, "重置").isSelected() && text(decor).contains("账号用量"), "detail in reset tab");
+                ((MainActivity) a).back();
+                check(text(decor).contains("七天重置预测") && !text(decor).contains("账号用量"), "back to list");
+                selectMode(decor, false);
+                check(find(decor, "重置").isSelected() && !find(decor, "设置").isSelected()
+                        && !find(decor, "概览").isSelected(), "return to reset tab");
                 check(find(decor, "-17%") != null && find(decor, "-9%") != null, "used recovery");
                 find(decor, "设置").performClick();
             });
@@ -304,6 +404,7 @@ public final class Checks extends Instrumentation {
             runOnMainSync(() -> {
                 View decor = a.getWindow().getDecorView();
                 brand(a);
+                readOnlyMode(decor);
                 check(text(decor).contains("本机 Magpie"), "loaded server source");
                 find(decor, "编辑").performClick();
                 check(text(decor).contains("编辑来源") && !text(decor).contains("移除来源"), "local gateway");
@@ -322,6 +423,7 @@ public final class Checks extends Instrumentation {
                 View decor = a.getWindow().getDecorView();
                 check(writes.get() == 1 && text(decor).contains("已保存到服务器"), "Gemini source saved");
                 find(decor, "自动刷新").performClick();
+                readOnlyMode(decor);
                 check(countViews(decor, EditText.class) == 1 && countViews(decor, android.widget.Switch.class) == 0,
                         "only one refresh input");
                 check(text(decor).contains("账号状态超过30分钟时刷新"), "refresh threshold");
@@ -340,16 +442,30 @@ public final class Checks extends Instrumentation {
                 View decor = a.getWindow().getDecorView();
                 check(writes.get() == 2 && text(decor).contains("已保存到服务器")
                         && text(decor).contains("账号状态超过15分钟时刷新"), "server save");
-                find(decor, "本机").performClick();
+                find(decor, "本机显示").performClick();
                 check(!text(decor).contains("同步间隔") && !text(decor).contains("邮箱")
                         && text(decor).contains("显示账号数"), "device preferences");
-                check(text(decor).contains("已连接服务") && !text(decor).contains("test-device")
+                check(text(decor).contains("最近同步") && text(decor).contains("删除服务器")
+                        && !text(decor).contains("标识") && !text(decor).contains("生成时间")
+                        && !text(decor).contains("权限") && !text(decor).contains("test-device")
                         && !text(decor).contains("test-Shared"), "settings");
+                find(decor, "剩余").performClick();
                 a.finish();
             });
-            Vault.clear(c);
-            check(Vault.read(c).session == null, "clear");
-            result.putString("checks", "connection, validation, Keystore, widgets x5, deep link, read-only email, wallet, Fable, perspective, reset list, sources, refresh, clear passed");
+            waitForIdleSync();
+            MainActivity reopened = (MainActivity) startActivitySync(new Intent(c, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            settle();
+            runOnMainSync(() -> {
+                View root = reopened.getWindow().getDecorView();
+                check(text(root).contains("剩余28%") && !Prefs.left(c, 124), "mode after reopening");
+                find(root, "设置").performClick();
+                find(root, "本机显示").performClick();
+                check(find(root, "剩余").isSelected(), "saved mode selected after reopening");
+            });
+            settle();
+            removeServer(reopened, c);
+            result.putString("checks", "connection, validation, Keystore, widgets x5, deep link, read-only email, wallet, Fable, saved perspective, reset list, sources, refresh, cancel and confirm local removal passed");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable ex) {
             result.putString("error", android.util.Log.getStackTraceString(ex));

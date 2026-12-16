@@ -5,13 +5,16 @@
 #stage {padding:26px clamp(20px,3.35vw,64px)}
 #accounts,#forecast {max-width:1050px;margin:auto}
 .heading {margin:0 12px 20px} h1 {font-size:21px}
-#navigation,#back,.name .chev {display:none}
+#navigation,#back,#detail-mode,.name .chev {display:none}
 .block {position:relative;padding:21px 15px 19px}
 .block + .block:before {content:'';position:absolute;inset:0 15px auto;height:1px;background:var(--border)}
 .selected + .block:before,.block.selected:before {display:none}
 .block.selected {background:var(--panel);border-radius:12px;box-shadow:0 0 0 1px #82899a20,0 2px 6px -1px #1d28430d}
 .pool,button.submeter {display:block;text-align:left;border-radius:11px;width:calc(100% + 24px);padding:10px 12px;margin:-10px -12px}
 .name,.vendor,.meta,.measurement {display:flex;align-items:center;gap:9px}
+.name,.vendor {min-width:0;overflow-wrap:anywhere}
+.provider {display:flex;align-items:center;gap:inherit;min-width:0}
+.provider .chev {flex:none}
 .name {font-size:18px;font-weight:650;letter-spacing:-.5px}
 .logo {width:24px;height:24px;object-fit:contain;flex:none}
 .dark .codex {filter:invert(1)}
@@ -89,10 +92,11 @@ summary {list-style:none} summary::-webkit-details-marker {display:none}
   #settings {display:none}
   #panels {display:flex;flex-direction:column}
   #stage,#overview {padding:0 max(21px,env(safe-area-inset-right)) 12px max(21px,env(safe-area-inset-left));background:var(--panel);border:0;flex:1}
-  #stage {padding-top:12px}
+  #stage {padding-top:6px}
   #panels[data-view=overview] #stage,#panels:not([data-view=overview]) :is(#pools,.agenda,h1) {display:none}
   #panels:not([data-view=overview]) #overview {flex:none;padding-bottom:0}
-  #panels:not([data-view=overview]) #back {display:inline-flex}
+  #panels:not([data-view=overview]) :is(#back,#detail-mode) {display:inline-flex}
+  #panels:not([data-view=overview]) .heading {min-height:45px}
   .heading {margin:0;min-height:57px;border-bottom:1px solid var(--border)}
   .name .chev {display:inline-block}
   .block,.block.selected {padding:15px 0;box-shadow:none;border-bottom:1px solid var(--border);border-radius:0}

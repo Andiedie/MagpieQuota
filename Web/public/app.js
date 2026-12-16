@@ -67,7 +67,7 @@ function reset(message = '') {
   data = null; lastSync = null;
   $('panels').dataset.view = 'overview';
   $('home').onclick = $('calendar').onclick = $('more').onclick = $('back').onclick = null;
-  for (const id of ['pools','accounts','forecast','recent','device-info','notice','exit-error','last-sync']) $(id).replaceChildren();
+  for (const id of ['pools','accounts','forecast','recent','notice','exit-error','last-sync']) $(id).replaceChildren();
   for (const dlg of all('dialog[open]')) dlg.close();
   $('token').value = ''; $('pair-error').textContent = message;
   $('refresh').disabled = false;
@@ -146,7 +146,10 @@ function syncAfterSave() {
 }
 const options = settings(request,reset,syncAfterSave,() => data);
 $('mobile-settings').onclick = $('settings').onclick = () => options.open();
-$('done').onclick = options.close;
+$('done').onclick = () => {
+  options.close();
+  ($('settings').offsetWidth ? $('settings') : $('mobile-settings')).focus();
+};
 $('counts').onchange = () => {
   remember('showCount', String($('counts').checked));
   render();
@@ -161,15 +164,33 @@ $('install-app').onclick = async () => {
   if (installPrompt) await installPrompt.prompt();
   installPrompt = null; $('install-app').hidden = true;
 };
-$('logout').onclick = async () => {
-  $('logout').disabled = true;
+const logoutDialog = $('logout-dialog');
+const confirmLogout = $('confirm-logout');
+const cancelLogout = logoutDialog.querySelector('.dismiss');
+$('logout').onclick = () => {
+  $('exit-error').textContent = '';
+  logoutDialog.showModal();
+};
+logoutDialog.oncancel = event => {
+  if (confirmLogout.disabled) event.preventDefault();
+};
+confirmLogout.onclick = async () => {
+  const deviceId = data.deviceId;
+  confirmLogout.disabled = cancelLogout.disabled = true;
+  $('exit-error').textContent = '';
   try {
-    await request('logout', {deviceId:data.deviceId});
+    const result = await request('logout', {deviceId});
+    if (data?.deviceId !== deviceId) return;
+    if (result.disconnected !== true) throw Error('Logout not confirmed');
     reset(); channel?.postMessage('logout');
   } catch (error) {
+    if (data?.deviceId !== deviceId) return;
     if (error.status === 409) { reset(); await sync(); }
-    else $('exit-error').textContent = '无法撤销授权，请联网后再试。';
-  } finally { $('logout').disabled = false; }
+    else $('exit-error').textContent = '未能确认退出，请检查网络后重试。';
+  } finally {
+    confirmLogout.disabled = cancelLogout.disabled = false;
+    if (logoutDialog.open) cancelLogout.focus();
+  }
 };
 if (channel) channel.onmessage = event => {
   reset();
@@ -182,11 +203,16 @@ function render() {
     $(id).onclick = () => { options.close(); navigate(); };
   }
 }
-for (const b of all('[data-mode]')) b.onclick = () => {
-  mode = b.dataset.mode;
-  remember('mode',mode);
-  render();
-};
+const perspectives = all('#device [data-mode]');
+for (const b of perspectives) {
+  b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  b.onclick = () => {
+    mode = b.dataset.mode;
+    remember('mode',mode);
+    for (const item of perspectives) item.setAttribute('aria-pressed', item === b);
+    render();
+  };
+}
 function schedule() {
   clearTimeout(next);
   if (document.hidden) return;

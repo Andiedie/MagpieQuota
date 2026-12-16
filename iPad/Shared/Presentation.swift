@@ -85,6 +85,16 @@ struct QuotaValue: View {
     }
 }
 
+struct ReadingTime: View {
+    let pool: Pool
+    let now: Date
+
+    var body: some View {
+        Text(pool.readingTime(at: now))
+            .foregroundStyle(pool.warning(at: now) == nil ? Color.secondary : .orange)
+    }
+}
+
 enum PoolLayout { case sidebar, small, medium, large }
 
 struct PoolRow: View {
@@ -92,8 +102,6 @@ struct PoolRow: View {
     let mode: Mode
     let now: Date
     let layout: PoolLayout
-    private var state: String { pool.state(at: now) }
-    private var observed: String { Stamp.time(pool.observedAt, now: now) }
     private var reading: some View {
         let size: Font.TextStyle = layout == .small ? .title2 : (layout == .medium ? .body : .title3)
         return QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.status == .estimated,
@@ -107,7 +115,9 @@ struct PoolRow: View {
             if layout == .medium {
                 HStack(spacing: 6) {
                     ProviderTitle(provider: pool.id).frame(width: 82, alignment: .leading)
-                    if state == "读数" { bar } else { Text(state).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity) }
+                    if let warning = pool.warning(at: now) {
+                        Text(warning).font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity)
+                    } else { bar }
                     reading.frame(width: 82, alignment: .trailing)
                     pace.frame(width: 44, alignment: .trailing)
                 }
@@ -127,16 +137,12 @@ struct PoolRow: View {
                         }
                         if layout != .small { Spacer(minLength: 3); pace }
                     }.font(.caption)
-                    stamp
+                    ReadingTime(pool: pool, now: now).font(.caption)
                 }
             }
         }
         .font(.subheadline).lineLimit(1).minimumScaleFactor(0.72)
         .frame(maxWidth: .infinity).contentShape(Rectangle()).accessibilityElement(children: .combine)
-    }
-
-    private var stamp: some View {
-        Text("\(state) \(observed)").font(.caption).foregroundStyle(state == "读数" ? Color.secondary : Color.orange)
     }
 }
 #endif

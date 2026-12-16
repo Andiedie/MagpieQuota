@@ -40,6 +40,8 @@ mkdir -p build/demo
 TZ=Asia/Shanghai sh Tests/run.sh Example build/demo
 ```
 
+在有菜单栏的图形桌面运行 `sh Tests/run.sh Menu`，使用合成偏好向测试进程自己的菜单栏按钮发送按下和松开事件。检查概览与设置互斥，重新进入设置能回到原窗口，关闭设置后再点菜单只出现概览。
+
 图标已经随代码提供。只在修改 SVG 时才需要安装 `librsvg`，再运行 `sh assets.sh`。
 
 ### 可选的本机检查

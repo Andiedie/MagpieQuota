@@ -173,7 +173,7 @@ import Foundation
                && writes.last?["revision"] as? String == "r-4" && writes.last?.count == 3,
                "Gemini write is separate from refresh")
         show("自动刷新")
-        expect(labels().contains("上次实测") && labels().contains(age(snapshot.group("local|claude").oldest)),
+        expect(labels().contains("最近读数") && labels().contains(age(snapshot.group("local|claude").oldest)),
                "the observed age is independent of synchronization time")
         expect(controls(NSTextField.self).filter(\.isEditable).count == 1 && controls(Toggle.self).isEmpty
                && controls(Choice.self).isEmpty && labels().contains("账号状态超过") && labels().contains("分钟时刷新"),
@@ -226,7 +226,19 @@ import Foundation
                controls(NSButton.self).contains { $0.title == "显示账号数" }, "server displays device-only preferences")
         expect(!controls(Choice.self).contains { $0.toolTip?.contains("间隔") == true }
                && !controls(NSButton.self).contains { $0.title.contains("邮箱") }, "no local polling or email preference")
-        expect(controls(NSButton.self).contains { $0.title == "开机启动" }, "server mode retains local startup controls")
+        let checks = controls(Toggle.self).sorted { $0.frame.minY < $1.frame.minY }
+        expect(Set(checks.map(\.title)) == ["显示额度百分比", "显示账号数", "开机启动"] && checks.count == 3,
+               "server mode retains the three local options")
+        let frames = checks.map { $0.convert($0.bounds, to: editor.window!.contentView) }
+        expect(Set(frames.map(\.minX)).count == 1 && frames[1].midY - frames[0].midY == frames[2].midY - frames[1].midY,
+               "all three local checkboxes are aligned and equally spaced")
+        let mode = controls(Choice.self).first { $0.toolTip == "额度视角" }
+        expect(mode?.itemTitles == ["已用", "剩余"] && mode?.title == prefs.perspective.label,
+               "the saved perspective is selected in device settings")
+        mode!.selectItem(withTitle: prefs.perspective == .used ? "剩余" : "已用")
+        NSApp.sendAction(mode!.action!, to: mode!.target, from: mode)
+        expect(applied.perspective != prefs.perspective && applied.server == prefs.server && writes.count == count + 1,
+               "changing the view keeps the server and does not write shared settings")
     }
     @MainActor static func main() async throws {
         var calls = [URLRequest]()
@@ -436,13 +448,13 @@ import Foundation
         expect(store.isEmpty && live.prefs == settings, "revert removes key and restores local configuration")
         expect(live.data.group("local|codex").accounts.count == 1 && live.data.groups[claude.id] == nil,
                "late server responses cannot overwrite local data")
-        var submitted = false, returned = false, reloads = 0
-        let editor = SettingsWindow(prefs: settings, snapshot: cached, apply: { _ in }, discover: { reloads += 1 },
+        var submitted = false, removals = 0
+        let editor = SettingsWindow(prefs: settings, snapshot: cached, apply: { _ in }, discover: {},
             connect: { host, value in
                 _ = try await client.pair(address: host, token: value)
                 submitted = host == address && value == sharedToken
             },
-            disconnect: { returned = true })
+            disconnect: { removals += 1 })
         defer { editor.close() }
         @MainActor func buttons() -> [NSButton] {
             views(editor.window!.contentView!).compactMap { $0 as? NSButton }
@@ -460,8 +472,13 @@ import Foundation
         }
         editor.render(1)
         expect(branded(editor.window!.contentView!), "local settings identity")
-        tap("连接 QuotaPace Server…")
+        tap("连接服务器")
         expect(branded(editor.window!.contentView!), "pairing form identity")
+        let draft = textFields().first { $0 is NSSecureTextField }!
+        draft.stringValue = sharedToken
+        tap("取消")
+        expect(draft.stringValue.isEmpty && !submitted, "cancel clears unsent credentials")
+        tap("连接服务器")
         let fields = textFields().filter { $0.isEditable }
         expect(fields.count == 2 && fields[1] is NSSecureTextField, "HTTPS URL and secure token entry")
         expect(fields.allSatisfy { $0.stringValue.isEmpty }, "no preset production URL or token")
@@ -492,21 +509,33 @@ import Foundation
         editor.update(current, remote, busy: false)
         expect(!buttons().contains { $0.title == "添加来源…" }, "remote view hides local source editing")
         editor.render(2)
-        expect(textFields().contains { $0.stringValue.contains("再次连接") && $0.stringValue.contains("Token") },
-               "disconnect explains how to reconnect with a reusable token")
-        tap("重新连接…")
-        let reconnect = textFields().filter { $0.isEditable }
-        expect(reconnect.map(\.stringValue) == [address, ""], "reconnect only pre-fills the server address")
-        reconnect[1].stringValue = sharedToken
-        tap("取消")
-        expect(reconnect[1].stringValue.isEmpty, "cancel clears the secure field")
-        tap("同步读数")
-        expect(reloads == 1, "server sync action")
+        let serverActions = buttons().map(\.title)
+        expect(serverActions.filter { $0 == "删除服务器" }.count == 1 && !serverActions.contains { $0.contains("连接")
+               || $0.contains("断开") || $0 == "同步读数" }, "one server action on the device page")
+        expect(textFields().contains { $0.stringValue == address } && !textFields().contains { $0.stringValue.contains("Token") },
+               "show address without pairing instructions")
         editor.render(0)
         expect(!buttons().contains { $0.toolTip?.hasPrefix("上移 ") == true }, "server order fixed")
         editor.render(2)
-        tap("断开并返回本机")
-        expect(returned, "user can revert to local sources")
+        editor.showWindow(nil)
+        for confirm in [false, true] {
+            tap("删除服务器")
+            guard let sheet = editor.window?.attachedSheet, let content = sheet.contentView else {
+                expect(false, "removal requires confirmation")
+                return
+            }
+            expect(removals == 0, "opening the confirmation does not remove a connection")
+            let options = views(content).compactMap { $0 as? NSButton }
+            expect(options.contains { $0.title == "删除" && $0.hasDestructiveAction } && options.contains { $0.title == "取消" },
+                   "confirmation offers delete and cancel")
+            let label = confirm ? "删除" : "取消"
+            options.first { $0.title == label }!.performClick(nil)
+            let end = Date() + 4
+            while (editor.window?.attachedSheet != nil || (confirm && removals == 0)) && Date() < end {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            expect(editor.window?.attachedSheet == nil && removals == (confirm ? 1 : 0), "only confirm removes the saved server")
+        }
         print("PASS \(count) QuotaPace Server checks")
     }
 }

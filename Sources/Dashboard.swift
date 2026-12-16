@@ -5,6 +5,7 @@ import AppKit
     private(set) var prefs: Preferences, data: Snapshot, expanded = [Disclosure]()
     private(set) var paintCount = 0, nextSync: Date?, popup: NSPopover?, working: Scope?
     private var editor: SettingsWindow?, keyMonitor: Any?, signature = ""
+    private var pendingOpen: DispatchWorkItem?
     private var timer: Timer?, nextPixel: Date?, notice: String?, clearAt: Date?, tipTag: NSView.ToolTipTag?
     private var pending = RefreshQueue(), worker: Task<Void, Never>?, revision = 0, pass = 0, sleeping = false,
         stopped = false
@@ -77,6 +78,7 @@ import AppKit
     }
     func shutdown() {
         stopped = true
+        pendingOpen?.cancel()
         worker?.cancel()
         timer?.invalidate()
         timer = nil
@@ -186,17 +188,25 @@ import AppKit
     nonisolated static func canAnchor(_ frame: NSRect) -> Bool { frame.width > 0 && frame.height > 0 }
     func showPanel() { showPanel(remainingAttempts: 20) }
     private func showPanel(remainingAttempts: Int) {
+        pendingOpen?.cancel()
+        pendingOpen = nil
         guard !stopped, let button = item.button, popup?.isShown != true else { return }
         // LaunchServices may deliver a reopen event before the status item has a window.
         guard Self.canAnchor(button.window?.frame ?? .zero) else {
             if remainingAttempts > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                let retry = DispatchWorkItem { [weak self] in
                     self?.showPanel(remainingAttempts: remainingAttempts - 1)
                 }
-            } else {
-                settings()
+                pendingOpen = retry
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: retry)
             }
             return
+        }
+        // Activation brings all visible windows forward. Keep the editor and its draft
+        // available for the gear without ordering it in front with the overview.
+        if let window = editor?.window, window.isVisible {
+            guard window.attachedSheet == nil else { return }
+            window.orderOut(nil)
         }
         expanded.removeAll()
         let now = Date()
@@ -344,6 +354,8 @@ import AppKit
     @objc private func refreshAll() { request(.all) }
     @objc private func quit() { NSApp.terminate(nil) }
     @objc func settings() {
+        pendingOpen?.cancel()
+        pendingOpen = nil
         popup?.performClose(nil)
         if editor == nil {
             let w = SettingsWindow(
@@ -380,10 +392,6 @@ import AppKit
             }
             refreshPanel()
             schedule()
-        case .perspective(let mode):
-            var change = prefs
-            change.perspective = mode
-            configure(change)
         case .refresh(let scope): request(scope)
         case .settings: settings()
         case .quit: quit()

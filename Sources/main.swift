@@ -20,7 +20,7 @@ import AppKit
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         dashboard?.showPanel()
-        return true
+        return false
     }
     func applicationWillTerminate(_ notification: Notification) { dashboard?.shutdown() }
 }

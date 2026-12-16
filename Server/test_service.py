@@ -246,6 +246,7 @@ class ServiceTest(unittest.TestCase):
             "windows": [{"name": "7 days", "used": 60, "resetsAt": service.iso(now + 7200)}],
         }
         with (
+            patch("service.time.time", return_value=now),
             patch("service.magpie", return_value={"claude": [sample], "codex": []}),
             patch("service.gemini", return_value=[]) as agy,
             patch("sources.remote_gateway", return_value=[row, dict(row, provider="claude")]) as remote,
@@ -255,7 +256,8 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(remote.call_count, 1)
             agy.assert_not_called()
             snapshot = service.load(self.store.snapshot)
-            self.assertEqual(snapshot["claude"]["next"] - snapshot["claude"]["checked"], 60)
+            self.assertEqual(snapshot["claude"]["checked"], now)
+            self.assertEqual(snapshot["claude"]["next"], now + 60)
             self.assertNotIn(other["key"], json.dumps(snapshot))
             self.assertIn(
                 row["user"], [r.get("email") for r in self.req("/v1/pools/claude", token)["accounts"]]

@@ -30,7 +30,7 @@ import WidgetKit
                 } else if model.route == .settings {
                     SettingsView(model: model, mode: $mode).id(model.session?.id)
                 } else {
-                    DashboardView(model: model)
+                    DashboardView(model: model, mode: mode)
                 }
             }
             .tint(.blue)
@@ -93,7 +93,6 @@ struct ConnectionView: View {
             Color(.systemGroupedBackground).ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text("连接服务器").font(.title.bold())
                     VStack(alignment: .leading, spacing: 8) {
                         Text("服务器地址").font(.headline)
                         TextField("HTTPS 服务器地址", text: $address).keyboardType(.URL)
@@ -110,12 +109,10 @@ struct ConnectionView: View {
                     Button(action: connect) {
                         HStack {
                             if model.busy { ProgressView() }
-                            Text(model.busy ? "正在连接…" : "连接").bold()
+                            Text(model.busy ? "正在连接…" : "连接服务器").bold()
                         }.frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent).disabled(!canConnect)
-                    Label("请先核对服务器地址。应用不会保存输入的 Token，只将服务器签发的设备凭证存入本机钥匙串。", systemImage: "lock.shield")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 .textFieldStyle(.roundedBorder).autocorrectionDisabled().controlSize(.large)
                 .padding(28).frame(maxWidth: 500)
@@ -136,27 +133,25 @@ struct ConnectionView: View {
 
 struct DashboardView: View {
     @ObservedObject var model: Dashboard
-    @AppStorage("perspective") private var mode: Mode = .used
+    let mode: Mode
     @Environment(\.horizontalSizeClass) private var size
     @State private var column: NavigationSplitViewColumn = .sidebar
     @State private var visibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
-            Overview(model: model, mode: $mode)
+            Overview(model: model, mode: mode)
                 .navigationSplitViewColumnWidth(min: 300, ideal: 410, max: 470)
                 .toolbar(.hidden, for: .navigationBar)
         } detail: {
             VStack(spacing: 0) {
                 if size == .compact || visibility == .detailOnly {
-                    HStack {
-                        Button {
-                            model.route = .overview
-                            visibility = .all
-                        } label: { Label("概览", systemImage: "chevron.left") }
-                        Spacer()
-                        PerspectivePicker(mode: $mode).frame(maxWidth: 150)
-                    }.padding(.horizontal).frame(minHeight: 50)
+                    Button {
+                        model.route = .overview
+                        visibility = .all
+                    } label: {
+                        Label("概览", systemImage: "chevron.left").frame(minHeight: 44)
+                    }.padding(.horizontal).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if let message = model.message {
                     Text(message).font(.footnote).padding(8).frame(maxWidth: .infinity).background(.orange.opacity(0.14))
@@ -164,7 +159,7 @@ struct DashboardView: View {
                 if model.route == .calendar {
                     CalendarView(model: model, mode: mode)
                 } else if let pool = model.pools.first(where: { $0.id == model.selection }) {
-                    DetailView(model: model, pool: pool, mode: $mode).id(model.route)
+                    DetailView(model: model, pool: pool, mode: mode).id(model.route)
                 } else if model.busy { ProgressView("正在同步…") }
                 else { ContentUnavailableView("暂无读数", systemImage: "chart.bar") }
             }
@@ -183,13 +178,13 @@ struct DashboardView: View {
 
 struct Overview: View {
     @ObservedObject var model: Dashboard
-    @Binding var mode: Mode
+    let mode: Mode
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollView {
             TimelineView(.periodic(from: .now, by: 60)) { tick in
-                OverviewContent(model: model, mode: $mode, now: tick.date)
+                OverviewContent(model: model, mode: mode, now: tick.date)
             }
         }
         .background(scheme == .dark ? Color(white: 0.14) : Color(red: 0.965, green: 0.969, blue: 0.976))
@@ -199,7 +194,7 @@ struct Overview: View {
 
 struct OverviewContent: View {
     @ObservedObject var model: Dashboard
-    @Binding var mode: Mode
+    let mode: Mode
     let now: Date
     @AppStorage("showCount") private var showCount = true
     @Environment(\.colorScheme) private var scheme
@@ -207,11 +202,8 @@ struct OverviewContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("额度概览").font(.title3.bold())
-                Spacer()
-                PerspectivePicker(mode: $mode).frame(maxWidth: 135)
-            }.padding(.horizontal, rowInset).padding(.bottom, 18)
+            Text("额度概览").font(.title3.bold())
+                .padding(.horizontal, rowInset).padding(.bottom, 12)
             if let message = model.message { Text(message).font(.callout).foregroundStyle(.orange) }
             if model.pools.isEmpty && !model.busy {
                 Button("重新同步") { Task { await model.sync() } }.padding()
@@ -224,20 +216,23 @@ struct OverviewContent: View {
                         WeeklyReading(pool: pool, mode: mode, now: now,
                                       count: showCount && model.session?.scopes.contains("detail") == true
                                         ? detail?.accounts.count : nil)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if pool.id == .claude, let detail, detail.fable != nil || detail.usableFablePct != nil {
                         Button { model.route = .fable } label: {
                             FableReading(detail: detail, mode: mode, estimated: pool.status == .estimated)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if let wallet = detail?.wallet {
                         Button { model.route = .wallet } label: {
-                            WalletLabel(wallet: wallet).padding(.horizontal, 12).frame(minHeight: 40)
+                            WalletLabel(wallet: wallet).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
                                 .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
                         }
                     }
                 }
-                .buttonStyle(.plain).padding(.horizontal, rowInset).padding(.vertical, 16)
+                .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, rowInset).padding(.vertical, 16)
                 .background {
                     if selected {
                         RoundedRectangle(cornerRadius: 14)
@@ -284,20 +279,24 @@ struct WeeklyReading: View {
     }
 
     private var title: some View {
-        HStack {
-            ProviderTitle(provider: pool.id, size: 24).font(.title3)
-            if let count { Text("\(count) 个账号").font(.subheadline).foregroundStyle(.secondary) }
+        let provider = ProviderTitle(provider: pool.id, size: 24).font(.title3).layoutPriority(1)
+        return Group {
+            if let count {
+                let accounts = Text("\(count) 个账号").font(.subheadline).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack { provider.fixedSize(); accounts.fixedSize() }
+                    VStack(alignment: .leading, spacing: 4) { provider; accounts }
+                }
+            } else { provider }
         }
     }
     private var value: some View {
         QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.status == .estimated, font: .title.bold())
     }
     private var stamp: some View {
-        let state = pool.state(at: now)
-        return HStack(spacing: 7) {
+        HStack(spacing: 7) {
             Pace(pool: pool, mode: mode)
-            Text("\(Stamp.time(pool.observedAt, now: now)) \(state == "读数" ? "实测" : state)")
-                .foregroundStyle(state == "读数" ? Color.secondary : .orange)
+            ReadingTime(pool: pool, now: now)
         }
     }
     @ViewBuilder private var reset: some View {
@@ -336,20 +335,15 @@ struct FableReading: View {
 struct WalletLabel: View {
     let wallet: Details.Wallet
     var body: some View {
-        HStack {
-            Text("\(wallet.credits?.formatted(.number.precision(.fractionLength(2))) ?? "—") 积分")
-            Spacer()
-            Text("\(wallet.expiries.count) 张重置卡")
+        let credits = Text("\(wallet.credits?.formatted(.number.precision(.fractionLength(2))) ?? "—") 积分")
+        let cards = Text("\(wallet.expiries.count) 张重置卡")
+        return HStack {
+            ViewThatFits(in: .horizontal) {
+                HStack { credits.fixedSize(); Spacer(); cards.fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { credits; cards }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
         }.font(.subheadline.weight(.semibold)).contentShape(Rectangle())
-    }
-}
-
-struct PerspectivePicker: View {
-    @Binding var mode: Mode
-    var body: some View {
-        Picker("额度视角", selection: $mode) {
-            ForEach(Mode.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
-        }.pickerStyle(.segmented)
     }
 }

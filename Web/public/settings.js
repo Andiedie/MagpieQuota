@@ -63,6 +63,7 @@ export function settings(request, reset, sync, snapshot) {
     $('panels').hidden = $('tools').hidden = true;
     updateNavigation();
     choose('sources');
+    tabs[0].focus();
     load();
   }
   function choose(name) {

@@ -5,9 +5,10 @@
 #options h3 {font-size:13px;font-weight:550;color:var(--sub);margin:22px 4px 9px}
 #tabs h2 {padding:0 13px 18px}
 #options #tabs h3 {margin:21px 13px 8px}
-#tabs button {width:100%;padding:0 14px;justify-content:flex-start;gap:0;border-radius:10px;font-weight:500;min-height:47px}
+#tabs button {width:100%;padding:0 14px;justify-content:flex-start;gap:0;border-radius:10px;font-weight:500;min-height:47px;transition:none}
+#tabs button:focus-visible {outline-offset:-3px}
 #tabs svg {margin-right:13px;width:19px}
-#tabs button:hover {background:var(--hover)}
+#tabs button[aria-pressed=false]:hover {background:var(--hover)}
 #tabs [aria-pressed=true] {color:var(--accent);background:var(--wash);font-weight:600}
 #settings-body {padding:32px 48px;min-width:0;overflow:auto;overscroll-behavior:contain}
 #device,#shared {max-width:704px;margin:auto}
@@ -16,8 +17,11 @@
 .form-title,#device h2 {min-height:40px;margin-bottom:17px;flex-wrap:wrap}
 .inset {border:1px solid var(--border);border-radius:14px;padding:0 20px;margin-bottom:18px}
 .setting {min-height:57px;font-size:15px;padding-block:8px}
-.setting span:last-child:not(:only-child) {color:var(--sub);overflow-wrap:anywhere;text-align:right;font-size:13px}
-.setting + .setting,.source-row + .source-row,#device-info {border-top:1px solid var(--border)}
+.setting + .setting,.source-row + .source-row {border-top:1px solid var(--border)}
+#device .install-help {justify-content:flex-start;width:100%}
+#host {overflow-wrap:anywhere;flex:1;min-width:0}
+#logout {flex:none}
+#logout-dialog .actions {justify-content:flex-end;margin-top:20px}
 .source-row {padding:19px 0}
 .identity {min-width:0;overflow-wrap:anywhere;font-size:16px}
 .identity .muted {font-size:13px;margin-top:3px}
@@ -39,15 +43,13 @@
   #tabs [aria-pressed=true] {background:var(--panel);color:var(--ink);border-radius:7px;box-shadow:0 1px 3px #172d3821}
   #settings-body {padding:14px max(21px,env(safe-area-inset-right)) 24px max(21px,env(safe-area-inset-left))}
   .inset {padding:0 13px;border-radius:12px}
-  .form-title {margin-bottom:10px}
+  .form-title,#device h2 {margin-bottom:10px}
+  #device h2 {min-height:0}
   .source-row {padding:13px 0}
   .chips {margin-top:10px;gap:7px}
   .setting {font-size:14px;min-height:50px;flex-wrap:wrap;gap:6px}
-  .setting span:last-child:not(:only-child) {margin-left:auto}
   #options .seg button {padding:0 10px}
   #options input:not([type=checkbox]) {font-size:16px;min-height:44px}
-  #options:not([hidden]) + #navigation button {color:var(--sub);font-weight:400}
-  #options:not([hidden]) + #navigation #mobile-settings {color:var(--accent);font-weight:600}
 }
 @media (max-width:360px) {
   #settings-body {padding-inline:14px}

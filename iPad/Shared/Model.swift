@@ -76,14 +76,20 @@ enum Stamp {
 
 extension Pool {
     var delayedAt: Date? { observedAt?.addingTimeInterval(45 * 60) }
-    func state(at now: Date) -> String {
+    func warning(at now: Date) -> String? {
         if status == .auth { return "登录失效" }
         if status == .missing || usedPct == nil { return "暂无读数" }
         if let nextResetAt, nextResetAt <= now { return "重置待读" }
         if status == .stale || (delayedAt ?? .distantFuture) <= now { return "旧读数" }
         if status == .estimated { return "估算" }
         if status == .partial { return "部分缺失" }
-        return "读数"
+        return nil
+    }
+    func readingTime(at now: Date) -> String {
+        let warning = warning(at: now)
+        guard let observedAt else { return warning ?? "—" }
+        let age = Stamp.time(observedAt, now: now)
+        return warning.map { age + " " + $0 } ?? age
     }
     var paceText: String {
         guard let pace = paceUsedPp?.rounded() else { return "配速未知" }

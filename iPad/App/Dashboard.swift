@@ -68,7 +68,7 @@ import WidgetKit
     }
 
     func connect(address: String, token: String) async {
-        guard !busy else { return }
+        guard session == nil, !busy else { return }
         busy = true
         message = nil
         do {

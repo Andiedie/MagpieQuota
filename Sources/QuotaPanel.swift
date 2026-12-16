@@ -46,21 +46,14 @@ final class QuotaPanel: NSViewController {
         content = Surface(frame: NSRect(x: 0, y: 0, width: width, height: 100))
         pos = 0
         view.brandMark()
-        let picker = NSSegmentedControl(labels: ["已用", "剩余"], trackingMode: .selectOne,
-                                        target: self, action: #selector(pickMode(_:)))
-        picker.frame = NSRect(x: 231, y: 11, width: 110, height: 30)
-        picker.segmentStyle = .rounded
-        picker.selectedSegment = mode == .used ? 0 : 1
-        picker.setAccessibilityLabel("额度视角")
-        view.addSubview(picker)
         let all = view.button(
-            345, 10, 32, prefs.server == nil ? "全部刷新" : "同步读数",
+            336, 10, 32, prefs.server == nil ? "全部刷新" : "同步读数",
             working == .all ? "hourglass" : "arrow.clockwise",
             prefs.server == nil ? "刷新所有已选供应商" : "读取服务器最新快照", h: 32, size: 15
         ) { send(.refresh(.all)) }
         all.imagePosition = .imageOnly
         all.isEnabled = !prefs.selected.isEmpty && working != .all && (prefs.server == nil || working == nil)
-        view.button(383, 10, 32, "设置", "gearshape", "打开设置 ⌘,", h: 32, size: 15) {
+        view.button(374, 10, 32, "设置", "gearshape", "打开设置 ⌘,", h: 32, size: 15) {
             send(.settings)
         }.imagePosition = .imageOnly
         let calendar = expanded.contains(.calendar)
@@ -154,9 +147,7 @@ final class QuotaPanel: NSViewController {
         return b
     }
     private var showingCalendar = false
-    @objc private func pickMode(_ picker: NSSegmentedControl) {
-        send(.perspective(picker.selectedSegment == 0 ? .used : .remaining))
-    }
+
     private func agenda() {
         heading("七天重置预测", "按当前用量")
         let entries = prefs.selected.flatMap { key -> [(Group, Recovery)] in
