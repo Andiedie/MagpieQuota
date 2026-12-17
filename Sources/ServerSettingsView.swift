@@ -21,8 +21,8 @@ final class ServerSettingsView: NSView {
         self.link = link
         self.request = request
         self.tabs = tabs
-        super.init(frame: NSRect(x: 18, y: 114, width: 546, height: 495))
-        scroll.frame = NSRect(x: 0, y: 0, width: width, height: 464)
+        super.init(frame: NSRect(x: 18, y: 61, width: 546, height: 451))
+        scroll.frame = NSRect(x: 0, y: 0, width: width, height: 421)
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -30,7 +30,7 @@ final class ServerSettingsView: NSView {
         list.frame = scroll.bounds
         scroll.documentView = list
         addSubview(scroll)
-        status.frame = NSRect(x: 0, y: 470, width: width, height: 22)
+        status.frame = NSRect(x: 0, y: 427, width: width, height: 22)
         status.font = .systemFont(ofSize: 12, weight: .medium)
         status.lineBreakMode = .byTruncatingTail
         addSubview(status)
@@ -159,9 +159,9 @@ final class ServerSettingsView: NSView {
         parent.addSubview(field)
         return field
     }
-    private func heading(_ title: String) { list.text(title, 0, 11, 310, 17, .semibold) }
+    private func heading(_ title: String) { list.text(title, 0, 11, 310, 15, .semibold) }
     private func saveBar(_ y: CGFloat, save: @escaping () -> Void) {
-        list.text("所有连接的设备", 0, y + 7, 262, 12, .regular, muted)
+        list.text("保存后对所有已连接设备生效", 0, y + 7, 262, 12, .regular, muted)
         list.button(408, y, 62, "取消", h: 30) { [weak self] in self?.render() }.keyEquivalent = "\u{1b}"
         let button = CommitButton(frame: NSRect(x: 477, y: y, width: 69, height: 32), save: save)
         list.addSubview(button)
@@ -174,7 +174,7 @@ final class ServerSettingsView: NSView {
             self?.edit(.init(id: "", name: "", url: "", prefix: "", enabled: true,
                              providers: ["claude", "codex"], hasKey: false))
         }.isEnabled = state.sources.count < 8
-        var y: CGFloat = 49
+        var y: CGFloat = 46
         for source in state.sources {
             let box = card(y, 106)
             box.text(source.name, 14, 13, 365, 15, .semibold)
@@ -210,7 +210,7 @@ final class ServerSettingsView: NSView {
         info.text(link.address, 110, 14, 422, 12, .regular, muted, .right)
         info.line(43, 14)
         info.text("生效范围", 14, 57, 98)
-        info.text("所有连接的设备", 114, 57, 418, 12, .regular, muted, .right)
+        info.text("所有已连接设备", 114, 57, 418, 12, .regular, muted, .right)
     }
     private func chip(_ box: NSView, _ provider: String, _ x: CGFloat, _ y: CGFloat) {
         box.pillBack(x, y, 102, 31)
@@ -243,7 +243,7 @@ final class ServerSettingsView: NSView {
                 } catch { self.notify("无法移除来源。", error: true) }
             }
         }
-        let fields = card(49, 200)
+        let fields = card(46, 200)
         let name = field(fields, 0, "显示名称", source.name)
         let url = field(fields, 50, "网关地址", source.url, hint: "https://")
         url.isEnabled = source.id != "local"
@@ -281,8 +281,8 @@ final class ServerSettingsView: NSView {
     }
     private let providers = ["claude", "codex", "gemini"]
     private func refreshPolicy(_ state: SharedSettings) {
-        heading("自动刷新")
-        let stale = RefreshThreshold(card(50, 58), value: state.refresh.staleMinutes)
+        heading("刷新条件")
+        let stale = RefreshThreshold(card(46, 58), value: state.refresh.staleMinutes)
         list.text("最近读数", 0, 134, 190, 12, .medium, muted)
         let readings = card(158, 114)
         for (index, provider) in providers.enumerated() {

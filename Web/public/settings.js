@@ -45,21 +45,22 @@ export function settings(request, reset, sync, snapshot) {
 
   editor.oninput = () => message('');
   function busy(value) {
-    for (const b of [editor,...tabs,$('done'),$('home'),$('calendar')]) b.disabled = value;
+    for (const b of [editor,...tabs,$('close-settings'),$('home'),$('calendar')]) b.disabled = value;
   }
   function close() {
     busy(false);
     pending?.abort();
     pending = config = null;
+    editor.removeAttribute('aria-busy');
     editor.replaceChildren();
     message('');
-    $('options').hidden = $('done').hidden = true;
+    $('options').hidden = $('close-settings').hidden = true;
     $('panels').hidden = $('tools').hidden = false;
     updateNavigation();
   }
   function open() {
     if (!$('options').hidden) return;
-    $('options').hidden = $('done').hidden = false;
+    $('options').hidden = $('close-settings').hidden = false;
     $('panels').hidden = $('tools').hidden = true;
     updateNavigation();
     choose('sources');
@@ -77,13 +78,23 @@ export function settings(request, reset, sync, snapshot) {
     if (config) {
       message('');
       render();
-    }
+    } else if (pending) preview();
+  }
+  function preview() {
+    if (tab === 'device') return;
+    const sources = tab === 'sources';
+    const title = heading(sources ? 'Magpie 来源' : '刷新条件');
+    const rows = el('div',sources ? 'preview-source' : 'preview-rule',span('placeholder'),span('placeholder'));
+    rows.setAttribute('aria-hidden','true');
+    editor.replaceChildren(title,inset(rows));
   }
   for (const b of tabs) b.onclick = () => choose(b.dataset.tab);
   async function load(conflict = false) {
     const controller = new AbortController();
     pending = controller;
-    message('正在读取服务器设置…');
+    message('');
+    editor.setAttribute('aria-busy','true');
+    preview();
     try {
       const result = await request('settings',null,controller);
       if (pending !== controller) return;
@@ -93,10 +104,14 @@ export function settings(request, reset, sync, snapshot) {
     } catch (error) {
       if (pending !== controller) return;
       if (error.status === 401) return reset('此浏览器的授权已失效，请重新连接。');
-      message(error.status === 403 ? '此连接只读，可更改本机显示。' :
+      editor.replaceChildren();
+      message(error.status === 403 ? error.message :
         error.status === 404 ? '此服务器不支持共享设置。' : '无法读取服务器设置。');
     } finally {
-      if (pending === controller) pending = null;
+      if (pending === controller) {
+        editor.setAttribute('aria-busy','false');
+        pending = null;
+      }
     }
   }
   async function post(action, fields) {
@@ -121,6 +136,7 @@ export function settings(request, reset, sync, snapshot) {
         config = null;
         editor.replaceChildren();
         busy(false);
+        if (error.status === 403) return message(error.message,true);
         sync();
         return load(error.status === 409);
       }
@@ -131,6 +147,7 @@ export function settings(request, reset, sync, snapshot) {
     }
   }
   function render() {
+    if (tab === 'device') return;
     editor.disabled = false;
     $('settings-body').scrollTop = 0;
     if (tab === 'refresh') return refresh();
@@ -207,7 +224,7 @@ export function settings(request, reset, sync, snapshot) {
     const minutes = input('账号状态超过（分钟）',config.refresh.staleMinutes ?? 30,
       {type:'number',min:1,max:1440,step:1,inputMode:'numeric'});
     const rule = el('label','threshold','账号状态超过 ',minutes,' 分钟时刷新');
-    editor.replaceChildren(heading('自动刷新'),inset(rule),savebar(cancel,() => {
+    editor.replaceChildren(heading('刷新条件'),inset(rule),savebar(cancel,() => {
       const staleMinutes = minutes.valueAsNumber;
       if (!Number.isInteger(staleMinutes) || staleMinutes < 1 || staleMinutes > 1440) {
         minutes.focus();

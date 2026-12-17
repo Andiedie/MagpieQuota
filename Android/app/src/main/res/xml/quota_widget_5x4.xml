@@ -1,0 +1,10 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools" tools:targetApi="31"
+    android:minWidth="320dp" android:minHeight="250dp"
+    android:targetCellWidth="5" android:targetCellHeight="4"
+    android:minResizeWidth="40dp" android:minResizeHeight="40dp"
+    android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"
+    android:configure="fun.ssoo.quotapace.WidgetSettings"
+    android:updatePeriodMillis="1800000" android:description="@string/widget_full"
+    android:initialLayout="@layout/widget" android:previewImage="@drawable/preview_5x4" />

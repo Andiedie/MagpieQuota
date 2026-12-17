@@ -3,4 +3,24 @@
     <string name="refresh">↻</string>
     <string name="sync">同步</string>
     <string name="preview">周额度  ·  配速  ·  下次重置</string>
+    <string name="widget_small">一家供应商的周额度</string>
+    <string name="widget_strip">横排显示最多三家的周额度</string>
+    <string name="widget_single">一家供应商的周额度和配速</string>
+    <string name="widget_description">最多三家的周额度和配速</string>
+    <string name="widget_resets">周额度、配速和下次重置</string>
+    <string name="widget_full">周额度、配速、读数时间和下次重置</string>
+    <string name="size_4x2">QuotaPace 4×2</string>
+    <string name="size_5x2">QuotaPace 5×2</string>
+    <string name="size_3x2">QuotaPace 3×2</string>
+    <string name="size_2x2">QuotaPace 2×2</string>
+    <string name="size_1x1">QuotaPace 1×1</string>
+    <string name="size_2x1">QuotaPace 2×1</string>
+    <string name="size_3x1">QuotaPace 3×1</string>
+    <string name="size_4x1">QuotaPace 4×1</string>
+    <string name="size_5x1">QuotaPace 5×1</string>
+    <string name="size_3x3">QuotaPace 3×3</string>
+    <string name="size_4x3">QuotaPace 4×3</string>
+    <string name="size_5x3">QuotaPace 5×3</string>
+    <string name="size_4x4">QuotaPace 4×4</string>
+    <string name="size_5x4">QuotaPace 5×4</string>
 </resources>

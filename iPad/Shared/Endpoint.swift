@@ -80,6 +80,30 @@ struct Details: Decodable {
         let label, plan: String
         let email: String?
         let windows: [Window]
+        var observedAt: Date? = nil
+        var accountKey: String? = nil
+        var wallet: Wallet? = nil
+        var failed, cached: Bool?
+        var issues: [ReadingIssue]?
+
+        private var accountIssue: ReadingIssue? { issues?.first { $0.window == nil } }
+        var usesPreviousReading: Bool {
+            failed == true || cached == true || accountIssue?.affects.contains("freshness") == true
+        }
+
+        func notice(at now: Date) -> String? {
+            let issue = accountIssue
+            let message = ReadingIssue.explanation(issue?.message)
+            let hasReading = windows.contains { $0.usedPct != nil || $0.rawUsedPct != nil }
+            if failed == true || issue?.code == "refresh_failed" {
+                guard hasReading else { return "刷新失败，暂未获取用量，请稍后再试" }
+                guard let observedAt else { return "刷新失败，沿用上次读数，更新时间未知" }
+                return "刷新失败，沿用 \(Stamp.time(observedAt, now: now))的读数"
+            }
+            if let message { return message }
+            if cached == true, hasReading { return "显示缓存数据，实际更新时间未知" }
+            return nil
+        }
 
         var displayName: String {
             guard let address = email?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -92,16 +116,38 @@ struct Details: Decodable {
         let weight: Double?
         let usedPct, rawUsedPct, capPct, expectedUsedPct: Double?
         var rawExpected: Double? {
-            guard let capPct, let expectedUsedPct else { return nil }
+            guard resetAt != nil, usedPct != nil, let capPct, let expectedUsedPct else { return nil }
             return capPct * expectedUsedPct / 100
         }
         let resetAt: Date?
         let estimated: Bool
+        var status: String?
+        var issues: [ReadingIssue]?
+
+        var pace: Double? {
+            guard resetAt != nil, let usedPct, let expectedUsedPct else { return nil }
+            return usedPct - expectedUsedPct
+        }
+
+        func notice(in account: Account) -> String? {
+            let issue = issues?.first { $0.window == nil || $0.window == period }
+            let message = ReadingIssue.explanation(issue?.message)
+            if estimated || status == "estimated" { return message ?? "重置后还没有新读数，暂按满额估算" }
+            if status == "missing" || (usedPct == nil && rawUsedPct == nil) { return message ?? "暂未获取用量，请稍后再看" }
+            if let message { return message }
+            guard resetAt == nil else { return nil }
+            if period == "5h", rawUsedPct == 0 {
+                guard !account.usesPreviousReading, status == nil || status == "unused" || status == "ok" else { return nil }
+                return "尚未使用"
+            }
+            return "未返回重置时间，暂时无法计算配速"
+        }
+
         var title: String {
             switch period {
-            case "5h": return "5 小时"
-            case "7d": return "7 天"
-            case "fable/7d": return "Fable 周"
+            case "5h": return "5h"
+            case "7d": return "7d"
+            case "fable/7d": return "Fable 7d"
             default: return period
             }
         }
@@ -109,6 +155,67 @@ struct Details: Decodable {
     struct Wallet: Decodable {
         let credits: Double?
         let expiries: [Date?]
+        let quantity: Int?
+        let partial, creditsPartial, cardsPartial: Bool
+
+        private enum CodingKeys: String, CodingKey {
+            case credits, expiries, quantity, partial, creditsPartial, cardsPartial
+        }
+
+        init(credits: Double?, expiries: [Date?]) {
+            self.credits = credits
+            self.expiries = expiries
+            quantity = expiries.count
+            partial = false
+            creditsPartial = false
+            cardsPartial = false
+        }
+
+        init(from decoder: Decoder) throws {
+            let data = try decoder.container(keyedBy: CodingKeys.self)
+            credits = try data.decodeIfPresent(Double.self, forKey: .credits)
+            expiries = try data.decodeIfPresent([Date?].self, forKey: .expiries) ?? []
+            partial = try data.decodeIfPresent(Bool.self, forKey: .partial) ?? false
+            creditsPartial = try data.decodeIfPresent(Bool.self, forKey: .creditsPartial) ?? partial
+            cardsPartial = try data.decodeIfPresent(Bool.self, forKey: .cardsPartial) ?? partial
+            // Older totals omitted quantity. Explicit null means the count is unknown.
+            if data.contains(.quantity) {
+                quantity = try data.decodeIfPresent(Int.self, forKey: .quantity)
+            } else {
+                quantity = cardsPartial && expiries.isEmpty ? nil : expiries.count
+            }
+        }
+
+        var balanceText: String {
+            guard let credits, credits > 0 else { return "" }
+            return String(format: "%.2f Credits", credits)
+        }
+
+        func countText(at now: Date, accounts: [Account] = []) -> String {
+            let known = cardsPartial ? accounts.compactMap(\.wallet).filter { $0.quantity != nil } : []
+            let count = known.isEmpty ? availableCount(at: now) : known.reduce(0) { $0 + $1.availableCount(at: now) }
+            return count > 0 ? "重置卡 \(count) 张" : ""
+        }
+
+        // A missing expiry still consumes one slot. Never allocate from a wire count.
+        private var datedSlots: [Date] {
+            expiries.prefix(max(0, quantity ?? 0)).compactMap { $0 }
+        }
+
+        func availableCount(at now: Date) -> Int {
+            max(0, quantity ?? 0) - datedSlots.filter { $0 <= now }.count
+        }
+
+        func dated(at now: Date) -> [Date] {
+            datedSlots.filter { $0 > now }.sorted()
+        }
+
+        func cards(by accounts: [(name: String, wallet: Wallet)], at now: Date) -> [(owner: String?, date: Date)] {
+            guard !accounts.isEmpty else { return dated(at: now).map { (nil, $0) } }
+            return accounts.flatMap { account in
+                account.wallet.dated(at: now).map { (account.name, $0) }
+            }.sorted { $0.1 < $1.1 }
+        }
     }
     let id: Provider
     let label: String
@@ -117,7 +224,27 @@ struct Details: Decodable {
     struct Fable: Decodable {
         let usedPct, expectedUsedPct, paceUsedPp, recoveryPp: Double?
         let nextResetAt: Date?
+        let estimated: Bool?
+        struct Reset: Decodable {
+            let at: Date
+            let recoveryPp: Double?
+        }
+        let events: [Reset]?
+        var issues: [ReadingIssue]?
+
+        var notice: String? {
+            let issue = issues?.first { $0.window == nil || $0.window == "fable/7d" }
+            return ReadingIssue.explanation(issue?.message)
+        }
+
+        var forecast: Forecast {
+            // An explicit empty list is authoritative. Older servers sent one reset.
+            let resets = events ?? nextResetAt.map { [Reset(at: $0, recoveryPp: recoveryPp)] } ?? []
+            return Forecast(events: resets.map { .init(id: .claude, at: $0.at, recoveryPp: $0.recoveryPp) })
+        }
     }
     let fable: Fable?
     let usableFablePct: Double?
+    var issues: [ReadingIssue]?
+    var reason: String?
 }

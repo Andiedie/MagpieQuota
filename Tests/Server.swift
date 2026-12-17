@@ -338,7 +338,7 @@ import Foundation
         expect(tray.tooltip.contains("Codex") && tray.tooltip.contains("Gemini") && !tray.tooltip.contains("Local fixture"),
                "server labels do not come from local preferences")
         let panel = QuotaPanel { _ in }
-        panel.display(current, remote, expanded: [.detail(claude.id, "fable/7d")], working: nil, message: nil, now: ref)
+        panel.display(current, remote, expanded: [.provider(claude.id)], working: nil, message: nil, now: ref)
         func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
         @MainActor func branded(_ root: NSView) -> Bool {
             guard let title = root.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == "QuotaPace" }),
@@ -414,7 +414,16 @@ import Foundation
         expect(live.data.group("local|codex").accounts.isEmpty, "no local cache during server load")
         try await idle(live)
         expect(live.data.group(claude.id).hasFable, "paired dashboard fetched remote snapshot")
+        let savedSettings = live.prefs
+        let detail = Disclosure.provider(claude.id)
+        let child = Disclosure.account(claude.id, account.id)
+        live.handle(.toggle(detail))
+        live.handle(.toggle(child))
+        live.handle(.toggleEmails)
+        expect(live.emailsHidden && live.prefs == savedSettings && live.expanded == [detail, child],
+               "hiding emails preserves the expanded row and leaves preferences alone")
         let restored = Dashboard(prefs: live.prefs, snapshot: cached, persistent: false, serverClient: transport, serverKeys: keys)
+        expect(!restored.emailsHidden, "a fresh session starts with emails visible")
         expect(restored.data.groups.isEmpty, "remote restart ignores local snapshot")
         restored.request(.discover)
         try await idle(restored)
@@ -428,6 +437,7 @@ import Foundation
             try await idle(live)
             expect(history.count == before + 1 && history.last?.url?.path == "/service/v1/mac"
                    && history.last?.httpMethod == "GET", "each refresh is exactly one server read")
+            expect(live.emailsHidden && live.expanded == [detail, child], "refresh preserves visibility and row state")
         }
         status = 503
         live.request(.sync)

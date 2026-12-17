@@ -46,10 +46,63 @@ public class QuotaTest {
             """, Store.Detail.class);
         assertEquals("≈36%", d.fable.amount(false));
         assertEquals("≈64%", d.fable.amount(true));
-        assertEquals("可用 23%", d.usable());
-        Store.Wallet w = Quota.JSON.fromJson("{\"credits\":125.5,\"expiries\":[null,null]}", Store.Wallet.class);
+        assertEquals("实际可用 23%", d.usable());
+        Wallet w = Quota.JSON.fromJson("{\"credits\":125.5,\"expiries\":[null,null]}", Wallet.class);
+        w.acceptLegacyTotal();
         assertEquals("125.50 积分", w.amount());
-        assertEquals("2 张重置卡", w.cards());
+        assertEquals("2 张重置卡", w.cards(0));
+    }
+
+    @Test public void cardCountFollowsRenderClockAndNullDatesSortLast() {
+        long now = Quota.time("2026-12-12T08:00:00Z");
+        Wallet w = Quota.JSON.fromJson("""
+                {"credits":12.5,"quantity":6,"expiries":[null,"2026-12-13T08:00:00Z","bogus",
+                 "2026-12-12T08:00:00.001Z","2026-12-12T07:00:00Z","2026-12-12T08:00:00Z"]}""", Wallet.class);
+        assertEquals(java.util.Arrays.asList(now + 1, now + 86_400_000, null, null), w.available(now));
+        assertEquals("4 张重置卡", w.cards(now));
+        assertEquals("3 张重置卡", w.cards(now + 1));
+        assertEquals("2 张重置卡", w.cards(now + 86_400_000));
+        assertEquals("12.50 Credits", w.balance());
+        assertEquals("4 张重置卡", w.cards(now));
+    }
+
+    @Test public void urgencyIsStrictAndSortingKeepsEachCardOwner() {
+        long now = Quota.time("2026-12-12T08:00:00Z");
+        assertFalse(Wallet.urgent(null, now));
+        assertFalse(Wallet.urgent(now, now));
+        assertTrue(Wallet.urgent(now + 86_399_999, now));
+        assertFalse(Wallet.urgent(now + 86_400_000, now));
+        var detail = Quota.JSON.fromJson("""
+                {"id":"codex","accounts":[
+                {"label":"A","wallet":{"quantity":3,"expiries":[null,"2026-12-13T08:00:00Z","2026-12-12T08:00:00Z"]}},
+                {"label":"B","wallet":{"quantity":2,"expiries":["2026-12-12T09:00:00Z",null]}}]}""", Store.Detail.class);
+        var cards = Wallet.byExpiry(detail, now);
+        assertEquals(2, cards.size());
+        assertEquals(2, detail.accounts.get(0).wallet.available(now).size());
+        assertEquals(2, detail.accounts.get(1).wallet.available(now).size());
+        assertEquals("B", cards.get(0).owner.label);
+        assertTrue(Wallet.urgent(cards.get(0).at, now));
+        assertEquals("A", cards.get(1).owner.label);
+        assertFalse(Wallet.urgent(cards.get(1).at, now));
+    }
+
+    @Test public void olderCountsIncludeUndatedCardsWithoutInventingDates() {
+        Wallet w = Quota.JSON.fromJson("""
+            {"quantity":3,"expiries":["2026-12-12T08:00:00Z"]}""", Wallet.class);
+        assertEquals(java.util.Arrays.asList(null, null), w.available(Quota.time("2026-12-12T08:00:00Z")));
+        assertEquals("2 张重置卡", w.cards(Quota.time("2026-12-12T08:00:00Z")));
+        assertNull(Quota.JSON.fromJson("{\"quantity\":1000000000}", Wallet.class).cards(1));
+    }
+
+    @Test public void malformedWalletDoesNotInventCardsOrLoseTheAccount() {
+        Store.Detail detail = Quota.JSON.fromJson("""
+                {"id":"codex","accounts":[{"windows":[{"period":"7d","usedPct":23}],
+                 "wallet":{"credits":{},"quantity":1,"expiries":[null,null]}}]}""", Store.Detail.class);
+        var account = detail.accounts.get(0);
+        assertEquals(23, account.week().usedPct, 0);
+        assertNull(account.wallet.balance());
+        assertNull(account.wallet.cards(0));
+        assertTrue(account.wallet.available(0).isEmpty());
     }
 
     @Test public void listUsesOnlyTheSignedRecoveryAndNeverInfersItFromTheBalance() {
@@ -72,7 +125,73 @@ public class QuotaTest {
         p.recoveryPp = null;
         assertEquals("明天 1:00 重置", p.reset(false, reference));
         p.nextResetAt = null;
-        assertEquals("重置 —", p.reset(false, reference));
+        assertEquals("", p.reset(false, reference));
+    }
+
+    @Test public void calendarNeedsCompleteReadingsBeforePromisingNoUsage() {
+        var p = Quota.JSON.fromJson("""
+                {"status":"stale","reason":null,"issues":[],"usedPct":0}
+                """, Quota.Pool.class);
+        var pools = java.util.Collections.singletonList(p);
+        assertTrue(Quota.emptyCalendar(pools).contains("暂无消耗"));
+        p.usedPct = 0.1;
+        assertTrue(Quota.emptyCalendar(pools).contains("无法预测"));
+        p.nextResetAt = "2026-12-12T09:00:00Z";
+        assertEquals("未来七天暂无重置", Quota.emptyCalendar(pools));
+        p.usedPct = null;
+        assertTrue(Quota.emptyCalendar(pools).contains("无法预测"));
+        p.usedPct = 0d;
+        p.status = "partial";
+        p.issues = null;
+        assertTrue(Quota.emptyCalendar(pools).contains("无法预测"));
+    }
+
+    @Test public void summaryCacheDiscardsPrivateAndOutOfScopeMessages() {
+        var s = Quota.summary("""
+                {"schemaVersion":1,"revision":"r","generatedAt":"2026-12-12T08:00:00Z","pools":[
+                {"id":"codex","period":"7d","usedPct":12,"status":"partial","reason":"a@example.org",
+                 "issues":[{"message":"a@example.org"},null,{"code":"missing_reset_time","window":"5h",
+                 "message":"短窗口缺少重置时间","affects":["pace"]}]}]}
+                """);
+        assertEquals("", s.pool("codex").state(0));
+        String cache = Quota.JSON.toJson(s);
+        assertFalse(cache.contains("@"));
+        assertFalse(cache.contains("短窗口"));
+    }
+
+    @Test public void structuredIssuesWinOverTheLegacyReasonAndStayInTheirOwnWindow() {
+        var p = Quota.JSON.fromJson("""
+                {"period":"7d","status":"stale","usedPct":41,"reason":"通用提示",
+                 "issues":[{"code":"missing_usage","window":"fable/7d","message":"Fable 用量未知"},
+                           {"code":"unknown_read_time","message":"部分读数来自缓存，实际更新时间未知",
+                            "affects":["freshness"]}]}
+                """, Quota.Pool.class);
+        assertEquals("部分读数来自缓存，实际更新时间未知", p.state(0));
+    }
+
+    @Test public void ageIsNotARefreshFailure() {
+        var p = Quota.JSON.fromJson("""
+                {"usedPct":24,"status":"stale","reason":"上次读数已过期或同步失败"}
+                """, Quota.Pool.class);
+        assertEquals("", p.state(0));
+        p = Quota.JSON.fromJson("""
+                {"usedPct":24,"status":"stale","reason":null,"issues":[]}
+                """, Quota.Pool.class);
+        assertEquals("", p.state(0));
+        p.status = "stale";
+        p.issues = null;
+        p.reason = "来源刷新失败";
+        assertTrue(p.state(0).contains("刷新失败"));
+    }
+
+    @Test public void refreshFailureUsesMeasurementAndShowsOnlyOneSpecificCause() {
+        var p = Quota.JSON.fromJson("""
+                {"usedPct":24,"status":"stale","observedAt":"2026-12-12T08:00:00Z",
+                 "checkedAt":"2026-12-12T08:29:00Z","reason":"来源刷新失败",
+                 "issues":[{"code":"refresh_failed","message":"来源刷新失败","actionRequired":false,
+                            "affects":["summary"]}]}
+                """, Quota.Pool.class);
+        assertEquals("来源刷新失败 · 沿用30 分钟前的读数", p.state(Quota.time("2026-12-12T08:30:00Z")));
     }
 
     @Test public void observationOnlyShowsReadingTimeAndPreservesStatus() {
@@ -88,9 +207,9 @@ public class QuotaTest {
         assertEquals("≈28%", p.amount(true));
         assertEquals("估算", p.state(now));
         p.status = "stale";
-        assertEquals("读数延迟", p.state(now));
+        assertEquals("", p.state(now));
         p.status = "auth";
-        assertEquals("登录失效", p.state(now));
+        assertEquals("登录失效 · 沿用5 分钟前的读数", p.state(now));
         p.status = "partial";
         assertEquals("部分缺失", p.state(now));
     }

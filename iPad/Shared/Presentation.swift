@@ -66,8 +66,10 @@ struct Pace: View {
         return pace == 0 ? .secondary : (pace > 0 ? .red : .green)
     }
     var body: some View {
-        Text(mode.pace(pool.paceUsedPp)).fontWeight(.semibold).foregroundStyle(tint)
-            .monospacedDigit().accessibilityLabel(pool.paceText)
+        if let delta = pool.paceUsedPp {
+            Text(mode.pace(delta)).fontWeight(.semibold).foregroundStyle(tint)
+                .monospacedDigit().accessibilityLabel(pool.paceText)
+        }
     }
 }
 
@@ -89,9 +91,14 @@ struct ReadingTime: View {
     let pool: Pool
     let now: Date
 
+    var compact = false
     var body: some View {
-        Text(pool.readingTime(at: now))
-            .foregroundStyle(pool.warning(at: now) == nil ? Color.secondary : .orange)
+        if compact {
+            Text(pool.readingTime(at: now))
+                .foregroundStyle(pool.warning(at: now) == nil ? Color.secondary : .orange)
+        } else if let age = pool.measurement(at: now) {
+            Text(age).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -104,7 +111,7 @@ struct PoolRow: View {
     let layout: PoolLayout
     private var reading: some View {
         let size: Font.TextStyle = layout == .small ? .title2 : (layout == .medium ? .body : .title3)
-        return QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.status == .estimated,
+        return QuotaValue(mode: mode, used: pool.usedPct, estimated: pool.isEstimated,
                           font: .system(size, design: .rounded, weight: .bold))
     }
     private var bar: some View { UsageBar(used: pool.usedPct, expected: pool.expectedUsedPct) }
@@ -116,7 +123,10 @@ struct PoolRow: View {
                 HStack(spacing: 6) {
                     ProviderTitle(provider: pool.id).frame(width: 82, alignment: .leading)
                     if let warning = pool.warning(at: now) {
-                        Text(warning).font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity)
+                        VStack(spacing: 0) {
+                            Text(warning).font(.caption)
+                            if let age = pool.reusedAge(at: now) { Text(age).font(.caption2) }
+                        }.foregroundStyle(.orange).frame(maxWidth: .infinity)
                     } else { bar }
                     reading.frame(width: 82, alignment: .trailing)
                     pace.frame(width: 44, alignment: .trailing)
@@ -137,7 +147,7 @@ struct PoolRow: View {
                         }
                         if layout != .small { Spacer(minLength: 3); pace }
                     }.font(.caption)
-                    ReadingTime(pool: pool, now: now).font(.caption)
+                    ReadingTime(pool: pool, now: now, compact: true).font(.caption)
                 }
             }
         }

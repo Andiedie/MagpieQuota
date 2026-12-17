@@ -31,7 +31,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
 
-- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/latest)** · The legacy macOS release is **v1.2.1**. Download the `arm64.zip` and its `.sha256` file. In the download folder, run `shasum -a 256 -c MagpieQuota-*.zip.sha256`. After you see `OK`, unzip the app, move it to Applications and open it.
+- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1)** · Download `QuotaPace-1.6.1-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.1-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
 - **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
 
 ```sh
@@ -84,7 +84,7 @@ The left column shows **剩余** (remaining) and the right shows **已用** (use
 <details>
 <summary>Check Codex credits and expiring reset cards</summary>
 
-Click Codex to compare accounts. Click the row showing credits for individual expiry times. Cards expiring within 24 hours appear in orange. QuotaPace never spends credits or redeems cards.
+Open Codex anywhere on its card to see each account’s credits, available reset cards and next expiry. Expand an account for its dates. Below the account list, dated cards appear in expiry order with their owners. Orange marks less than 24 hours remaining. Undated cards count toward the total. Empty balances and unavailable benefits stay hidden. Viewing these details spends no credits or cards.
 
 <p align="center">
   <img width="346" src="docs/images/accounts.png" alt="Two Codex accounts with weekly balances, credits and upcoming resets">
@@ -102,7 +102,7 @@ Sync reads the latest stored measurements. Set one age threshold for automatic r
 
 ## Recent changes
 
-QuotaPace adds token sign-in and home screen widgets for iPad and Android in the development build. The older downloadable Mac release supports local mode only. The [changelog](CHANGELOG.md) also covers account plans and weekly quota multipliers added in the 1.5 series.
+The [v1.6.1 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) includes server connections and the read-only macOS CLI. A 5-hour window with zero recorded use and no reset time is shown as unused after a successful reading. A delayed refresh by itself only changes the displayed age. See the [changelog](CHANGELOG.md) for platform details.
 
 | Version on `main` | What changed |
 | --- | --- |
@@ -114,8 +114,10 @@ QuotaPace adds token sign-in and home screen widgets for iPad and Android in the
 
 ## Privacy and support
 
-Account details display email addresses. Check what is visible before sharing your screen. Private server snapshots include email addresses, usage, balances and expiry dates. Local Mac snapshots omit emails and card IDs. The server stores gateway keys for managed sources. Local mode uses macOS Keychain.
+Account details show email addresses by default. Before sharing your screen, select the eye in the toolbar to replace addresses and account labels with temporary numbers. The same account keeps its number in the full list and in Fable. Select the crossed-out eye to show addresses again. The choice applies to the current browser tab or app session. Quotas, plans and balances remain visible.
+
+Private server snapshots include email addresses, usage, balances and expiry dates. Local Mac snapshots omit emails and card IDs. The server stores gateway keys for managed sources. Local mode uses macOS Keychain.
 
 [Report a problem](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md) or [suggest a feature](https://github.com/Andiedie/QuotaPace/issues/new) in English or Chinese. Include your macOS and app versions, what you did and what you expected to see. Please use fictional numbers and leave out keys, gateway addresses, configuration files and snapshots.
 
-[User guide in Chinese](docs/usage.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [LobeHub icon license](Logos/LICENSE.txt)
+[macOS CLI and JSON (Chinese)](docs/cli.md) · [User guide in Chinese](docs/usage.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [LobeHub icon license](Logos/LICENSE.txt)

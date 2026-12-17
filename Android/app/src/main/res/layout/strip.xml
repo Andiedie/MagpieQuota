@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget" android:orientation="horizontal" android:background="@drawable/widget_bg"
+    android:gravity="center_vertical" android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextView android:id="@id/empty" style="@style/Cell.Hint" android:visibility="gone"
+        android:gravity="center" android:maxLines="2" android:layout_width="match_parent" />
+    <LinearLayout android:id="@id/rows" android:orientation="horizontal" android:gravity="center_vertical"
+        android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" />
+</LinearLayout>

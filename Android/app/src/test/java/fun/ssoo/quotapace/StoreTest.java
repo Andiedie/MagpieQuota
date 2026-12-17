@@ -72,6 +72,114 @@ public class StoreTest {
         assertEquals("设备授权已失效，请重新连接", s.message);
     }
 
+    @Test public void swappingWholeWalletsChangesOnlyTheirOwners() throws Exception {
+        Store s = connected();
+        s.session.scopes.add("wallet");
+        String full = """
+                {"credits":12.50,"quantity":2,"expiries":["2026-12-12T10:00:00Z",null]}""";
+        String empty = """
+                {"credits":0,"quantity":0,"expiries":[]}""";
+        long now = Quota.time("2026-12-12T08:00:00Z");
+        for (boolean swapped : new boolean[]{false, true}) {
+            String body = """
+                    {"id":"codex","accounts":[
+                     {"accountKey":"key-A","label":"A","windows":[],"wallet":%s},
+                     {"accountKey":"key-B","label":"B","windows":[],"wallet":%s}],"wallet":%s}
+                    """.formatted(swapped ? empty : full, swapped ? full : empty, full);
+            s.refresh(new Api((url, auth, data) -> new Api.Reply(200, body)), "pools/codex", now);
+            var d = s.detail("codex", now);
+            assertEquals(12.50, d.wallet.credits, 0);
+            for (var account : d.accounts) {
+                var w = account.wallet;
+                assertNotNull("missing wallet for " + account.label, w);
+                assertEquals("key-" + account.label, account.accountKey);
+                boolean hasCards = account.label.equals("A") ^ swapped;
+                assertEquals(hasCards ? 12.50 : 0, w.credits, 0);
+                assertEquals(hasCards ? 2 : 0, w.quantity.intValue());
+                assertEquals(hasCards ? java.util.Arrays.asList(Quota.time("2026-12-12T10:00:00Z"), null)
+                        : java.util.Collections.emptyList(), w.available(now));
+            }
+        }
+    }
+
+    @Test public void codexScopesGateNestedWalletAndOwnerIndependently() throws Exception {
+        Store s = connected();
+        String payload = """
+                {"id":"codex","accounts":[{"accountKey":"opaque-A","email":"a@example.org","windows":[],
+                "wallet":{"credits":12.5,"quantity":2,"expiries":[null,null]}}],
+                "wallet":{"credits":12.5,"quantity":2,"expiries":[null,null]}}""";
+        Api detail = new Api((url, auth, data) -> new Api.Reply(200, payload));
+        s.refresh(detail, "pools/codex", 1);
+        var d = s.detail("codex", 1);
+        assertEquals("opaque-A", d.accounts.get(0).accountKey);
+        assertNull(d.accounts.get(0).wallet);
+        assertNull(d.wallet);
+        s.session.scopes.add("wallet");
+        s.refresh(detail, "pools/codex", 2);
+        assertNotNull(s.detail("codex", 2).accounts.get(0).wallet);
+        String cache = Quota.JSON.toJson(s.copy());
+        for (String privateField : new String[]{"opaque-A", "a@example.org", "credits", "expiries", "accountKey"})
+            assertFalse(cache.contains(privateField));
+        s.session.scopes.remove("detail");
+        s.refresh(detail, "pools/codex", 3);
+        assertNull(s.detail("codex", 3).accounts);
+        assertEquals(2, s.detail("codex", 3).wallet.quantity.intValue());
+        s.session.scopes.add("detail");
+        s.refresh(new Api((url, auth, data) -> new Api.Reply(200, payload.replace("codex", "gemini"))),
+                "pools/gemini", 4);
+        assertNull(s.detail("gemini", 4).wallet);
+        assertNull(s.detail("gemini", 4).accounts.get(0).wallet);
+    }
+
+    @Test public void failedRefreshCannotReuseDetailsAfterScopesNarrow() throws Exception {
+        Store s = connected();
+        s.session.scopes.add("wallet");
+        s.refresh(api, "pools/codex", 10L);
+        assertNotNull(s.detail("codex", 10L).wallet);
+        status = 0;
+        s.refresh(api, "pools/codex", 20L);
+        assertNotNull(s.detail("codex", 20L).wallet);
+        s.session.scopes.remove("wallet");
+        s.refresh(api, "pools/codex", 30L);
+        var restricted = s.detail("codex", 30L);
+        assertTrue(restricted == null || restricted.wallet == null);
+        status = 200;
+        s.refresh(api, "pools/codex", 40L);
+        assertNotNull(s.detail("codex", 40L).accounts);
+        s.session.scopes.remove("detail");
+        s.session.scopes.add("wallet");
+        status = 0;
+        s.refresh(api, "pools/codex", 50L);
+        restricted = s.detail("codex", 50L);
+        assertTrue(restricted == null || restricted.accounts == null);
+    }
+
+    @Test public void onlyNonZeroAssetsHaveDisplayTextEvenWhenPartial() throws Exception {
+        Store s = connected();
+        s.session.scopes.add("wallet");
+        for (String[] sample : new String[][]{
+                {"{\"credits\":null,\"quantity\":null,\"expiries\":[]}", null, null},
+                {"{\"credits\":0,\"quantity\":0,\"expiries\":[]}", null, null},
+                {"{\"credits\":12.5,\"quantity\":0,\"expiries\":[],\"creditsPartial\":true,\"cardsPartial\":false,\"partial\":true}",
+                        "12.50 积分", null},
+                {"{\"credits\":0,\"quantity\":1,\"expiries\":[null],\"creditsPartial\":false,\"cardsPartial\":true,\"partial\":true}",
+                        null, "1 张重置卡"},
+                {"{\"credits\":0,\"quantity\":0,\"expiries\":[],\"creditsPartial\":true,\"cardsPartial\":true}",
+                        null, null},
+                {"{\"credits\":2,\"expiries\":[null]}", "2.00 积分", "1 张重置卡"},
+                {"{\"credits\":null,\"expiries\":[],\"partial\":true}", null, null},
+                {"{\"credits\":\"NaN\",\"quantity\":-1,\"expiries\":[]}", null, null}
+        }) {
+            String json = "{\"id\":\"codex\",\"accounts\":[],\"wallet\":" + sample[0] + "}";
+            s.refresh(new Api((url, auth, data) -> new Api.Reply(200, json)), "pools/codex", 1);
+            assertFalse(s.failed.contains("pools/codex"));
+            var w = s.detail("codex", 1).wallet;
+            assertEquals(sample[1], w.amount());
+            assertEquals(sample[2], w.cards(1));
+            assertEquals(sample[1] == null ? null : sample[1].replace("积分", "Credits"), w.balance());
+        }
+    }
+
     @Test public void detailIsEphemeralAndWalletGated() throws Exception {
         Store s = connected();
         s.refresh(api, "pools/codex", 200L);
@@ -112,10 +220,121 @@ public class StoreTest {
         assertNull(s.detail("codex", 300L).accounts);
     }
 
+    @Test public void hiddenNamesUseOriginalProviderOrderEvenForFable() throws Exception {
+        Store s = connected();
+        Api claude = new Api((url, auth, body) -> new Api.Reply(200, """
+                {"id":"claude","accounts":[
+                {"label":"private-label","windows":[{"period":"7d"}]},
+                {"id":"private-id","label":"private-hint","email":" private@example.org ",
+                 "plan":"Pro","windows":[{"period":"fable/7d","usedPct":27}]},
+                {"label":"another@example.org","email":" ","windows":[]}]}
+                """));
+        s.refresh(claude, "pools/claude", 200L);
+        var accounts = s.detail("claude", 200L).accounts;
+        var display = new AccountDisplay();
+        assertEquals("隐藏邮箱", display.action());
+        assertEquals(R.drawable.ic_eye, display.icon());
+        assertEquals("private@example.org", display.name(accounts.get(1)));
+        display.toggle();
+        assertEquals("显示邮箱", display.action());
+        assertEquals(R.drawable.ic_eye_off, display.icon());
+        assertEquals("账号 1", display.name(accounts.get(0)));
+        assertEquals("账号 2", display.name(accounts.get(1)));
+        assertEquals("账号 3", display.name(accounts.get(2)));
+        Store next = s.copy();
+        next.refresh(api, "pools/codex", 300L);
+        next.refresh(claude, "pools/claude", 300L);
+        assertEquals("账号 1", display.name(next.detail("codex", 300L).accounts.get(0)));
+        var refreshed = next.detail("claude", 300L).accounts;
+        var fable = refreshed.stream().filter(a -> a.windows.stream()
+                .anyMatch(w -> "fable/7d".equals(w.period))).findFirst().orElseThrow();
+        assertEquals("账号 2", display.name(fable));
+        assertEquals("Pro", fable.plan);
+        assertEquals(27d, fable.windows.get(0).usedPct, 0d);
+        assertEquals("private@example.org", new AccountDisplay().name(fable));
+        display.toggle();
+        assertEquals("private-label", display.name(refreshed.get(0)));
+        assertEquals("private@example.org", display.name(fable));
+        assertEquals("another@example.org", display.name(refreshed.get(2)));
+        assertFalse(Quota.JSON.toJson(next).contains("private"));
+    }
+
+    @Test public void unusedRequiresARealZeroAndNoFailureOrEstimate() {
+        var a = Quota.JSON.fromJson("""
+                {"windows":[{"period":"5h","rawUsedPct":0,"usedPct":0,"resetAt":null}]}
+                """, Store.Account.class);
+        var w = a.windows.get(0);
+        assertEquals("尚未使用", w.notice(a)); // Legacy payload.
+        a.cached = true;
+        assertEquals("", w.notice(a));
+        assertTrue(a.notice(0).contains("缓存"));
+        a.cached = false;
+        a.failed = true;
+        assertEquals("", w.notice(a));
+        assertTrue(a.notice(0).contains("刷新失败"));
+        a.failed = false;
+        w.status = "estimated";
+        assertTrue(w.notice(a).contains("估算"));
+        w.status = "ok";
+        w.resetAt = "2026-12-12T12:00:00Z";
+        assertEquals("", w.notice(a));
+        w.usedPct = w.rawUsedPct = null;
+        assertTrue(w.notice(a).contains("用量"));
+        w.resetAt = null;
+        w.rawUsedPct = 12d;
+        w.usedPct = 15d;
+        assertEquals("未返回重置时间，暂时无法计算配速", w.notice(a));
+    }
+
+    @Test public void cachedFailureIsDatedOnlyWhenTheMeasurementIsKnown() {
+        var a = Quota.JSON.fromJson("""
+                {"failed":true,"cached":true,"observedAt":null,"windows":[{"period":"7d","usedPct":53}],
+                 "issues":[{"code":"refresh_failed","message":"刷新失败，显示上次读数","affects":["freshness"]}]}
+                """, Store.Account.class);
+        long now = Quota.time("2026-12-12T08:30:00Z");
+        assertEquals("刷新失败，沿用缓存读数，更新时间未知", a.notice(now));
+        a.observedAt = "2026-12-12T08:01:00Z";
+        assertEquals("刷新失败，沿用29 分钟前的读数", a.notice(now));
+        a.windows.clear();
+        assertFalse(a.notice(now).contains("沿用"));
+    }
+
+    @Test public void detailKeepsIssueScopesInMemoryOnly() throws Exception {
+        Store s = connected();
+        String json = """
+            {"id":"codex","status":"partial","issues":[{"code":"refresh_failed","message":"1 个账号刷新失败"}],
+             "accounts":[{"label":"A","failed":true,"cached":false,"issues":[{"code":"refresh_failed",
+              "message":"刷新失败，显示上次读数","affects":["freshness"]}],"windows":[
+              {"status":"partial","period":"5h","usedPct":20,"rawUsedPct":20,"resetAt":null,
+              "issues":[{"code":"missing_reset_time","message":"未返回重置时间，暂时无法计算配速",
+              "actionRequired":false,"affects":["pace","reset_forecast"],"window":"5h"}]}]}]}
+            """;
+        s.refresh(new Api((url, auth, data) -> new Api.Reply(200, json)), "pools/codex", 1);
+        String decoded = Quota.JSON.toJson(s.detail("codex", 1));
+        for (String value : new String[]{"1 个账号刷新失败", "刷新失败，显示上次读数", "missing_reset_time",
+                "reset_forecast", "\"failed\":true", "\"cached\":false", "\"status\":\"partial\""}) {
+            assertTrue(value, decoded.contains(value));
+            assertFalse(value, Quota.JSON.toJson(s.copy()).contains(value));
+        }
+    }
+
+    @Test public void missingResetNeverDrawsAPaceMarkerEvenWithAnOldExpectedValue() {
+        Store.Window w = Quota.JSON.fromJson("""
+                {"period":"5h","rawUsedPct":0,"usedPct":0,"resetAt":null,"capPct":80,
+                 "expectedUsedPct":50,"status":"unused","issues":[]}
+                """, Store.Window.class);
+        assertNull(w.rawExpected());
+        w.rawUsedPct = 12d;
+        w.usedPct = 15d;
+        assertNull(w.rawExpected());
+        w.resetAt = "2026-12-12T12:00:00Z";
+        assertEquals(40d, w.rawExpected(), 0d);
+    }
+
     @Test public void usesRawScaleForAccountPaceAndReportsUsableFable() {
         Store.Detail detail = Quota.JSON.fromJson("""
             {"id":"claude","usableFablePct":40,"accounts":[{"windows":[
-             {"period":"7d","capPct":80,"rawUsedPct":30,"expectedUsedPct":50},
+             {"period":"7d","capPct":80,"rawUsedPct":30,"expectedUsedPct":50,"resetAt":"2026-12-12T12:00:00Z"},
              {"period":"5h","capPct":80}]}]}
             """, Store.Detail.class);
         assertEquals(40d, detail.usableFablePct, 0d);
@@ -163,5 +382,41 @@ public class StoreTest {
                  "fable":{"usedPct":12,"expectedUsedPct":null},"accounts":[]}
                 """)), "pools/claude", 600L);
         assertEquals("2026-12-12T07:05:00Z", s.detail("claude", 600L).fable.observedAt);
+    }
+
+    @Test public void claudeReadsKeyUsableAndInlineEventsWithoutPollutingTheCalendar() throws Exception {
+        Store s = connected();
+        s.refresh(api, "forecast", 100L);
+        String payload = """
+            {"id":"claude","accounts":[{"accountKey":"opaque-A","label":"A","windows":[]}],
+             "usableFablePct":52.6,"fable":{"usedPct":0,"nextResetAt":"2026-12-12T09:00:00Z","recoveryPp":6,
+             "events":[{"at":"2026-12-12T12:00:00Z","recoveryPp":9,"afterUsedPct":81},
+                       {"at":"2026-12-12T09:00:00Z","recoveryPp":6,"afterUsedPct":null}]}}
+            """;
+        s.refresh(new Api((url, auth, data) -> new Api.Reply(200, payload)), "pools/claude", 150L);
+        var d = s.detail("claude", 150L);
+        assertEquals("opaque-A", d.accounts.get(0).accountKey);
+        assertEquals("实际可用 52.6%", d.usable());
+        assertEquals("0%", d.fable.amount(false));
+        assertEquals(2, d.fable.forecast().size());
+        assertEquals("-6%", Quota.recovery(d.fable.forecast().get(0).recoveryPp, false));
+        assertEquals("+9%", Quota.recovery(d.fable.forecast().get(1).recoveryPp, true));
+        String decoded = Quota.JSON.toJson(d.fable);
+        assertTrue(decoded.contains("2026-12-12T12:00:00Z"));
+        assertFalse(decoded.contains("afterUsedPct"));
+        assertEquals(2, s.forecast.events.size());
+        assertFalse(Quota.JSON.toJson(s).contains("2026-12-12T12:00:00Z"));
+        assertFalse(Quota.JSON.toJson(s).contains("opaque-A"));
+    }
+
+    @Test public void onlyAnAbsentFableSeriesFallsBackToNextReset() {
+        var d = Quota.JSON.fromJson("""
+            {"fable":{"nextResetAt":"2026-12-12T10:00:00Z","recoveryPp":11}}
+            """, Store.Detail.class);
+        assertEquals(1, d.fable.forecast().size());
+        assertEquals(d.fable.nextResetAt, d.fable.forecast().get(0).at);
+        assertEquals("-11%", Quota.recovery(d.fable.forecast().get(0).recoveryPp, false));
+        d.fable.events = java.util.Collections.emptyList();
+        assertTrue(d.fable.forecast().isEmpty());
     }
 }

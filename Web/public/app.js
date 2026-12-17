@@ -1,4 +1,4 @@
-import { dashboard } from './dashboard.js';
+import { dashboard, resetNavigation } from './dashboard.js';
 import { settings } from './settings.js';
 
 const $ = id => document.getElementById(id);
@@ -41,7 +41,8 @@ for (const b of all('[data-theme]')) b.onclick = () => {
 };
 
 function show(id) {
-  for (const name of ['pair', 'loading', 'board']) $(name).hidden = name !== id;
+  for (const name of ['pair', 'board']) $(name).hidden = name !== id;
+  $('loading').setAttribute('aria-hidden', id !== 'loading');
   $('tools').hidden = id !== 'board' || !$('options').hidden;
 }
 $('server').value = location.origin;
@@ -57,21 +58,41 @@ async function request(path, body, controller = new AbortController()) {
       options.body = JSON.stringify(body);
     }
     const res = await fetch('/web/' + path, options);
+    if (res.status === 403) {
+      // Only recognized error codes affect copy. Never display raw server errors.
+      const code = (await res.json().catch(() => null))?.error;
+      const message = code === 'same_origin_required' ? '服务器拒绝了网页请求，请核对站点地址和同源配置。' :
+        path === 'settings' && code === 'read_only' ? '此连接只读，可更改本机显示。' :
+        path === 'settings' ? '此连接没有管理权限，可更改本机显示。' :
+        path === 'data' ? '此连接没有查看额度的权限，请联系服务器管理员。' :
+        '没有执行此操作的权限，请联系服务器管理员。';
+      throw Object.assign(new Error(message), {status:403});
+    }
     if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), {status:res.status});
     return await res.json();
   } finally { clearTimeout(deadline); }
 }
-function reset(message = '') {
+function reset(message = '', screen = 'pair') {
   pending?.abort(); pending = null; clearTimeout(next);
   options.close();
   data = null; lastSync = null;
+  resetNavigation();
   $('panels').dataset.view = 'overview';
   $('home').onclick = $('calendar').onclick = $('more').onclick = $('back').onclick = null;
   for (const id of ['pools','accounts','forecast','recent','notice','exit-error','last-sync']) $(id).replaceChildren();
   for (const dlg of all('dialog[open]')) dlg.close();
   $('token').value = ''; $('pair-error').textContent = message;
   $('refresh').disabled = false;
-  show('pair');
+  if ($('connect').dataset.retry) {
+    delete $('connect').dataset.retry;
+    $('connect').querySelector('span').textContent = '连接服务器';
+  }
+  show(screen);
+}
+// Clear the previous account before revalidating a restored or replaced session.
+function reconnect() {
+  reset('', 'loading');
+  return sync();
 }
 async function sync(paired = false) {
   if (pending) return;
@@ -83,7 +104,7 @@ async function sync(paired = false) {
     const result = await request('data', null, controller);
     if (controller !== pending) return;
     if (result.summary?.schemaVersion !== 1 || !Array.isArray(result.summary.pools) || !Array.isArray(result.forecast?.events)) throw Error('Invalid snapshot');
-    if (data && data.deviceId !== result.deviceId) { reset(); return sync(); }
+    if (data && data.deviceId !== result.deviceId) return reconnect();
     data = result; lastSync = Date.now();
     $('notice').textContent = '';
     render(); show('board');
@@ -91,12 +112,15 @@ async function sync(paired = false) {
     if (controller !== pending) return;
     if (error.status === 401) {
       reset(paired ? '无法保持登录，请允许此网站使用 Cookie。' : data ? '此浏览器的授权已失效，请重新连接。' : '');
+    } else if (error.status === 403) {
+      reset(error.message);
     } else if (data) {
-      $('notice').textContent = '暂时无法同步，当前显示上次成功读取的额度。';
+      $('notice').replaceChildren('暂时无法同步，沿用上次成功读取的额度（',
+        $('last-sync').querySelector('time').cloneNode(true),'）。');
       $('last-sync').classList.add('off');
     } else {
       reset('暂时无法连接，恢复网络后请重新加载。');
-      $('connect').textContent = '重新连接'; $('connect').dataset.retry = 'yes';
+      $('connect').querySelector('span').textContent = '重新连接'; $('connect').dataset.retry = 'yes';
     }
   } finally {
     if (controller === pending) {
@@ -128,6 +152,7 @@ $('pair-form').onsubmit = async event => {
   const token = $('token').value.trim();
   if (!/^[!-~]{1,256}$/.test(token)) return fail('请粘贴完整的 Token，检查是否含有空格。');
   fail(''); $('connect').disabled = true;
+  $('connect').setAttribute('aria-busy', 'true');
   try {
     $('token').value = '';
     await request('pair', {token, device});
@@ -135,8 +160,12 @@ $('pair-form').onsubmit = async event => {
     channel?.postMessage('changed');
   } catch (error) {
     if (error.status === 409) await sync();
+    else if (error.status === 403) fail(error.message);
     else fail(error.status === 401 ? 'Token 无效，请检查大小写或联系服务器管理员。' : '连接未完成，请检查网络后重试。');
-  } finally { $('connect').disabled = false; }
+  } finally {
+    $('connect').disabled = false;
+    $('connect').removeAttribute('aria-busy');
+  }
 };
 function syncAfterSave() {
   // A previous snapshot can predate a completed edit. Only its replacement may render.
@@ -146,10 +175,17 @@ function syncAfterSave() {
 }
 const options = settings(request,reset,syncAfterSave,() => data);
 $('mobile-settings').onclick = $('settings').onclick = () => options.open();
-$('done').onclick = () => {
+const closeSettings = $('close-settings');
+closeSettings.onclick = () => {
   options.close();
   ($('settings').offsetWidth ? $('settings') : $('mobile-settings')).focus();
 };
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented ||
+      closeSettings.hidden || closeSettings.disabled || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  closeSettings.click();
+});
 $('counts').onchange = () => {
   remember('showCount', String($('counts').checked));
   render();
@@ -185,16 +221,17 @@ confirmLogout.onclick = async () => {
     reset(); channel?.postMessage('logout');
   } catch (error) {
     if (data?.deviceId !== deviceId) return;
-    if (error.status === 409) { reset(); await sync(); }
-    else $('exit-error').textContent = '未能确认退出，请检查网络后重试。';
+    if (error.status === 409) await reconnect();
+    else if (error.status === 401) reset('此浏览器的授权已失效，请重新连接。');
+    else $('exit-error').textContent = error.status === 403 ? error.message : '未能确认退出，请检查网络后重试。';
   } finally {
     confirmLogout.disabled = cancelLogout.disabled = false;
     if (logoutDialog.open) cancelLogout.focus();
   }
 };
 if (channel) channel.onmessage = event => {
-  reset();
-  if (event.data === 'changed') sync();
+  if (event.data === 'changed') reconnect();
+  else reset();
 };
 function render() {
   dashboard(data, mode, lastSync, $('counts').checked);
@@ -230,5 +267,5 @@ document.addEventListener('visibilitychange', () => {
   else if (data) sync();
 });
 window.addEventListener('online', () => { if (data) sync(); else if ($('connect').dataset.retry) location.reload(); });
-window.addEventListener('pageshow', e => { if (e.persisted) { reset(); sync(); } });
+window.addEventListener('pageshow', e => { if (e.persisted) reconnect(); });
 sync();

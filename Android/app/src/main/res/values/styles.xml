@@ -11,7 +11,6 @@
     <style name="AppTheme" parent="BaseTheme">
         <item name="android:navigationBarColor">#1C1D20</item>
     </style>
-    <string name="widget_description">周额度、匀速偏差和重置时间。可固定一家或随尺寸展示三家。</string>
     <style name="Cell">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>

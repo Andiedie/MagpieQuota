@@ -55,6 +55,13 @@ import AppKit
             window.contentView = view
             view.layoutSubtreeIfNeeded()
             func children(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(children) }
+            if name.hasPrefix("wallet"), let scroll = children(view).compactMap({ $0 as? NSScrollView }).first,
+                let doc = scroll.documentView,
+                let heading = doc.subviews.compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == "重置卡" })
+            {
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, heading.frame.minY - 245)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
             if pressed {
                 let b = children(view).compactMap { $0 as? RowButton }.first!
                 b.highlight(true)
@@ -81,11 +88,11 @@ import AppKit
         let key = prefs.order[0]
         let id = snap.group(prefs.order[0]).accounts[0].id
         let states: [(String, [Disclosure])] = [
-            ("example-unflattened", []), ("pressed", []), ("inline", [.detail(key, "7d")]),
-            ("nested", [.detail(key, "7d"), .account(key, "7d", id)]), ("wallet", [.wallet(key)]),
-            ("used", [.detail(key, "7d")]),
-            ("windows", [.detail(prefs.order[1], "7d")]),
-            ("windows-dark", [.detail(prefs.order[1], "7d")]),
+            ("example-unflattened", []), ("pressed", []), ("inline", [.provider(key)]),
+            ("nested", [.provider(key), .account(key, id)]), ("wallet", [.provider(key)]),
+            ("used", [.provider(key)]),
+            ("windows", [.provider(prefs.order[1])]),
+            ("windows-dark", [.provider(prefs.order[1])]),
         ]
         for (name, open) in states {
             app.appearance = NSAppearance(named: name.hasSuffix("-dark") ? .darkAqua : .aqua)
@@ -94,6 +101,10 @@ import AppKit
             if name == "used" { p.perspective = .used }
             panel.display(p, snap, expanded: open, working: nil, message: nil, now: now)
             try save(panel.view, name, pressed: name == "pressed")
+            if ["nested", "wallet", "windows-dark"].contains(name) {
+                panel.display(p, snap, expanded: open, working: nil, message: nil, emailsHidden: true, now: now)
+                try save(panel.view, name + "-hidden")
+            }
         }
         app.appearance = NSAppearance(named: .aqua)
         let editor = SettingsWindow(
@@ -106,7 +117,7 @@ import AppKit
             try save(surface, "settings-\(tab)")
         }
         var server = prefs
-        server.server = ServerLink(address: "https://quota.example.org", serviceId: "demo", scopes: ["manage"], pairingID: UUID())
+        server.server = ServerLink(address: "https://quota.example.org", serviceId: "demo", scopes: ["summary", "detail", "wallet", "manage"], pairingID: UUID())
         server.perspective = .used
         var remote = Snapshot(checked: ["local": now])
         for k in prefs.order {
@@ -122,22 +133,66 @@ import AppKit
             remote.groups[claude]?.accounts[i].windows["fable/7d"]?.cap = 100
             remote.groups[claude]?.accounts[i].windows["fable/7d"]?.reset = now + week * 0.46
         }
-        for (name, open) in [("server-overview", [Disclosure]()), ("server-detail", [.detail(claude, "7d")]),
+        for (name, open) in [("server-overview", [Disclosure]()), ("server-detail", [.provider(claude)]),
                              ("server-remaining", []), ("calendar", [.calendar]), ("calendar-remaining", [.calendar]),
                              ("calendar-hover", [.calendar]), ("calendar-hover-dark", [.calendar]),
-                             ("account-hover", [.detail(claude, "7d")])] {
+                             ("account-hover", [.provider(claude)])] {
             app.appearance = NSAppearance(named: name.hasSuffix("-dark") ? .darkAqua : .aqua)
             let panel = QuotaPanel { _ in }
             var p = server
             if name.hasSuffix("-remaining") { p.perspective = .remaining }
             panel.display(p, remote, expanded: open, working: nil, message: nil, now: now)
             try save(panel.view, name)
+            if ["server-overview", "server-detail"].contains(name) {
+                panel.display(p, remote, expanded: open, working: nil, message: nil, emailsHidden: true, now: now)
+                try save(panel.view, name + "-hidden")
+            }
+        }
+        for id in ["local|codex", claude] {
+            var long = remote
+            let group = remote.group(id)
+            var accounts: [Account] = []
+            for index in 0..<9 {
+                var copy = group.accounts[index % group.accounts.count]
+                copy.email = "quota-\(index + 1)@example.org"
+                accounts.append(copy)
+            }
+            long.groups[id]?.accounts = accounts
+            let panel = QuotaPanel { _ in }
+            let dark = id == claude
+            app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            panel.display(server, long, expanded: [.provider(id)], working: nil, message: nil,
+                          emailsHidden: dark, now: now)
+            let scroll = panel.view.subviews.compactMap { $0 as? NSScrollView }.first!
+            let account = scroll.documentView!.subviews.compactMap { $0 as? RowButton }.filter {
+                $0.toolTip?.contains("@") == true || $0.toolTip?.hasPrefix("账号 ") == true
+            }[3]
+            let header = scroll.documentView!.subviews.compactMap { $0 as? Surface }.first {
+                $0.subviews.contains { $0 is RowButton }
+            }!
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: account.frame.minY - header.frame.height - 6))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try save(panel.view, dark ? "pinned-claude" : "pinned-codex")
+        }
+        var mixed = remote
+        let codex = "local|codex"
+        mixed.groups[codex]?.accounts[0].credits = nil
+        mixed.groups[codex]?.accounts[0].expiries = [nil, now - 1]
+        mixed.groups[codex]?.accounts[1].quantity = nil
+        mixed.groups[codex]?.accounts[1].expiries = []
+        app.appearance = NSAppearance(named: .aqua)
+        for name in ["codex-mixed", "codex-empty"] {
+            let panel = QuotaPanel { _ in }
+            panel.display(server, mixed, expanded: [.provider(codex)], working: nil, message: nil, now: now)
+            try save(panel.view, name)
+            mixed.groups[codex]?.accounts[0].quantity = 0
+            mixed.groups[codex]?.accounts[1].credits = 0
         }
         var one = remote.group(claude).accounts[0]
         one.email = "international.subscriptions+customer.research.group.2026@example.org"
         remote.groups[claude]?.accounts = [one]
         let single = QuotaPanel { _ in }
-        single.display(server, remote, expanded: [.detail(claude, "7d")], working: nil, message: nil, now: now)
+        single.display(server, remote, expanded: [.provider(claude)], working: nil, message: nil, now: now)
         try save(single.view, "long-email")
         let shared = #"""
             {"revision":"demo","geminiEnabled":true,"refresh":{"staleMinutes":30},

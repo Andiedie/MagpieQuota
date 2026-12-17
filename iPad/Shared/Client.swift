@@ -15,6 +15,12 @@ struct Forecast: Decodable {
     }
     let events: [Event]
 
+    static func emptyText(usage: [Double?]) -> String {
+        guard !usage.isEmpty, !usage.contains(nil) else { return "用量数据不足，暂时无法预测" }
+        if usage.allSatisfy({ $0 == 0 }) { return "尚无消耗，暂无额度可恢复" }
+        return "暂无未来七天的重置时间"
+    }
+
     func upcoming(at now: Date, provider: Provider? = nil) -> [Event] {
         events.filter { $0.at > now && $0.at.timeIntervalSince(now) <= 7 * 86400 && (provider == nil || $0.id == provider) }
             .sorted { $0.at < $1.at }
@@ -46,7 +52,7 @@ struct Client {
     }
 
     static func validate(status: Int, pairing: Bool) throws {
-        if pairing && [400, 401, 403].contains(status) { throw ServiceError.rejectedToken }
+        if pairing && [400, 401].contains(status) { throw ServiceError.rejectedToken }
         switch status {
         case 200...299: return
         case 401: throw ServiceError.expired

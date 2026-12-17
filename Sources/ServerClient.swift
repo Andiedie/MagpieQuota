@@ -18,7 +18,7 @@ struct ServerKeys {
         load: { Keys.get($0, service: service) }, save: { Keys.set($0, $1, service: service) })
 }
 
-private struct AccessError: LocalizedError {
+struct AccessError: LocalizedError {
     let errorDescription: String?
     init(_ text: String) { errorDescription = text }
 }

@@ -11,8 +11,11 @@ import WidgetKit
     @Published private(set) var busy = false
     @Published var message: String?
     @Published var route: Route = .overview
+    @Published var showsEmail = true
     @Published var expanded: Set<String> = []
     private var loading: Set<Provider> = []
+    private var detailReceivedAt: [Provider: Date] = [:]
+    private var forecastReceivedAt: Date?
     private let store: SharedStore
     private let repo: Repository
 
@@ -25,23 +28,19 @@ import WidgetKit
     var pools: [Pool] { snapshot?.summary.pools ?? [] }
     var selection: Provider? {
         if case .pool(let id) = route { return id }
-        if route == .fable { return .claude }
-        if route == .wallet { return .codex }
         return route == .overview ? pools.first?.id : nil
     }
 
+    func currentDetail(_ id: Provider, at now: Date) -> Details? {
+        guard let last = snapshot?.receivedAt, now.timeIntervalSince(last) < 86400 else { return nil }
+        return details[id]
+    }
+
     @Published private(set) var savingSettings = false
-    private var previousRoute: Route = .overview
+    @Published var showsSettings = false
 
-    func openSettings() {
-        if route != .settings { previousRoute = route }
-        route = .settings
-    }
-
-    func closeSettings() {
-        route = previousRoute
-        previousRoute = .overview
-    }
+    func openSettings() { showsSettings = session != nil }
+    func closeSettings() { showsSettings = false }
 
     func settings(_ change: ServerSettings.Change? = nil) async throws -> ServerSettings {
         guard let session else { throw ServiceError.expired }
@@ -87,6 +86,8 @@ import WidgetKit
     private func clearDetails() {
         details.removeAll()
         detailErrors.removeAll()
+        detailReceivedAt.removeAll()
+        forecastReceivedAt = nil
         forecast = nil
         forecastError = nil
         expanded.removeAll()
@@ -95,7 +96,7 @@ import WidgetKit
     private func reset() {
         clearDetails()
         session = nil
-        previousRoute = .overview
+        closeSettings()
         snapshot = nil
         route = .overview
         message = nil
@@ -122,7 +123,11 @@ import WidgetKit
         } catch {
             guard self.session?.id == session.id else { return }
             restore()
-            message = explanation(error)
+            if (error as? ServiceError) == .forbidden {
+                message = "当前连接无权查看额度汇总。"
+            } else if let snapshot {
+                message = failure(error, for: "额度汇总", previous: snapshot.receivedAt)
+            } else { message = explanation(error) }
         }
     }
 
@@ -131,11 +136,17 @@ import WidgetKit
             let result = try await repo.forecast(session: session)
             guard self.session?.id == session.id else { return }
             forecast = result
+            forecastReceivedAt = .now
             forecastError = nil
         } catch {
             guard self.session?.id == session.id, !expired(error) else { return }
-            if (error as? ServiceError) == .forbidden { forecast = nil }
-            forecastError = explanation(error)
+            if (error as? ServiceError) == .forbidden {
+                forecast = nil
+                forecastReceivedAt = nil
+                forecastError = "当前连接无权查看重置预测。"
+            } else {
+                forecastError = failure(error, for: "重置预测", previous: forecastReceivedAt)
+            }
         }
     }
 
@@ -148,11 +159,18 @@ import WidgetKit
             let result = try await repo.detail(id, session: session)
             guard self.session?.id == session.id else { return }
             details[id] = result
+            detailReceivedAt[id] = .now
             detailErrors[id] = nil
         } catch {
             guard self.session?.id == session.id, !expired(error) else { return }
-            if (error as? ServiceError) == .forbidden { details[id] = nil }
-            detailErrors[id] = explanation(error)
+            if (error as? ServiceError) == .forbidden {
+                details[id] = nil
+                detailReceivedAt[id] = nil
+                detailErrors[id] = "当前连接无权查看账号明细。"
+            } else {
+                let previous = currentDetail(id, at: .now) == nil ? nil : detailReceivedAt[id]
+                detailErrors[id] = failure(error, for: "账号明细", previous: previous)
+            }
         }
     }
 
@@ -162,6 +180,16 @@ import WidgetKit
         message = ServiceError.expired.localizedDescription
         WidgetCenter.shared.reloadAllTimelines()
         return true
+    }
+
+    private func failure(_ error: Error, for subject: String, previous: Date?) -> String {
+        let reason = error is DecodingError || (error as? ServiceError) == .incompatible
+            ? "数据格式不兼容" : "刷新失败"
+        if let previous {
+            let age = Stamp.time(previous)
+            return "\(subject)\(reason)，沿用\(age == "刚刚" ? age : " " + age)同步的数据。"
+        }
+        return "\(subject)\(reason)，请稍后重试。"
     }
 
     private func explanation(_ error: Error) -> String {

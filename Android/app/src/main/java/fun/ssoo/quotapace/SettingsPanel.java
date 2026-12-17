@@ -22,16 +22,17 @@ import java.util.function.Supplier;
 
 /** The editor and its response live only while the settings screen is open. */
 final class SettingsPanel {
-    private static final String[] TABS = {"来源", "自动刷新", "本机显示"};
-    private static final int SOURCES = 0, REFRESH = 1, DEVICE = 2;
+    private static final String[] TABS = {"本机显示", "自动刷新", "来源"};
+    private static final int DEVICE = 0, REFRESH = 1, SOURCES = 2;
     private final MainActivity a;
     final Api.Session owner;
-    AlertDialog removal;
+    AlertDialog removal, discard;
+    private java.util.function.BooleanSupplier changed = () -> false;
     int section;
     private Settings data;
     private Settings.Source original;
     private boolean editing, pending;
-    private TextView scope, status;
+    private TextView status;
     private LinearLayout tabs;
     private String message = "";
     private boolean error;
@@ -43,14 +44,29 @@ final class SettingsPanel {
     }
 
     void start() {
-        scope = a.text(a.actions, "", 13, a.MUTED);
-        a.gap(a.actions, 8);
-        a.button(a.actions, "完成", a::closeSettings);
         tabs = a.box(a.root, false);
-        a.pad(tabs, a.narrow() ? 15 : 22, 13);
+        a.pad(tabs, a.narrow() ? 18 : 24, 10);
         a.content();
         draw();
         if (section != DEVICE) request(null);
+    }
+
+    void leave(Runnable action) {
+        if ((pending && data != null) || discard != null) return;
+        if (!changed.getAsBoolean()) {
+            a.hideKeyboard();
+            action.run();
+            return;
+        }
+        discard = new AlertDialog.Builder(a).setTitle("放弃未保存的修改？")
+                .setNegativeButton("继续编辑", null)
+                .setPositiveButton("放弃修改", (dialog, which) -> {
+                    if (a.panel != this) return;
+                    a.hideKeyboard();
+                    changed = () -> false;
+                    action.run();
+                }).setOnDismissListener(dialog -> discard = null).show();
+        discard.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(a.RED);
     }
 
     private void page(int index) {
@@ -60,39 +76,38 @@ final class SettingsPanel {
         original = null;
         if (data != null) message = "";
         draw();
+        a.reveal(a.scroll, 0);
         if (index != DEVICE && data == null && !pending && message.isEmpty()) request(null);
     }
 
     private void draw() {
-        scope.setText(section == DEVICE ? "此设备" : "服务器");
+        changed = () -> false;
         tabs.removeAllViews();
-        a.segments(tabs, TABS, section, this::page);
+        a.segments(tabs, TABS, section, index -> leave(() -> page(index)));
         a.body.removeAllViews();
         a.scroll.scrollTo(0, 0);
         status = a.text(a.body, "", 14, a.MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
         if (section == DEVICE) { device(); return; }
-        showStatus(pending ? "正在读取共享设置…" : message, !pending && error);
+        showStatus(pending ? "" : message, !pending && error);
         if (data == null) {
-            if (!pending && !message.isEmpty()) a.button(a.body, "重新加载", () -> request(null));
+            if (pending) a.placeholder(a.body, 2, "正在加载服务器设置");
+            else if (!message.isEmpty()) a.button(a.body, "重新加载", () -> request(null));
             return;
         }
         if (section == SOURCES) {
             if (editing) sourceForm(); else sources();
         } else refresh();
         if (!editing) {
-            a.note(a.body, "共享设置");
-            LinearLayout group = a.card();
-            pair(group, "保存到", owner.base);
-            a.rule(group);
-            pair(group, "生效范围", "所有连接的设备");
+            a.gap(a.body, 8);
+            a.note(a.body, "更改将同步到连接此服务器的所有设备。");
         }
     }
 
     private void showStatus(String text, boolean bad) {
         status.setText(text);
-        status.setTextColor(bad ? a.RED : a.GREEN);
+        status.setTextColor(bad ? a.RED : pending ? a.MUTED : a.GREEN);
         status.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
     private void alert(String text) {
@@ -117,9 +132,13 @@ final class SettingsPanel {
         pending = true;
         boolean test = command != null && "test".equals(command.get("action").getAsString());
         List<View> disabled = new ArrayList<>();
-        disable(a.body, disabled);
-        if (command != null) disable(tabs, disabled);
-        showStatus(command == null ? "正在读取共享设置…" : test ? "正在检测连接…" : "正在保存…", false);
+        if (command == null) draw();
+        else {
+            a.hideKeyboard();
+            disable(a.body, disabled);
+            disable(tabs, disabled);
+            showStatus(test ? "正在检测连接…" : "正在保存…", false);
+        }
         Sync.settings(a, owner, command, result -> {
             if (a.panel != this || a.isDestroyed() || a.isFinishing()) return;
             pending = false;
@@ -144,7 +163,7 @@ final class SettingsPanel {
 
     boolean cancelEdit() {
         if (!editing) return false;
-        if (!pending) page(SOURCES);
+        if (!pending) leave(() -> page(SOURCES));
         return true;
     }
     private LinearLayout title(String label) {
@@ -191,16 +210,17 @@ final class SettingsPanel {
         a.stretch(field);
         return field;
     }
-    private void saveBar(Runnable cancel, Runnable save) {
+    private Button saveBar(Runnable cancel, Runnable save) {
         LinearLayout bar = a.box(a.body, true);
         a.pad(bar, 0, 12);
-        a.stretch(a.text(bar, "所有设备", 14, a.MUTED));
+        bar.addView(new View(a), new LinearLayout.LayoutParams(0, 1, 1));
         a.button(bar, "取消", cancel);
         a.gap(bar, 10);
         Button apply = a.button(bar, "保存", save);
         a.primary(apply);
         apply.setLayoutParams(new LinearLayout.LayoutParams(Screen.WRAP, Screen.WRAP));
-        a.pad(apply, 15, 5);
+        a.pad(apply, 22, 6);
+        return apply;
     }
     private void confirm(String prompt, String action, Runnable run) {
         new AlertDialog.Builder(a).setTitle(prompt).setNegativeButton("取消", null)
@@ -211,10 +231,10 @@ final class SettingsPanel {
         LinearLayout chip = a.box(parent, true);
         chip.setLayoutParams(new LinearLayout.LayoutParams(Screen.WRAP, Screen.WRAP));
         chip.setBackground(a.round(a.CARD, 8));
-        a.pad(chip, 8, 5);
+        a.pad(chip, 6, 5);
         a.logo(chip, id, 16);
         a.text(chip, Quota.label(id), 14, a.TEXT);
-        if (enabled) a.text(chip, " ✓", 13, a.BLUE);
+        if (!enabled) chip.setAlpha(.65f);
         a.gap(parent, 6);
     }
     private void edit(Settings.Source source) {
@@ -222,6 +242,7 @@ final class SettingsPanel {
         editing = true;
         message = "";
         draw();
+        a.reveal(a.scroll, 18);
     }
     private void sources() {
         LinearLayout header = title("Magpie 来源");
@@ -237,13 +258,14 @@ final class SettingsPanel {
             Switch active = toggle(top, s.name, s.enabled);
             active.setOnCheckedChangeListener((v, checked) -> submit(() -> data.source(s, s.name, s.url, s.prefix,
                     checked, s.providers, "", false, false)));
-            LinearLayout line = a.box(group, true);
-            for (String id : s.providers) chip(line, id, s.enabled);
-            a.stretch(a.text(line, "", 12, a.MUTED));
+            LinearLayout line = a.box(group, !a.narrow());
+            LinearLayout logos = a.box(line, true);
+            if (!a.narrow()) a.stretch(logos);
+            for (String id : s.providers) chip(logos, id, s.enabled);
             a.button(line, "检测", () -> submit(() -> data.source(s, s.name, s.url, s.prefix, s.enabled,
                     s.providers, "", false, true))).setTextSize(13);
         }
-        a.note(a.body, "独立采集");
+        a.heading("独立采集");
         LinearLayout group = a.card();
         LinearLayout top = a.box(group, true);
         a.stretch(a.strong(top, "Gemini CLI", 16, a.TEXT));
@@ -273,16 +295,18 @@ final class SettingsPanel {
         EditText prefix = field(form, "转发前缀", add ? "" : s.prefix, "可选", 0);
         Switch active = toggle(row(form, "启用来源"), "启用来源", add || s.enabled);
         a.note(a.body, "供应商");
-        LinearLayout options = a.box(a.body, true);
+        LinearLayout options = a.box(a.body, !a.narrow());
         Map<String, CheckBox> choices = new LinkedHashMap<>();
         for (String id : new String[]{"claude", "codex"}) {
-            a.logo(options, id, 17);
+            LinearLayout option = a.box(options, true);
+            if (!a.narrow()) a.stretch(option);
+            a.logo(option, id, 17);
             CheckBox check = new CheckBox(a);
             check.setChecked(add || s.providers.contains(id));
             check.setText(Quota.label(id));
             check.setTextColor(a.TEXT);
             check.setMinHeight(a.dp(48));
-            options.addView(check);
+            option.addView(check);
             a.stretch(check);
             choices.put(id, check);
         }
@@ -292,6 +316,11 @@ final class SettingsPanel {
             return data.source(s, value(name), value(url), value(prefix), active.isChecked(), providers,
                     value(key), clear != null && clear.isChecked(), test);
         };
+        changed = () -> !value(name).equals(add ? "" : s.name) || !value(url).equals(add ? "" : s.url)
+                || !value(prefix).equals(add ? "" : s.prefix) || key.length() > 0
+                || (clear != null && clear.isChecked()) || active.isChecked() != (add || s.enabled)
+                || choices.entrySet().stream().anyMatch(entry -> entry.getValue().isChecked()
+                        != (add || s.providers.contains(entry.getKey())));
         a.button(a.body, "测试连接", () -> submit(() -> draft.apply(true)));
         saveBar(this::cancelEdit, () -> submit(() -> draft.apply(false)));
     }
@@ -309,14 +338,45 @@ final class SettingsPanel {
         age.setContentDescription("账号状态超过多少分钟时刷新");
         age.setText(String.format(java.util.Locale.ROOT, "%d", data.refresh.staleMinutes));
         age.setGravity(Gravity.CENTER);
-        age.setEms(4);
+        age.setEms(3);
+        age.setMinWidth(a.dp(64));
         age.setLayoutParams(new LinearLayout.LayoutParams(Screen.WRAP, Screen.WRAP));
         a.gap(threshold, 8);
         a.stretch(a.text(threshold, "分钟时刷新", 14, a.TEXT));
-        saveBar(() -> page(REFRESH), () -> submit(() -> data.refresh(Integer.parseInt(value(age)))));
+        int initial = data.refresh.staleMinutes;
+        changed = () -> !value(age).equals(Integer.toString(initial));
+        Button save = saveBar(() -> leave(() -> page(REFRESH)), () -> {
+            if (!changed.getAsBoolean()) return;
+            int minutes;
+            try { minutes = Integer.parseInt(value(age)); }
+            catch (NumberFormatException ignored) { minutes = 0; }
+            if (minutes < 1 || minutes > 1440) {
+                age.requestFocus();
+                age.setError("请输入 1 到 1440 之间的整数");
+                return;
+            }
+            int valid = minutes;
+            submit(() -> data.refresh(valid));
+        });
+        save.setEnabled(false);
+        age.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable value) {
+                save.setEnabled(changed.getAsBoolean());
+                save.setAlpha(save.isEnabled() ? 1f : .55f);
+            }
+        });
+        save.setAlpha(.55f);
+        age.setOnEditorActionListener((v, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            if (save.isEnabled()) save.performClick();
+            else a.hideKeyboard();
+            return true;
+        });
         Quota.Summary summary = Sync.state.summary;
         if (summary != null && !summary.pools.isEmpty()) {
-            a.note(a.body, "上次读数");
+            a.heading("上次读数");
             LinearLayout reads = a.card();
             for (Quota.Pool p : summary.pools) {
                 LinearLayout line = a.box(reads, true);
@@ -337,23 +397,27 @@ final class SettingsPanel {
                     if (left == Prefs.left(a)) return;
                     Prefs.prefs(a).edit().putBoolean("left", left).apply();
                     QuotaWidget.updateAll(a);
+                    int offset = a.scroll.getScrollY();
                     draw();
+                    a.scroll.scrollTo(0, offset);
                 });
         if (!a.narrow()) choices.setLayoutParams(new LinearLayout.LayoutParams(a.dp(136), Screen.WRAP));
         a.rule(group);
         Switch counts = toggle(row(group, "显示账号数"), "显示账号数", Prefs.counts(a));
         counts.setOnCheckedChangeListener((v, checked) -> Prefs.prefs(a).edit().putBoolean("counts", checked).apply());
-        a.note(group, "外观");
+        a.rule(group);
+        a.text(group, "外观", 14, a.TEXT);
         a.segments(group, new String[]{"跟随系统", "浅色", "深色"}, Prefs.theme(a), index -> {
             if (index == Prefs.theme(a)) return;
             Prefs.prefs(a).edit().putInt("theme", index).apply();
             a.recreate();
         });
-        a.gap(group, 8);
+        a.gap(group, 6);
         a.pin();
-        a.heading("服务器");
+        a.heading("服务器连接");
         LinearLayout service = a.card();
         pair(service, "地址", owner.base);
+        a.rule(service);
         pair(service, "最近同步", Quota.when(Sync.state.received));
         a.rule(service);
         Button remove = a.button(service, "删除服务器", this::confirmRemoval);

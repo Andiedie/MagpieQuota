@@ -86,16 +86,30 @@ struct SettingsView: View {
     @State private var visibility: NavigationSplitViewVisibility = .all
     @Environment(\.horizontalSizeClass) private var size
 
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                BrandTitle()
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").symbolRenderingMode(.hierarchical)
+                        .font(.title2).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.tint(.secondary).accessibilityLabel("关闭设置").keyboardShortcut(.cancelAction)
+                    .disabled(model.savingSettings)
+            }.padding(.leading, 20).padding(.trailing, 10).frame(minHeight: 64)
+            Divider()
+            navigation
+        }
+    }
+
+    private var navigation: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("设置").font(.title2.bold()).padding(.leading, 12)
+                    Text("设置").font(.title3.bold()).padding(.leading, 12).padding(.bottom, 12)
                     ForEach(SettingsPage.allCases) { item in
-                        if item == .sources || item == .device {
-                            Text(item == .sources ? "服务器" : "此设备").font(.subheadline.bold()).foregroundStyle(.secondary)
-                                .padding(.leading, 12).padding(.top, 30).padding(.bottom, 6)
-                        }
                         Button {
                             page = item
                             column = .detail
@@ -105,8 +119,8 @@ struct SettingsView: View {
                         }.buttonStyle(.plain).foregroundStyle(page == item ? Color.blue : .primary)
                             .background(page == item ? Color.blue.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 10))
                     }
-                }.padding(24)
-            }.background(Color(.systemGroupedBackground)).navigationSplitViewColumnWidth(min: 240, ideal: 350, max: 400)
+                }.padding(.horizontal, 12).padding(.vertical, 20)
+            }.background(Color(.systemGroupedBackground)).navigationSplitViewColumnWidth(min: 192, ideal: 220, max: 280)
                 .toolbar(.hidden, for: .navigationBar)
         } detail: {
             VStack(spacing: 0) {
@@ -131,7 +145,7 @@ struct SettingsView: View {
                                 case .refresh: RefreshSettings(settings: settings)
                                 case .device: EmptyView()
                                 }
-                            }.id(settings.revision).frame(maxWidth: 710, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+                            }.id(settings.revision).frame(maxWidth: 710, alignment: .leading).padding(18).frame(maxWidth: .infinity)
                         }.disabled(editor.busy).scrollDismissesKeyboard(.interactively)
                     } else if !editor.busy {
                         Button("重新载入") { Task { await editor.load(model) } }.padding()
@@ -151,7 +165,7 @@ struct SettingsView: View {
 
 private extension View {
     func settingsCard() -> some View {
-        padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color(.separator), lineWidth: 0.6))
     }
 }
@@ -161,7 +175,7 @@ private struct SaveRow: View {
     var save: () -> Void
     var body: some View {
         HStack {
-            Text("所有连接的设备").font(.footnote).foregroundStyle(.secondary)
+            Text("同步到所有设备").font(.footnote).foregroundStyle(.secondary)
             Spacer()
             Button("取消", action: cancel).buttonStyle(.bordered)
             Button("保存", action: save).buttonStyle(.borderedProminent)
@@ -211,13 +225,12 @@ private struct SourceSettings: View {
                         }.font(.subheadline)
                     }.settingsCard()
                 }
-                Text("独立采集").font(.subheadline.bold()).foregroundStyle(.secondary)
                 Toggle(isOn: Binding(get: { settings.geminiEnabled }, set: { enabled in
                     Task { await editor.apply(.gemini(enabled), model: model) }
                 })) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Gemini CLI").font(.headline)
-                        Text("服务器本机").font(.subheadline).foregroundStyle(.secondary)
+                        Text("由服务器独立采集").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }.settingsCard()
             }
@@ -344,7 +357,7 @@ struct DeviceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("本机显示").font(.title2.bold())
+            Text("本机显示").font(.title3.bold())
             VStack(spacing: 16) {
                 LabeledContent("额度视角") {
                     Picker("额度视角", selection: $mode) {
@@ -361,10 +374,13 @@ struct DeviceSettings: View {
                 }
             }.settingsCard()
             if let session = model.session {
-                Text("服务器").font(.headline)
+                Text("服务器连接").font(.headline)
                 VStack(alignment: .leading, spacing: 12) {
                     Text(verbatim: session.base.absoluteString).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if let last = model.snapshot {
+                        Text("上次同步 · \(Stamp.time(last.receivedAt))").font(.subheadline).foregroundStyle(.secondary)
+                    }
                     Divider()
                     Button("删除服务器", role: .destructive) { confirm = true }
                         .frame(minHeight: 44)
@@ -376,6 +392,6 @@ struct DeviceSettings: View {
                         }
                 }.settingsCard()
             }
-        }.frame(maxWidth: 710, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+        }.frame(maxWidth: 710, alignment: .leading).padding(18).frame(maxWidth: .infinity)
     }
 }

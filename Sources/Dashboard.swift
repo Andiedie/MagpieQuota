@@ -3,6 +3,7 @@ import AppKit
 @MainActor final class Dashboard: NSObject, NSPopoverDelegate, NSViewToolTipOwner, NSWindowDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private(set) var prefs: Preferences, data: Snapshot, expanded = [Disclosure]()
+    private(set) var emailsHidden = false
     private(set) var paintCount = 0, nextSync: Date?, popup: NSPopover?, working: Scope?
     private var editor: SettingsWindow?, keyMonitor: Any?, signature = ""
     private var pendingOpen: DispatchWorkItem?
@@ -309,7 +310,7 @@ import AppKit
         renderedAt = Date()
         panel.display(
             prefs, data, expanded: expanded, working: working, message: saveFailed ? "本机存储失败，请检查权限" : notice,
-            now: renderedAt)
+            emailsHidden: emailsHidden, now: renderedAt)
         if popup.contentSize != panel.preferredContentSize { popup.contentSize = panel.preferredContentSize }
         if popup.isShown { keepPanelVisible() }
     }
@@ -392,6 +393,9 @@ import AppKit
             }
             refreshPanel()
             schedule()
+        case .toggleEmails:
+            emailsHidden.toggle()
+            refreshPanel()
         case .refresh(let scope): request(scope)
         case .settings: settings()
         case .quit: quit()

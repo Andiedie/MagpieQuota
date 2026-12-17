@@ -5,6 +5,8 @@ import UIKit
 
 private actor TestService {
     static let input = ["Demo", "aB3!"].joined(separator: "-")
+    private var codex: String?
+    func setCodex(_ detail: String) { codex = detail }
     private var detailStatus = 200
     private(set) var requests = 0
     func setDetailStatus(_ status: Int) { detailStatus = status }
@@ -26,6 +28,7 @@ private actor TestService {
             body = #"{"schemaVersion":1,"revision":"a","generatedAt":"2026-01-01T10:00:00Z","pools":[{"id":"codex","label":"Codex","period":"7d","usedPct":28,"expectedUsedPct":92,"paceUsedPp":-64,"observedAt":"2026-01-01T09:55:00Z","nextResetAt":"2026-01-02T17:00:00Z","recoveryPp":12,"status":"ok"}]}"#
         case "/v1/pools/codex":
             if detailStatus != 200 { return (Data(), detailStatus) }
+            if let codex { return (Data(codex.utf8), 200) }
             body = #"{"id":"codex","label":"Codex","accounts":[{"label":"账号 0001","email":"long.account.name.for.testing.wrapping.in.split.screen@example.org","plan":"team-premium-enterprise-extended","windows":[{"period":"7d","usedPct":28,"rawUsedPct":28,"capPct":100,"weight":2,"expectedUsedPct":92,"resetAt":"2026-01-02T17:00:00Z","estimated":false}]}],"wallet":{"credits":0,"expiries":[null]}}"#
         case "/v1/forecast":
             body = #"{"events":[{"id":"codex","at":"2026-01-02T17:00:00Z","recoveryPp":12,"afterUsedPct":16}]}"#
@@ -89,7 +92,8 @@ private actor TestService {
         let model = Dashboard(store: store, repo: Repository(store: store, client: client))
         model.route = .pool(.claude)
         model.openSettings()
-        XCTAssertEqual(model.route, .settings)
+        XCTAssertTrue(model.showsSettings)
+        XCTAssertEqual(model.route, .pool(.claude))
         let editor = SettingsController()
         await editor.load(model)
         let config = try XCTUnwrap(editor.value)
@@ -113,11 +117,15 @@ private actor TestService {
         XCTAssertEqual(editor.notice, ServiceError.readOnly.localizedDescription)
         XCTAssertEqual(denied.session?.id, session.id)
         model.closeSettings()
+        XCTAssertFalse(model.showsSettings)
         XCTAssertEqual(model.route, .pool(.claude))
         for width: CGFloat in [320, 1180] {
             let controller = UIHostingController(rootView: SettingsView(model: model, mode: .constant(.left)))
-            controller.view.frame = CGRect(x: 0, y: 0, width: width, height: 820)
+            let window = mount(controller, width: width, height: 820)
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(120))
             controller.view.layoutIfNeeded()
+            try capture(controller.view, name: "settings-panel-\(Int(width))")
             XCTAssertGreaterThan(controller.sizeThatFits(in: controller.view.bounds.size).height, 0)
         }
     }
@@ -189,11 +197,13 @@ private actor TestService {
         }
     }
 
-    func testOverviewLoadsAllProvidersForSidebar() async throws {
+    private func sampleDashboard(repeatAccounts: Int = 2, liveClock: Bool = false) async throws -> Dashboard {
         let store = try temporaryStore()
         let session = Session(id: UUID(), base: try Endpoint.base("https://example.invalid"), serviceId: "test",
                               token: "fixture", scopes: ["summary", "detail", "wallet"])
         try store.replace(with: session)
+        let baseTime = try Date("2026-01-01T10:00:00Z", strategy: .iso8601)
+        let shift = liveClock ? Date().timeIntervalSince(baseTime) : 0
         let client = Client { request in
             let body: String
             switch request.url?.path {
@@ -205,23 +215,211 @@ private actor TestService {
                   {"id":"gemini","label":"Gemini","period":"7d","status":"missing"}]}
                 """#
             case "/v1/pools/claude":
-                body = #"{"id":"claude","label":"Claude","accounts":[],"fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22},"usableFablePct":22}"#
+                let accounts = (1...repeatAccounts).map { index in
+                    #"""
+                    {"label":"Example","accountKey":"example-\#(index)","email":"quota+\#(index)@example.org","plan":"team-premium",
+                     "observedAt":"2026-01-01T09:55:00Z","windows":[
+                      {"period":"5h","weight":5,"usedPct":0,"rawUsedPct":0,"capPct":100,"expectedUsedPct":6,"resetAt":"2026-01-01T14:42:00Z","estimated":false},
+                      {"period":"7d","weight":6.25,"usedPct":56,"rawUsedPct":42,"capPct":75,"expectedUsedPct":42,"resetAt":"2026-01-01T17:00:00Z","estimated":false},
+                      {"period":"fable/7d","weight":3.125,"usedPct":36,"rawUsedPct":36,"capPct":100,"expectedUsedPct":58,"resetAt":"2026-01-02T04:00:00Z","estimated":false}]}
+                    """#
+                }.joined(separator: ",")
+                body = #"""
+                {"id":"claude","label":"Claude","accounts":[\#(accounts)],
+                 "fable":{"usedPct":36,"expectedUsedPct":58,"paceUsedPp":-22,"nextResetAt":"2026-01-02T04:00:00Z","recoveryPp":14,
+                    "events":[{"at":"2026-01-05T10:00:00Z","recoveryPp":22},{"at":"2026-01-02T04:00:00Z","recoveryPp":14}]},
+                 "usableFablePct":22}
+                """#
             case "/v1/pools/codex":
-                body = #"{"id":"codex","label":"Codex","accounts":[],"wallet":{"credits":42,"expiries":[null]}}"#
+                body = WalletFixture.detail()
             case "/v1/pools/gemini": body = #"{"id":"gemini","label":"Gemini","accounts":[]}"#
             case "/v1/forecast":
                 body = #"{"events":[{"id":"claude","at":"2026-01-01T17:00:00Z","recoveryPp":17},{"id":"codex","at":"2026-01-02T12:00:00Z"}]}"#
             default: throw ServiceError.unavailable
             }
-            return (Data(body.utf8), 200)
+            var wire = body
+            if liveClock {
+                let matches = body.matches(of: try Regex(#"2026-01-0\dT\d\d:\d\d:\d\dZ"#))
+                for timestamp in Set(matches.map({ String(body[$0.range]) })) {
+                    let value = try Date(timestamp, strategy: .iso8601).addingTimeInterval(shift)
+                    wire = wire.replacingOccurrences(of: timestamp, with: value.ISO8601Format())
+                }
+            }
+            return (Data(wire.utf8), 200)
         }
         let model = Dashboard(store: store, repo: Repository(store: store, client: client))
         await model.sync()
+        return model
+    }
+
+    func testScopedWindowNoticesAndWidgetAges() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let fixture = #"""
+        {"id":"codex","label":"Codex","reason":null,"issues":[],"accounts":[
+         {"label":"Example","plan":"Pro","email":"example@example.org","failed":false,"cached":false,"issues":[],"windows":[
+          {"period":"5h","weight":1,"usedPct":0,"rawUsedPct":0,"capPct":100,"resetAt":null,"estimated":false,"status":"unused","issues":[]},
+          {"period":"7d","weight":1,"usedPct":28,"rawUsedPct":28,"capPct":100,"expectedUsedPct":92,"resetAt":"2026-01-02T17:00:00Z","estimated":false}]},
+         {"label":"Example B","plan":"Pro","windows":[
+          {"period":"5h","weight":1,"usedPct":15,"rawUsedPct":15,"capPct":100,"resetAt":null,"estimated":false,"status":"partial"},
+          {"period":"7d","weight":1,"usedPct":28,"rawUsedPct":28,"capPct":100,"expectedUsedPct":92,"resetAt":"2026-01-02T17:00:00Z","estimated":false}]}]}
+        """#
+        await service.setCodex(fixture)
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { try await service.reply($0) }))
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        model.showsEmail = false
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        let data = try XCTUnwrap(model.currentDetail(.codex, at: now))
+        XCTAssertEqual(data.issues?.count, 0)
+        XCTAssertNil(pool.notice(at: now))
+        XCTAssertEqual(data.accounts[0].windows[0].notice(in: data.accounts[0]), "尚未使用")
+        XCTAssertEqual(data.accounts[1].windows[0].notice(in: data.accounts[1]), "未返回重置时间，暂时无法计算配速")
+        for account in data.accounts { XCTAssertEqual(account.windows[1].pace, -64) }
+        let failed = try Wire.decode(Pool.self, Data(#"{"id":"codex","label":"Codex","period":"7d","status":"stale","usedPct":28,"observedAt":"2026-01-01T09:55:00Z","issues":[{"code":"refresh_failed","message":"刷新失败，显示上次读数","affects":["freshness"],"actionRequired":false}]}"#.utf8))
+        for mode in Mode.allCases {
+            let scheme: ColorScheme = mode == .used ? .light : .dark
+            for width: CGFloat in [320, 625, 834] {
+                let view = DetailContent(model: model, pool: pool, mode: mode, wide: width >= 625, now: now)
+                    .dynamicTypeSize(width == 320 ? .xxLarge : .large).fixedSize(horizontal: false, vertical: true)
+                let image = try render(view, width: width, name: "scoped-\(mode)-\(Int(width))", scheme: scheme)
+                XCTAssertGreaterThan(image.size.height, 400)
+            }
+            for layout in [PoolLayout.small, .medium, .large] {
+                let row = PoolRow(pool: failed, mode: mode, now: now, layout: layout)
+                let image = try render(row, width: layout == .small ? 138 : 310,
+                                       name: "failed-\(layout)-\(mode)", scheme: scheme)
+                XCTAssertLessThanOrEqual(image.size.height, layout == .medium ? 42 : 140)
+                if layout == .medium { XCTAssertGreaterThan(image.size.height, 22) }
+            }
+        }
+    }
+
+    func testBothClaudeForecastsAndWindowRates() async throws {
+        let model = try await sampleDashboard()
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        let detail = try XCTUnwrap(model.details[.claude])
+        let windows = try XCTUnwrap(detail.accounts.first?.windows)
+        XCTAssertEqual(windows.map(\.title), ["5h", "7d", "Fable 7d"])
+        XCTAssertEqual(windows.map(\.weight), [5, 6.25, 3.125])
+        XCTAssertEqual(windows.first?.usedPct, 0)
+        XCTAssertEqual(Set(windows.compactMap(\.resetAt)).count, 3)
+        XCTAssertEqual(model.forecast?.upcoming(at: now, provider: .claude).map(\.recoveryPp), [17])
+        XCTAssertEqual(detail.fable?.forecast.upcoming(at: now).map(\.recoveryPp), [14, 22])
+        XCTAssertEqual(detail.usableFablePct, 22)
+        for width: CGFloat in [320, 580, 625, 834] {
+            for mode in Mode.allCases {
+                model.showsEmail = mode == .used
+                let view = DetailContent(model: model, pool: pool, mode: mode, wide: width >= 625, now: now)
+                    .fixedSize(horizontal: false, vertical: true)
+                let image = try render(view, width: width, name: "claude-\(mode)-\(Int(width))",
+                                       scheme: mode == .used ? .light : .dark)
+                XCTAssertGreaterThan(image.size.height, 440)
+            }
+        }
+    }
+
+    func testPinnedDetailInPortraitLandscapeAndSplit() async throws {
+        let model = try await sampleDashboard(repeatAccounts: 12, liveClock: true)
+        let pool = try XCTUnwrap(model.pools.first)
+        model.route = .pool(.claude)
+        model.showsEmail = false
+        func scrollers(_ view: UIView) -> [UIScrollView] {
+            let here = (view as? UIScrollView).map { [$0] } ?? []
+            return here + view.subviews.flatMap(scrollers)
+        }
+        for size in [CGSize(width: 834, height: 1194), CGSize(width: 1194, height: 834), CGSize(width: 320, height: 680)] {
+            let compact = size.width < 600
+            let mode: Mode = compact ? .left : .used
+            let view = VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    BrandTitle().layoutPriority(1)
+                    Spacer(minLength: 0)
+                    DashboardActions(model: model, now: .now)
+                }.padding(.horizontal, 20).frame(minHeight: 64)
+                Divider()
+                DetailView(model: model, pool: pool, mode: mode, back: compact ? { model.route = .overview } : nil)
+            }.environment(\.horizontalSizeClass, compact ? .compact : .regular)
+            let host = UIHostingController(rootView: view)
+            host.overrideUserInterfaceStyle = compact ? .dark : .light
+            let window = mount(host, width: size.width, height: size.height)
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(120))
+            host.view.layoutIfNeeded()
+            let scroll = try XCTUnwrap(scrollers(host.view).max { $0.contentSize.height < $1.contentSize.height })
+            let position = scroll.convert(scroll.bounds, to: host.view)
+            XCTAssertGreaterThanOrEqual(position.minY, 110)
+            XCTAssertLessThanOrEqual(position.maxY, host.view.bounds.maxY + 1)
+            let bottom = scroll.contentSize.height - scroll.bounds.height
+            XCTAssertGreaterThan(bottom, 100)
+            try capture(host.view, name: "mounted-\(Int(size.width))")
+            scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(scroll.convert(scroll.bounds, to: host.view).minY, position.minY, accuracy: 1)
+            XCTAssertEqual(scroll.contentOffset.y, bottom, accuracy: 1)
+            try capture(host.view, name: "scrolled-\(Int(size.width))")
+            scroll.setContentOffset(.zero, animated: false)
+            XCTAssertEqual(scroll.contentOffset.y, 0, accuracy: 1)
+        }
+    }
+
+    func testMountedSplitNavigation() async throws {
+        let model = try await sampleDashboard(liveClock: true)
+        model.showsEmail = false
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        for size in [CGSize(width: 1194, height: 834), CGSize(width: 834, height: 1194), CGSize(width: 320, height: 720)] {
+            model.route = .overview
+            let compact = size.width < 600
+            let view = VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    BrandTitle().layoutPriority(1)
+                    Spacer(minLength: 0)
+                    DashboardActions(model: model, now: .now)
+                }.padding(.horizontal, 20).frame(minHeight: 64)
+                Divider()
+                DashboardView(model: model, mode: .used)
+            }.environment(\.horizontalSizeClass, compact ? .compact : .regular)
+            let host = UIHostingController(rootView: view)
+            // NavigationSplitView needs an active scene to present subsequent destinations.
+            let window = UIWindow(windowScene: scene)
+            let parent = UIViewController()
+            window.rootViewController = parent
+            parent.addChild(host)
+            host.view.frame = CGRect(origin: .zero, size: size)
+            parent.view.addSubview(host.view)
+            host.didMove(toParent: parent)
+            window.isHidden = false
+            defer { window.isHidden = true; window.windowScene = nil }
+            var previous: Data?
+            try await Task.sleep(for: .milliseconds(250))
+            for destination in [Route.pool(.claude), .pool(.codex), .overview] {
+                model.route = destination
+                try await Task.sleep(for: .milliseconds(520))
+                host.view.layoutIfNeeded()
+                XCTAssertEqual(model.route, destination)
+                let target = destination == .overview ? "overview" : (model.selection?.rawValue ?? "missing")
+                XCTAssertNotEqual(target, "missing")
+                // Capture UIKit's sidebar material and template symbols after compositing.
+                let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                    XCTAssertTrue(host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true))
+                }
+                let bytes = try XCTUnwrap(image.pngData())
+                XCTAssertNotEqual(previous, bytes, "Destination did not repaint at \(size.width): \(target)")
+                previous = bytes
+                try save(image, name: "dashboard-\(target)-\(Int(size.width))")
+            }
+        }
+    }
+
+    func testOverviewLoadsAllProvidersForSidebar() async throws {
+        let model = try await sampleDashboard()
         XCTAssertEqual(model.details[.claude]?.fable?.usedPct, 36)
-        XCTAssertEqual(model.details[.codex]?.wallet?.credits, 42)
-        model.route = .fable
+        XCTAssertEqual(model.details[.codex]?.wallet?.credits, 12.5)
+        model.route = .pool(.claude)
         XCTAssertEqual(model.selection, .claude)
-        model.route = .wallet
+        model.route = .pool(.codex)
         XCTAssertEqual(model.selection, .codex)
         let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
         for mode in Mode.allCases {
@@ -236,6 +434,246 @@ private actor TestService {
         }
     }
 
+    func testEmailVisibilityLastsForThisDashboardOnly() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let repo = Repository(store: store, client: Client { try await service.reply($0) })
+        let model = Dashboard(store: store, repo: repo)
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        let now = try XCTUnwrap(model.snapshot?.receivedAt)
+        XCTAssertTrue(model.showsEmail)
+        XCTAssertEqual(model.route, .overview)
+        let actions = TimelineView(.periodic(from: now, by: 60)) { _ in
+            DashboardActions(model: model, now: now)
+        }
+        let visible = try render(actions, width: 132, name: "actions-visible")
+        XCTAssertEqual(visible.size.height, 44, accuracy: 1)
+        let wide = try render(actions, width: 320, name: "actions-wide")
+        XCTAssertEqual(wide.size.height, visible.size.height, accuracy: 1)
+        model.showsEmail.toggle()
+        model.route = .pool(.codex)
+        model.expanded.insert("codex/0/账号 0001")
+        model.openSettings()
+        model.closeSettings()
+        XCTAssertFalse(model.showsSettings)
+        model.restore()
+        await model.sync()
+        XCTAssertFalse(model.showsEmail)
+        XCTAssertTrue(Dashboard(store: store, repo: repo).showsEmail)
+        let hidden = try render(actions, width: 132, name: "actions-hidden")
+        XCTAssertNotEqual(visible.pngData(), hidden.pngData())
+        model.showsEmail.toggle()
+        XCTAssertTrue(model.showsEmail)
+        XCTAssertTrue(model.expanded.contains("codex/0/账号 0001"))
+    }
+
+    func testHiddenRowsMatchNumberedAccountsIncludingFable() async throws {
+        // Compare the whole rendered row with a fixture that contains only the expected names.
+        func dashboard(numbered: Bool) async throws -> Dashboard {
+            let store = try temporaryStore()
+            try store.replace(with: Session(id: UUID(), base: try Endpoint.base("https://example.invalid"),
+                                            serviceId: "test", token: "fixture", scopes: ["summary", "detail"]))
+            let client = Client { request in
+                let body: String
+                switch request.url?.path {
+                case "/v1/summary":
+                    body = #"{"schemaVersion":1,"revision":"a","generatedAt":"2026-01-01T10:00:00Z","pools":[{"id":"claude","label":"Claude","period":"7d","status":"ok"},{"id":"codex","label":"Codex","period":"7d","status":"ok"}]}"#
+                case "/v1/pools/claude":
+                    let first = numbered ? "账号 1" : "private.first@example.org"
+                    let second = numbered ? "账号 2" : "private.second+test@example.org"
+                    let fallback = numbered ? "账号 3" : "账号 9876"
+                    body = #"""
+                    {"id":"claude","label":"Claude","usableFablePct":40,"accounts":[
+                      {"label":"id-777","email":"\#(first)","plan":"Pro","windows":[]},
+                      {"label":"id-888","email":"\#(second)","plan":"Max","windows":[{"period":"fable/7d","estimated":false,"usedPct":25}]},
+                      {"label":"\#(fallback)","plan":"Max","windows":[{"period":"fable/7d","estimated":false,"usedPct":60}]}]}
+                    """#
+                case "/v1/pools/codex":
+                    let label = numbered ? "账号 1" : "fallback@example.org"
+                    body = #"{"id":"codex","label":"Codex","accounts":[{"label":"\#(label)","email":" ","plan":"Pro","windows":[]}]}"#
+                case "/v1/forecast": body = #"{"events":[]}"#
+                default: throw ServiceError.unavailable
+                }
+                return (Data(body.utf8), 200)
+            }
+            let model = Dashboard(store: store, repo: Repository(store: store, client: client))
+            model.showsEmail = numbered
+            await model.sync()
+            model.expanded.insert("claude/1/id-888")
+            return model
+        }
+        let hidden = try await dashboard(numbered: false)
+        let reference = try await dashboard(numbered: true)
+        for route in [Route.pool(.claude), .pool(.codex)] {
+            hidden.route = route
+            reference.route = route
+            let provider = try XCTUnwrap(hidden.selection)
+            let pool = try XCTUnwrap(hidden.pools.first { $0.id == provider })
+            XCTAssertFalse(try XCTUnwrap(hidden.details[provider]).accounts.isEmpty)
+            let now = try XCTUnwrap(hidden.snapshot?.summary.generatedAt)
+            for width: CGFloat in [320, 834] {
+                func rows(_ model: Dashboard, _ name: String) throws -> Data {
+                    let view = DetailContent(model: model, pool: pool, mode: .used, wide: width >= 625, now: now)
+                        .fixedSize(horizontal: false, vertical: true) // Match the enclosing ScrollView.
+                    let image = try render(view, width: width, name: "\(name)-\(route)-\(Int(width))",
+                                           scheme: width == 320 ? .light : .dark)
+                    return try XCTUnwrap(image.pngData())
+                }
+                let expected = try rows(reference, "reference")
+                XCTAssertEqual(try rows(hidden, "hidden"), expected, "\(route) at \(width)")
+                hidden.showsEmail.toggle()
+                XCTAssertNotEqual(try rows(hidden, "visible"), expected)
+                hidden.showsEmail.toggle()
+                XCTAssertTrue(hidden.expanded.contains("claude/1/id-888"))
+            }
+        }
+    }
+
+    func testWalletUnknownDatesAndUrgencyBoundary() throws {
+        let now = try Date("2026-01-01T10:00:00Z", strategy: .iso8601)
+        let expiry = now.addingTimeInterval(86400)
+        func check(_ time: Date, _ color: Color, _ name: String) throws {
+            let value = WalletExpiry(date: expiry, now: time)
+            let reference = Text(Stamp.time(expiry, now: time) + " 到期").foregroundStyle(color)
+            let actual = try render(value, width: 240, name: "wallet-" + name)
+            let expected = try render(reference, width: 240, name: "reference-" + name)
+            XCTAssertEqual(actual.pngData(), expected.pngData())
+        }
+        try check(now, .secondary, "24h")
+        try check(now.addingTimeInterval(1), .orange, "under-24h")
+        func label(_ input: String, _ name: String) throws -> UIImage {
+            let wallet = try Wire.decode(Details.Wallet.self, Data(input.utf8))
+            let view = VStack(spacing: 0) { Color.clear.frame(height: 2); WalletLabel(wallet: wallet, now: now) }
+            return try render(view, width: 215, name: "wallet-" + name)
+        }
+        let unknown = try label(#"{"credits":null,"quantity":null,"expiries":[]}"#, "unknown")
+        let zero = try label(WalletFixture.empty, "zero")
+        let undated = try label(#"{"credits":0,"quantity":1,"expiries":[null]}"#, "undated")
+        XCTAssertEqual(unknown.pngData(), zero.pngData())
+        XCTAssertEqual(zero.size.height, 2, accuracy: 0.5)
+        XCTAssertGreaterThan(undated.size.height, zero.size.height)
+    }
+
+    func testLegacyAggregateAndHistoryOnDetailFailure() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { try await service.reply($0) }))
+        await service.setCodex(#"{"id":"codex","label":"Codex","accounts":[{"label":"Example","plan":"Plus","windows":[]}],"wallet":{"credits":12.5,"expiries":[null,"2026-01-01T12:00:00Z"]}}"#)
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        let view = DetailContent(model: model, pool: pool, mode: .used, wide: false, now: now)
+        _ = try render(view, width: 375, name: "legacy-aggregate")
+        let wallet = try XCTUnwrap(model.details[.codex]?.wallet)
+        XCTAssertEqual(wallet.cards(by: [], at: now).count, 1)
+        XCTAssertNil(wallet.cards(by: [], at: now).first?.owner)
+        await service.setDetailStatus(503)
+        await model.sync()
+        XCTAssertTrue(model.detailErrors[.codex]?.contains("沿用") == true)
+        XCTAssertEqual(model.currentDetail(.codex, at: now)?.wallet?.credits, 12.5)
+        _ = try render(view, width: 375, name: "legacy-history")
+        await service.setDetailStatus(403)
+        await model.sync()
+        XCTAssertNil(model.currentDetail(.codex, at: now))
+        XCTAssertEqual(model.detailErrors[.codex], "当前连接无权查看账号明细。")
+        XCTAssertNotNil(model.session)
+    }
+
+    func testDatedCardOwnersSortWithoutUndatedRows() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { try await service.reply($0) }))
+        let body = WalletFixture.detail()
+            .replacingOccurrences(of: WalletFixture.empty, with: #"{"credits":0,"quantity":2,"expiries":["2026-01-03T10:00:00Z","2026-01-01T11:00:00Z"]}"#)
+            .replacingOccurrences(of: #""quantity":2,"expiries":[null,"2026-01-01T12:00:00Z"]"#,
+                                  with: #""quantity":4,"expiries":[null,"2026-01-01T12:00:00Z","2026-01-03T10:00:00Z","2026-01-01T11:00:00Z"]"#)
+        await service.setCodex(body)
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        let detail = try XCTUnwrap(model.details[.codex])
+        let wallet = try XCTUnwrap(detail.wallet)
+        let owners = detail.accounts.compactMap { account in account.wallet.map { (account.label, $0) } }
+        XCTAssertEqual(wallet.countText(at: now), "重置卡 4 张")
+        XCTAssertEqual(wallet.cards(by: owners, at: now).map(\.owner), ["B", "A", "B"])
+        model.showsEmail = false
+        model.expanded.insert("codex/key/opaque-b")
+        _ = try render(DetailContent(model: model, pool: pool, mode: .used, wide: true, now: now),
+                       width: 834, name: "wallet-sorted")
+    }
+
+    func testCodexCollapsedRowsFollowWalletSwap() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { try await service.reply($0) }))
+        await service.setCodex(WalletFixture.detail())
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        func rows(_ name: String) throws -> Data {
+            let view = DetailContent(model: model, pool: pool, mode: .used, wide: true, now: now)
+                .fixedSize(horizontal: false, vertical: true)
+            let image = try render(view, width: 834, name: name)
+            return try XCTUnwrap(image.pngData())
+        }
+        let first = try rows("wallet-before")
+        let total = try XCTUnwrap(model.details[.codex]?.wallet)
+        await service.setCodex(WalletFixture.detail(swapped: true))
+        await model.sync()
+        XCTAssertEqual(model.details[.codex]?.wallet?.credits, total.credits)
+        XCTAssertEqual(model.details[.codex]?.wallet?.expiries, total.expiries)
+        XCTAssertNotEqual(try rows("wallet-after"), first, "Swapping complete wallets must change collapsed Codex rows")
+    }
+
+    func testCodexExpansionSurvivesRefreshAndReordering() async throws {
+        let store = try temporaryStore()
+        let service = TestService()
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { try await service.reply($0) }))
+        await service.setCodex(WalletFixture.detail())
+        await model.connect(address: "https://example.invalid", token: TestService.input)
+        let pool = try XCTUnwrap(model.pools.first)
+        let now = try XCTUnwrap(model.snapshot?.summary.generatedAt)
+        model.route = .pool(.codex)
+        model.showsEmail = false
+        func rows(_ name: String, width: CGFloat = 834, size: DynamicTypeSize = .large,
+                  mode: Mode = .used, time: Date? = nil) throws -> UIImage {
+            let view = DetailContent(model: model, pool: pool, mode: mode, wide: width >= 625, now: time ?? now)
+                .environment(\.dynamicTypeSize, size).fixedSize(horizontal: false, vertical: true)
+            return try render(view, width: width, name: "wallet-" + name, scheme: mode == .used ? .light : .dark)
+        }
+        let closed = try rows("closed")
+        model.expanded.insert("codex/key/opaque-a")
+        let open = try rows("open")
+        XCTAssertGreaterThan(open.size.height, closed.size.height + 60, "Account A opens with window details and only its dated card")
+        await service.setCodex(WalletFixture.detail(reversed: true))
+        await model.sync()
+        let reordered = try rows("reordered")
+        XCTAssertEqual(reordered.size.height, open.size.height, accuracy: 1)
+        XCTAssertNotEqual(reordered.pngData(), open.pngData())
+        let later = try rows("expired", time: now.addingTimeInterval(7200))
+        XCTAssertLessThan(later.size.height, reordered.size.height, "The known card expires exactly at the deadline")
+        let summary = reordered
+        let remaining = try rows("remaining", mode: .left)
+        XCTAssertEqual(remaining.size.height, summary.size.height, accuracy: 1)
+        XCTAssertNotEqual(remaining.pngData(), summary.pngData())
+        let wallets = try XCTUnwrap(model.details[.codex]?.accounts).compactMap(\.wallet)
+        XCTAssertEqual(wallets.map { $0.countText(at: now) }, ["", "重置卡 2 张"])
+        XCTAssertEqual(wallets.map(\.balanceText), ["", "12.50 Credits"])
+        let narrow = try rows("narrow", width: 320, mode: .left)
+        let large = try rows("large", width: 320, size: .accessibility2, mode: .left)
+        XCTAssertGreaterThan(large.size.height, narrow.size.height)
+        model.showsEmail = true
+        XCTAssertNotEqual(try rows("visible").pngData(), summary.pngData())
+        _ = try rows("long-address", width: 320, size: .accessibility2)
+        await service.setCodex(WalletFixture.detail(reversed: true, numbered: true))
+        await model.sync()
+        XCTAssertEqual(try rows("numbered").pngData(), summary.pngData(), "All balance and card names follow the same privacy switch")
+        let cache = try JSONEncoder().encode(XCTUnwrap(store.snapshot()))
+        for value in ["example.org", "opaque-", "accountKey", "wallet", "credits", "expiries", "quantity"] {
+            XCTAssertFalse(String(decoding: cache, as: UTF8.self).contains(value))
+        }
+    }
+
     func testLocalRemovalAndReconnect() async throws {
         let store = try temporaryStore()
         let service = TestService()
@@ -245,17 +683,18 @@ private actor TestService {
         let address = "https://example.invalid"
         await model.connect(address: address, token: TestService.input)
         let original = try XCTUnwrap(model.session?.id)
-        let cache = try XCTUnwrap(store.directory).appendingPathComponent("summary.json")
-        let saved = try Data(contentsOf: cache)
+        let saved = try XCTUnwrap(store.snapshot())
         let requestsBefore = await service.requests
-        model.route = .wallet
+        model.route = .pool(.codex)
         model.expanded.insert("row")
         model.openSettings()
         await model.connect(address: "https://another.invalid", token: TestService.input)
         model.closeSettings()
-        XCTAssertEqual(model.route, .wallet)
+        XCTAssertFalse(model.showsSettings)
+        XCTAssertEqual(model.route, .pool(.codex))
         XCTAssertEqual(try store.session()?.id, original)
-        XCTAssertEqual(try Data(contentsOf: cache), saved)
+        XCTAssertEqual(store.snapshot()?.receivedAt, saved.receivedAt)
+        XCTAssertEqual(store.snapshot()?.summary.revision, saved.summary.revision)
         XCTAssertNotNil(model.details[.codex]?.wallet)
         XCTAssertNotNil(model.forecast)
         XCTAssertTrue(model.expanded.contains("row"))
@@ -263,7 +702,7 @@ private actor TestService {
         model.openSettings()
         model.disconnect()
         XCTAssertNil(try store.session())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        XCTAssertNil(store.snapshot())
         XCTAssertNil(Dashboard(store: store, repo: repo).session)
         XCTAssertNil(model.session)
         XCTAssertNil(model.snapshot)
@@ -334,7 +773,7 @@ private actor TestService {
         let detail = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","accounts":[],"fable":{"usedPct":28,"expectedUsedPct":54,"paceUsedPp":-26,"recoveryPp":17},"usableFablePct":22}"#.utf8))
         for mode in Mode.allCases {
             for width: CGFloat in [220, 410] {
-                let view = FableReading(detail: detail, mode: mode, estimated: false).frame(width: width)
+                let view = FableReading(detail: detail, mode: mode).frame(width: width)
                 let image = try XCTUnwrap(ImageRenderer(content: view).uiImage)
                 XCTAssertGreaterThan(image.size.height, 50)
             }

@@ -12,13 +12,91 @@
         <activity android:name=".WidgetSettings" android:exported="true">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
         </activity>
-        <receiver android:name=".QuotaWidget" android:exported="false" android:label="@string/app_name">
+        <receiver android:name=".QuotaWidget" android:exported="false" android:label="@string/size_4x2">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.TIME_SET" />
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size5x2" android:exported="false" android:label="@string/size_5x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_5x2" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size3x2" android:exported="false" android:label="@string/size_3x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_3x2" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size2x2" android:exported="false" android:label="@string/size_2x2">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_2x2" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size1x1" android:exported="false" android:label="@string/size_1x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_1x1" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size2x1" android:exported="false" android:label="@string/size_2x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_2x1" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size3x1" android:exported="false" android:label="@string/size_3x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_3x1" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size4x1" android:exported="false" android:label="@string/size_4x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_4x1" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size5x1" android:exported="false" android:label="@string/size_5x1">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_5x1" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size3x3" android:exported="false" android:label="@string/size_3x3">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_3x3" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size4x3" android:exported="false" android:label="@string/size_4x3">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_4x3" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size5x3" android:exported="false" android:label="@string/size_5x3">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_5x3" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size4x4" android:exported="false" android:label="@string/size_4x4">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_4x4" />
+        </receiver>
+        <receiver android:name=".QuotaWidget$Size5x4" android:exported="false" android:label="@string/size_5x4">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/quota_widget_5x4" />
         </receiver>
         <service android:name=".SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true" />
     </application>

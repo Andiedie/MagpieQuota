@@ -6,6 +6,19 @@ final class MemoryVault: Vault {
     func write(_ session: Session?) throws { value = session }
 }
 
+enum WalletFixture {
+    static let amount = #"{"credits":12.50,"quantity":2,"expiries":["2026-01-01T12:00:00Z",null]}"#
+    static let empty = #"{"credits":0,"quantity":0,"expiries":[]}"#
+    static func detail(swapped: Bool = false, reversed: Bool = false, numbered: Bool = false) -> String {
+        let nameA = numbered ? (reversed ? "账号 2" : "账号 1") : "long.account.for.wallet.testing@example.org"
+        let nameB = numbered ? (reversed ? "账号 1" : "账号 2") : "private-b@example.org"
+        let a = #"{"accountKey":"opaque-a","label":"A","observedAt":"2026-01-01T09:58:00Z","email":"\#(nameA)","plan":"team-premium","windows":[{"period":"7d","usedPct":28,"rawUsedPct":28,"capPct":100,"weight":2,"expectedUsedPct":92,"resetAt":"2026-01-02T17:00:00Z","estimated":false}],"wallet":\#(swapped ? empty : amount)}"#
+        let b = #"{"accountKey":"opaque-b","label":"B","email":"\#(nameB)","plan":"Pro","windows":[{"period":"7d","usedPct":65,"rawUsedPct":52,"capPct":80,"weight":1,"resetAt":"2026-01-01T17:00:00Z","estimated":false}],"wallet":\#(swapped ? amount : empty)}"#
+        let rows = (reversed ? [b, a] : [a, b]).joined(separator: ",")
+        return #"{"id":"codex","label":"Codex","accounts":[\#(rows)],"wallet":{"credits":12.50,"quantity":2,"expiries":[null,"2026-01-01T12:00:00Z"],"partial":false,"creditsPartial":false,"cardsPartial":false}}"#
+    }
+}
+
 private actor Counter {
     var value = 0
     func increment() { value += 1 }
@@ -24,6 +37,124 @@ final class ContractTests: XCTestCase {
 }
 #endif
 struct Checks {
+    private static func checkPoolIssues(at now: Date) throws {
+        func pool(_ code: String, _ message: String, _ status: String = "stale", window: String? = nil) throws -> Pool {
+            let scope = window.map { #", "window":"\#($0)""# } ?? ""
+            let text = #"""
+            {"id":"gemini","label":"Gemini","period":"7d","usedPct":30,"status":"\#(status)","observedAt":"2026-01-01T09:55:00Z",
+             "issues":[{"code":"\#(code)","message":"\#(message)","actionRequired":true,"affects":["freshness"]\#(scope)}]}
+            """#
+            return try Wire.decode(Pool.self, Data(text.utf8))
+        }
+        let pending = try pool("pending", "等待来源首次同步，请稍后再看", "missing")
+        precondition(pending.warning(at: now) == "等待首次同步")
+        let fable = try Wire.decode(Details.Fable.self, Data(#"{"issues":[{"code":"missing_usage","message":"Fable 暂无用量","actionRequired":false,"affects":["usage"],"window":"fable/7d"}]}"#.utf8))
+        precondition(fable.notice == "Fable 暂无用量")
+        let failed = try pool("refresh_failed", "刷新失败，显示上次读数")
+        precondition(failed.warning(at: now) == "刷新失败", "Widget must distinguish a refresh failure from age")
+        precondition(failed.readingTime(at: now) == "刷新失败 · 沿用 5 分钟前")
+        precondition(failed.reusedAge(at: now) == "沿用 5 分钟前" && failed.notice(at: now) == "刷新失败")
+        let cached = try pool("unknown_read_time", "部分读数来自缓存，实际更新时间未知")
+        precondition(cached.warning(at: now) == "缓存读数")
+        let auth = try pool("login_required", "Gemini 登录已失效，请在服务器上重新登录 agy", "auth")
+        precondition(auth.warning(at: now) == "登录失效" && auth.notice(at: now)?.contains("agy") == true)
+        let roundTrip = try JSONDecoder().decode(Pool.self, from: JSONEncoder().encode(auth))
+        precondition(roundTrip.issues?.first?.actionRequired == true && roundTrip.issues?.first?.affects == ["freshness"])
+        let short = try pool("missing_reset_time", "未返回重置时间，暂时无法计算配速", "ok", window: "5h")
+        precondition(short.warning(at: now) == nil)
+        let sensitive = try pool("refresh_failed", "private@example.org")
+        precondition(!sensitive.readingTime(at: now).contains("@") && sensitive.notice(at: now) == "刷新失败")
+        print("PASS weekly and WidgetKit issue scope, cache, age, failure and privacy")
+    }
+
+    private static func checkWindows(at now: Date) throws {
+        let body = #"""
+        {"label":"Example","plan":"Pro","observedAt":"2026-01-01T09:55:00Z","failed":false,"cached":false,"issues":[],"windows":[
+          {"period":"5h","rawUsedPct":0,"usedPct":0,"capPct":80,"estimated":false,"expectedUsedPct":50,"resetAt":null,"status":"unused","issues":[]},
+          {"period":"7d","rawUsedPct":40,"usedPct":50,"capPct":80,"estimated":false,"expectedUsedPct":40,"resetAt":"2026-01-02T10:00:00Z","status":"ok","issues":[]}]}
+        """#
+        let account = try Wire.decode(Details.Account.self, Data(body.utf8))
+        let short = account.windows[0], week = account.windows[1]
+        precondition(short.rawExpected == nil, "Never show a pace marker without a reset time")
+        precondition(week.rawExpected == 32 && Mode.left.percent(short.usedPct) == "100%")
+        precondition(short.notice(in: account) == "尚未使用" && short.pace == nil)
+        precondition(week.notice(in: account) == nil && week.pace == 10 && account.notice(at: now) == nil)
+        func variant(_ flags: String, _ slot: String) throws -> Details.Account {
+            let json = #"{"label":"Example","plan":"Pro",\#(flags)"windows":[{"period":"5h",\#(slot)}]}"#
+            return try Wire.decode(Details.Account.self, Data(json.utf8))
+        }
+        let zero = #""rawUsedPct":0,"usedPct":0,"estimated":false"#
+        let old = try variant("", zero)
+        precondition(old.windows[0].notice(in: old) == "尚未使用")
+        let timed = try variant("", zero + #", "resetAt":"2026-01-01T12:00:00Z","expectedUsedPct":60,"capPct":80"#)
+        precondition(timed.windows[0].notice(in: timed) == nil && timed.windows[0].pace == -60)
+        precondition(timed.windows[0].rawExpected == 48)
+        let used = try variant("", #""rawUsedPct":2,"usedPct":2,"estimated":false,"issues":[{"code":"missing_reset_time","message":"未返回重置时间，暂时无法计算配速","actionRequired":false,"affects":["pace","reset_forecast"],"window":"5h"}]"#)
+        precondition(used.windows[0].notice(in: used) == "未返回重置时间，暂时无法计算配速" && used.windows[0].pace == nil)
+        let estimated = try variant("", #""rawUsedPct":0,"usedPct":0,"estimated":true"#)
+        precondition(estimated.windows[0].notice(in: estimated)?.contains("估算") == true)
+        let missing = try variant("", #""estimated":false,"status":"missing""#)
+        precondition(missing.windows[0].notice(in: missing)?.contains("用量") == true)
+        let cached = try variant(#""cached":true,"#, zero)
+        precondition(cached.windows[0].notice(in: cached) == nil && cached.notice(at: now)?.contains("缓存") == true)
+        let failed = try variant(#""failed":true,"observedAt":"2026-01-01T09:55:00Z","#, zero)
+        precondition(failed.windows[0].notice(in: failed) == nil && failed.notice(at: now) == "刷新失败，沿用 5 分钟前的读数")
+        let offline = try variant("", zero + #", "status":"stale""#)
+        precondition(offline.windows[0].notice(in: offline) == nil)
+        let empty = try variant(#""failed":true,"#, #""estimated":false"#)
+        precondition(empty.notice(at: now)?.contains("沿用") == false)
+        print("PASS scoped window states, timed and unused 5h, legacy, cache and failed readings")
+    }
+
+    private static func checkWallet(at now: Date) throws {
+        func wallet(_ input: String) throws -> Details.Wallet {
+            try Wire.decode(Details.Wallet.self, Data(input.utf8))
+        }
+        let amount = try wallet(WalletFixture.amount)
+        let expiry = now.addingTimeInterval(7200)
+        precondition(amount.balanceText == "12.50 Credits" && amount.quantity == 2)
+        precondition(amount.dated(at: now) == [expiry] && amount.availableCount(at: now) == 2)
+        precondition(amount.dated(at: expiry).isEmpty && amount.availableCount(at: expiry) == 1)
+        let empty = try wallet(WalletFixture.empty)
+        precondition(empty.balanceText.isEmpty && empty.quantity == 0)
+        let unknown = try wallet(#"{"credits":null,"quantity":null,"expiries":[]}"#)
+        precondition(unknown.balanceText.isEmpty && unknown.quantity == nil)
+        let partial = try wallet(#"{"credits":12.5,"quantity":0,"partial":true,"creditsPartial":true,"cardsPartial":false,"expiries":[]}"#)
+        precondition(partial.balanceText == "12.50 Credits")
+        precondition(partial.countText(at: now).isEmpty)
+        precondition(unknown.countText(at: now).isEmpty)
+        let cards = try wallet(#"{"credits":0,"quantity":2,"partial":true,"creditsPartial":false,"cardsPartial":true,"expiries":[null,"2026-01-01T12:00:00Z"]}"#)
+        precondition(cards.balanceText.isEmpty && cards.dated(at: now) == [expiry] && cards.availableCount(at: now) == 2)
+        precondition(cards.countText(at: expiry) == "重置卡 1 张")
+        // A partial aggregate may include dates from an account with an unknown count.
+        let mixed = try wallet(#"{"credits":0,"quantity":0,"cardsPartial":true,"expiries":["2026-01-01T12:00:00Z"]}"#)
+        precondition(mixed.countText(at: now).isEmpty && mixed.dated(at: now).isEmpty,
+                     "Dates alone must not increase the known card subtotal")
+        let legacy = try wallet(#"{"credits":0,"expiries":[null],"partial":true}"#)
+        let missing = try wallet(#"{"credits":null,"expiries":[],"partial":true}"#)
+        precondition(legacy.quantity == 1 && missing.quantity == nil)
+        let old = Details.Wallet(credits: 0, expiries: [])
+        precondition(old.quantity == 0)
+        let later = Details.Wallet(credits: 0, expiries: [nil, expiry.addingTimeInterval(60)])
+        let owners = cards.cards(by: [("B", later), ("A", amount)], at: now)
+        precondition(owners.map(\.owner) == ["A", "B"])
+        precondition(owners.map(\.date) == [expiry, expiry.addingTimeInterval(60)])
+        let anonymous = legacy.cards(by: [], at: now)
+        precondition(anonymous.isEmpty && legacy.countText(at: now) == "重置卡 1 张")
+        let oldTotal = amount.cards(by: [], at: now)
+        precondition(oldTotal.count == 1 && oldTotal[0].owner == nil && oldTotal[0].date == expiry)
+        let sparse = try wallet(#"{"quantity":3,"expiries":["2026-01-01T12:00:00Z"]}"#)
+        precondition(sparse.dated(at: now) == [expiry] && sparse.availableCount(at: now) == 3)
+        precondition(sparse.countText(at: expiry) == "重置卡 2 张")
+        let onlyBalance = try wallet(#"{"credits":12.5}"#)
+        precondition(onlyBalance.balanceText == "12.50 Credits" && onlyBalance.countText(at: now).isEmpty)
+        let absentCount = try wallet(#"{"quantity":null,"expiries":["2026-01-01T12:00:00Z"]}"#)
+        precondition(absentCount.dated(at: now).isEmpty && absentCount.countText(at: now).isEmpty)
+        let fractional = try wallet(#"{"credits":0,"quantity":1,"expiries":["2026-01-01T12:00:00.125Z"]}"#)
+        precondition(fractional.dated(at: expiry) == [expiry.addingTimeInterval(0.125)])
+        print("PASS wallet values, expiry boundary, partial subtotals and old totals")
+    }
+
     static func main() async throws {
         let raw = #"{"schemaVersion":1,"revision":"a","generatedAt":"2026-01-01T10:00:00Z","pools":[{"id":"claude","label":"Claude","period":"7d","usedPct":72,"expectedUsedPct":58,"paceUsedPp":14,"nextResetAt":"2026-01-01T10:20:00Z","recoveryPp":47,"afterUsedPct":25,"status":"ok","reason":null,"observedAt":"2026-01-01T09:55:00Z","checkedAt":"2026-01-01T10:00:00Z"}]}"#
         let summary = try Wire.decode(Summary.self, Data(raw.utf8))
@@ -36,6 +167,30 @@ struct Checks {
         precondition(Mode.left.percent(nil) == "—" && Mode.left.percent(0) == "100%")
         print("PASS summary, missing values, perspective, pace and reset")
         let now = summary.generatedAt
+        try checkPoolIssues(at: now)
+        try checkWindows(at: now)
+        try checkWallet(at: now)
+        do {
+            _ = try Wire.decode(Details.Fable.self, Data(#"{"events":[{"at":"bad-date"}]}"#.utf8))
+            preconditionFailure("Invalid Fable event was silently discarded")
+        } catch is DecodingError {}
+        func fableForecast(_ json: String) throws -> [Forecast.Event] {
+            try Wire.decode(Details.Fable.self, Data(json.utf8)).forecast.upcoming(at: now)
+        }
+        let future = try fableForecast(#"""
+        {"nextResetAt":"2026-01-02T10:00:00Z","recoveryPp":77,"events":[
+          {"at":"2026-01-08T10:00:01Z","recoveryPp":3},
+          {"at":"2026-01-08T10:00:00Z","recoveryPp":null},
+          {"at":"2026-01-01T10:00:00Z","recoveryPp":9},
+          {"at":"2026-01-03T10:00:00Z","recoveryPp":17,"afterUsedPct":null},
+          {"at":"2026-01-02T10:00:00Z","recoveryPp":2,"afterUsedPct":91}]}
+        """#)
+        precondition(future.allSatisfy { $0.id == .claude })
+        precondition(future.map { Mode.used.recovery($0.recoveryPp) } == ["-2%", "-17%", "—"])
+        let none = try fableForecast(#"{"events":[],"nextResetAt":"2026-01-02T10:00:00Z","recoveryPp":17}"#)
+        let older = try fableForecast(#"{"nextResetAt":"2026-01-02T10:00:00Z","recoveryPp":17}"#)
+        precondition(none.isEmpty && older.map { Mode.left.recovery($0.recoveryPp) } == ["+17%"])
+        print("PASS independent seven-day Fable events, explicit empty and legacy next reset")
         precondition(Mode.used.recovery(17) == "-17%" && Mode.left.recovery(17) == "+17%")
         precondition(Mode.used.recovery(nil) == "—" && Mode.left.recovery(nil) == "—")
         precondition(Stamp.time(nil, now: now) == "—" && Stamp.time(now, now: now) == "刚刚")
@@ -54,16 +209,19 @@ struct Checks {
         precondition(p.readingTime(at: now) == "5 分钟前" && p.warning(at: now) == nil)
         precondition(p.readingTime(at: p.nextResetAt!) == "25 分钟前 重置待读")
         for (status, label) in [(Pool.Status.estimated, "估算"), (.missing, "暂无读数"), (.auth, "登录失效"),
-                                (.partial, "部分缺失"), (.stale, "旧读数")] {
+                                (.partial, "部分缺失")] {
             let example = raw.replacingOccurrences(of: "\"ok\"", with: "\"\(status.rawValue)\"")
             let pool = try Wire.decode(Summary.self, Data(example.utf8)).pools[0]
-            precondition(pool.readingTime(at: now) == "5 分钟前 " + label)
+            let expected = status == .auth ? "登录失效 · 沿用 5 分钟前" : "5 分钟前 " + label
+            precondition(pool.readingTime(at: now) == expected)
         }
         let missing = try Wire.decode(Pool.self, Data(#"{"id":"gemini","label":"Gemini","period":"7d","status":"ok"}"#.utf8))
         precondition(missing.readingTime(at: now) == "暂无读数")
         let normal = try Wire.decode(Pool.self, Data(#"{"id":"codex","label":"Codex","period":"7d","usedPct":0,"status":"ok","observedAt":"2026-01-01T10:00:00Z"}"#.utf8))
         precondition(normal.readingTime(at: now) == "刚刚")
-        precondition(normal.readingTime(at: now.addingTimeInterval(45 * 60)) == "45 分钟前 旧读数")
+        precondition(normal.readingTime(at: now.addingTimeInterval(45 * 60)) == "45 分钟前", "Age alone is not a failure")
+        let aged = try Wire.decode(Pool.self, Data(#"{"id":"codex","label":"Codex","period":"7d","usedPct":0,"status":"stale","reason":null,"issues":[],"observedAt":"2026-01-01T08:00:00Z"}"#.utf8))
+        precondition(aged.warning(at: now) == nil && aged.readingTime(at: now) == "2 小时前")
         print("PASS plain reading ages, missing values and warning states")
         precondition(summary.transitions(from: now).contains(p.nextResetAt!))
         let cached = Snapshot(summary: summary, receivedAt: now, offline: false)
@@ -73,7 +231,9 @@ struct Checks {
         precondition(Route(url: URL(string: "quotapace://pool/unknown")!) == nil)
         precondition(Route(url: Route.overview.url) == .overview)
         print("PASS timeline, timestamps and links")
-        for destination in [Route.fable, .wallet, .calendar, .settings] {
+        precondition(Route(url: URL(string: "quotapace://fable")!) == .pool(.claude))
+        precondition(Route(url: URL(string: "quotapace://wallet")!) == .pool(.codex))
+        for destination in [Route.calendar, .settings] {
             precondition(Route(url: destination.url) == destination)
         }
         let base = try Endpoint.base("https://example.invalid/prefix/")
@@ -105,12 +265,14 @@ struct Checks {
         let details = try Wire.decode(Details.self, Data(#"{"id":"codex","label":"Codex","accounts":[],"wallet":{"credits":0,"expiries":[null]}}"#.utf8))
         precondition(details.wallet?.credits == 0)
         print("PASS endpoint validation, request contract, nullable wallet")
-        for status in [400, 401, 403] {
+        for status in [400, 401] {
             do { try Client.validate(status: status, pairing: true); preconditionFailure() }
             catch let error as ServiceError {
                 precondition(error == .rejectedToken && error.localizedDescription.contains("Token"))
             }
         }
+        do { try Client.validate(status: 403, pairing: true); preconditionFailure() }
+        catch let error as ServiceError { precondition(error == .forbidden) }
         for status in [302, 404, 429, 503] {
             do { try Client.validate(status: status, pairing: true); preconditionFailure() }
             catch let error as ServiceError { precondition(error == .unavailable) }
@@ -120,6 +282,11 @@ struct Checks {
             do { try Client.validate(status: status, pairing: false); preconditionFailure() }
             catch let value as ServiceError { precondition(value == expected) }
         }
+        precondition(Forecast.emptyText(usage: [0, 0]) == "尚无消耗，暂无额度可恢复")
+        precondition(Forecast.emptyText(usage: [0, nil]).contains("数据不足"))
+        precondition(Forecast.emptyText(usage: []).contains("数据不足"))
+        precondition(Forecast.emptyText(usage: [8]).contains("重置时间"))
+        print("PASS forecast distinguishes missing usage from zero consumption")
         let forecast = try Wire.decode(Forecast.self, Data(#"{"events":[{"id":"codex","at":"2026-01-04T10:00:00Z","recoveryPp":10,"afterUsedPct":null},{"id":"claude","at":"2026-01-02T10:00:00Z","recoveryPp":0,"afterUsedPct":20}]}"#.utf8))
         precondition(forecast.upcoming(at: now).map(\.id) == [.claude,.codex])
         precondition(forecast.upcoming(at: now).map { Mode.left.recovery($0.recoveryPp) } == ["+0%", "+10%"])
@@ -200,8 +367,8 @@ struct Checks {
         })
         let limited = try await granted.detail(.codex, session: replacement)
         let window = limited.accounts[0].windows[0]
-        precondition(limited.wallet == nil && window.title == "Fable 周" && Mode.left.percent(window.usedPct, estimated: window.estimated) == "≈50%")
-        let sample = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","usableFablePct":40,"accounts":[{"label":"A","plan":"Max","windows":[{"period":"7d","capPct":80,"rawUsedPct":30,"expectedUsedPct":50,"estimated":false}]}]}"#.utf8))
+        precondition(limited.wallet == nil && window.title == "Fable 7d" && Mode.left.percent(window.usedPct, estimated: window.estimated) == "≈50%")
+        let sample = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","usableFablePct":40,"accounts":[{"label":"A","plan":"Max","windows":[{"period":"7d","capPct":80,"rawUsedPct":30,"usedPct":37.5,"expectedUsedPct":50,"resetAt":"2026-01-03T10:00:00Z","estimated":false}]}]}"#.utf8))
         precondition(sample.usableFablePct == 40 && sample.accounts[0].windows[0].rawExpected == 40)
         precondition(window.rawExpected == nil)
         let address = String(repeating: "long", count: 15) + "+qa@example.org"
@@ -224,7 +391,7 @@ struct Checks {
         precondition(summary.earliest == p.observedAt)
         let transitions = summary.transitions(from: now)
         precondition(transitions == Array(Set(transitions)).sorted())
-        precondition(transitions.contains(p.nextResetAt!) && transitions.contains(p.delayedAt!))
+        precondition(transitions.contains(p.nextResetAt!) && !transitions.contains(now.addingTimeInterval(40 * 60)))
         precondition(transitions.first == now.addingTimeInterval(60), "Widget reading age must advance offline")
         precondition(transitions.contains(now.addingTimeInterval(5 * 60)))
         precondition(transitions.contains(now.addingTimeInterval(30 * 60)))
@@ -237,6 +404,27 @@ struct Checks {
         precondition(detail.fable?.usedPct == 36 && detail.fable?.paceUsedPp == -22 && detail.usableFablePct == 28)
         precondition(detail.accounts.first?.windows.first?.weight == 6.25 && limited.fable == nil)
         let walletOnly = Session(id: replacement.id, base: base, serviceId: "dev", token: "existing", scopes: ["wallet"])
+        let codex = Repository(store: store, client: Client { _ in (Data(WalletFixture.detail().utf8), 200) })
+        let detailOnly = try await codex.detail(.codex, session: replacement)
+        precondition(detailOnly.wallet == nil && detailOnly.accounts.allSatisfy { $0.wallet == nil })
+        precondition(detailOnly.accounts.map(\.accountKey) == ["opaque-a", "opaque-b"])
+        let totals = try await codex.detail(.codex, session: walletOnly)
+        precondition(totals.accounts.isEmpty && totals.wallet?.quantity == 2)
+        let both = Session(id: replacement.id, base: base, serviceId: "dev", token: "existing", scopes: ["wallet", "detail"])
+        let bothDetail = try await codex.detail(.codex, session: both)
+        precondition(bothDetail.accounts.map { $0.wallet?.credits } == [12.50, 0])
+        precondition(bothDetail.accounts.map { $0.wallet?.quantity } == [2, 0])
+        precondition(Stamp.time(bothDetail.accounts[0].observedAt, now: now) == "2 分钟前")
+        precondition(bothDetail.accounts[1].observedAt == nil)
+        for provider in [Provider.claude, .gemini] {
+            let body = WalletFixture.detail().replacingOccurrences(of: "codex", with: provider.rawValue)
+            let other = Repository(store: store, client: Client { _ in (Data(body.utf8), 200) })
+            let filtered = try await other.detail(provider, session: both)
+            precondition(filtered.wallet == nil && filtered.accounts.allSatisfy { $0.wallet == nil })
+        }
+        let oldAccount = Details.Account(label: "Old", plan: "Pro", email: nil, windows: [])
+        precondition(oldAccount.accountKey == nil && oldAccount.wallet == nil)
+        print("PASS independent Codex wallet and account grants, legacy account, other providers")
         let hidden = try await claude.detail(.claude, session: walletOnly)
         precondition(hidden.fable == nil && hidden.usableFablePct == nil && hidden.accounts.isEmpty)
         print("PASS independent Fable metrics, scope and account weight")

@@ -25,50 +25,108 @@ final class Store {
         String id, at;
         Double recoveryPp;
     }
+    // Embedded forecasts belong only to this in-memory detail, never the cached calendar.
+    static final class Fable extends Quota.Pool {
+        List<Event> events;
+
+        List<Event> forecast() {
+            if (events != null) return events;
+            if (Quota.time(nextResetAt) == 0) return java.util.Collections.emptyList();
+            Event next = new Event();
+            next.at = nextResetAt;
+            next.recoveryPp = recoveryPp;
+            return java.util.Collections.singletonList(next);
+        }
+    }
     static final class Detail {
-        String id, label, observedAt;
+        String id, label, observedAt, status, reason;
+        List<Quota.Issue> issues;
         List<Account> accounts;
         Wallet wallet;
         Double usableFablePct;
-        Quota.Pool fable;
+        Fable fable;
         transient long received;
-        String usable() { return "可用 " + Quota.percent(usableFablePct, false); }
+        String notice(long now) {
+            Quota.Issue issue = Quota.Issue.first(issues, "7d");
+            String message = issue != null ? issue.message : issues == null && Quota.Issue.friendly(reason) ? reason : "";
+            if (message.isEmpty() && "auth".equals(status)) message = "来源登录失效，请在采集端重新登录";
+            boolean retained = issue != null ? issue.retained() : "auth".equals(status);
+            return retained && accounts != null && !accounts.isEmpty()
+                    ? Quota.Issue.retained(message, observedAt, now) : message;
+        }
+
+        String usable() {
+            if (usableFablePct == null || !Double.isFinite(usableFablePct)) return "";
+            return "实际可用 " + java.math.BigDecimal.valueOf(usableFablePct)
+                    .setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "%";
+        }
     }
     static final class Account {
-        String label, email, plan, observedAt;
+        String label, email, plan, observedAt, accountKey;
+        boolean failed, cached;
+        List<Quota.Issue> issues;
+        Wallet wallet;
+        transient int index; // Position within the provider for anonymous labels.
         List<Window> windows;
+        String notice(long now) {
+            Quota.Issue issue = Quota.Issue.first(issues, null);
+            String message = issue == null ? "" : issue.message;
+            if (failed || issue != null && issue.retained()) {
+                boolean hasReading = windows.stream().anyMatch(w -> w.usedPct != null || w.rawUsedPct != null);
+                if (!hasReading) return "刷新失败，暂未获取用量，请稍后再试";
+                if (message.isEmpty()) message = "刷新失败，显示上次读数";
+                return Quota.Issue.retained(message, observedAt, now);
+            }
+            if (cached && message.isEmpty()) return Quota.time(observedAt) > 0
+                    ? "缓存 · " + Quota.when(Quota.time(observedAt), now) + "的读数" : "显示缓存数据，实际更新时间未知";
+            return message;
+        }
+
         Window week() {
             for (Window w : windows) if ("7d".equals(w.period)) return w;
             return null;
         }
     }
     static final class Window {
-        String period, resetAt;
+        String period, resetAt, status;
+        List<Quota.Issue> issues;
         Double usedPct, rawUsedPct, capPct, expectedUsedPct, weight;
         Double rawExpected() {
-            if (capPct == null || expectedUsedPct == null) return null;
+            if (capPct == null || expectedUsedPct == null || rawUsedPct == null || Quota.time(resetAt) == 0) return null;
             return capPct * expectedUsedPct / 100;
         }
         boolean estimated;
+        boolean isEstimate() { return estimated || "estimated".equals(status); }
+
+        String notice(Account account) {
+            Quota.Issue issue = Quota.Issue.first(issues, period);
+            if (issue != null) return issue.message;
+            if (isEstimate()) return "重置后还没有新读数，暂按满额估算";
+            if (usedPct == null || "missing".equals(status)) return "暂未获取用量，请稍后再看";
+            if (Quota.time(resetAt) > 0) return "";
+            if ("5h".equals(period) && rawUsedPct != null && rawUsedPct == 0 && usedPct == 0) {
+                // Older services omit status. Never infer inactivity from a cached or failed zero.
+                boolean valid = !account.failed && !account.cached && (status == null || "unused".equals(status));
+                return valid && resetAt == null ? "尚未使用" : "";
+            }
+            return "未返回重置时间，暂时无法计算配速";
+        }
+
         String name() {
             if ("5h".equals(period)) return "5 小时";
             if ("fable/7d".equals(period)) return "Fable 周";
             return "7 天";
         }
     }
-    static final class Wallet {
-        Double credits;
-        List<String> expiries;
-        boolean partial;
-        String amount() {
-            return (credits == null ? "—" : String.format(java.util.Locale.ROOT, "%.2f", credits)) + " 积分";
-        }
-        String cards() { return (expiries == null ? "—" : expiries.size()) + " 张重置卡"; }
-    }
 
     Detail detail(String id, long now) {
         Detail d = details.get(id);
-        return d != null && now - d.received < 86_400_000L ? d : null;
+        if (d == null || session == null || now - d.received >= 86_400_000L) return null;
+        // A failed fetch can retain a snapshot obtained with broader permissions.
+        if (d.accounts != null && !session.has("detail")) return null;
+        if ("codex".equals(id) && !session.has("wallet") && (d.wallet != null
+                || d.accounts != null && d.accounts.stream().anyMatch(a -> a.wallet != null))) return null;
+        return d;
     }
 
     Store copy() {
@@ -113,10 +171,22 @@ final class Store {
             } else {
                 Detail d = Quota.JSON.fromJson(text, Detail.class);
                 if (!path.equals("pools/" + d.id)) throw new IllegalArgumentException();
-                if (d.fable != null && d.fable.observedAt == null) d.fable.observedAt = d.observedAt;
-                if (!session.has("wallet")) d.wallet = null;
+                if (d.fable != null) {
+                    d.fable.period = "fable/7d";
+                    if (d.fable.observedAt == null) d.fable.observedAt = d.observedAt;
+                    if (d.fable.events != null) {
+                        d.fable.events.removeIf(e -> e == null || Quota.time(e.at) == 0);
+                        d.fable.events.sort(Comparator.comparingLong(e -> Quota.time(e.at)));
+                    }
+                }
+                boolean wallets = "codex".equals(d.id) && session.has("wallet");
+                if (!wallets) d.wallet = null;
+                else if (d.wallet != null) d.wallet.acceptLegacyTotal();
                 if (!session.has("detail")) d.accounts = null;
+                int index = 0;
                 if (d.accounts != null) for (Account a : d.accounts) {
+                    a.index = index++;
+                    if (!wallets) a.wallet = null;
                     if (a.windows == null || a.windows.contains(null)) throw new IllegalArgumentException();
                     if (a.email != null && !a.email.trim().isEmpty()) a.label = a.email.trim();
                     if (a.label == null || a.label.trim().isEmpty()) a.label = "账号";

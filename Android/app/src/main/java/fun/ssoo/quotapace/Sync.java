@@ -89,8 +89,10 @@ final class Sync {
                     state = next;
                 } catch (Exception e) {
                     Store error = state.copy();
-                    if (e instanceof Api.Http http && (http.status == 401 || http.status == 403))
-                        error.message = "服务器 Token 无效或未获授权，请核对后重新连接";
+                    if (e instanceof Api.Http http && http.status == 401)
+                        error.message = "服务器 Token 无效，请核对后重新连接";
+                    else if (e instanceof Api.Http http && http.status == 403)
+                        error.message = "此设备未获授权，请联系服务器管理员";
                     else if (e instanceof java.io.IOException)
                         error.message = "无法连接，请检查 HTTPS 地址和网络，再重试";
                     else error.message = "无法安全保存数据，请检查系统密钥和服务响应";

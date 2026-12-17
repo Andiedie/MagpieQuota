@@ -30,6 +30,7 @@ struct QuotaEntry: TimelineEntry {
     let configuration: QuotaConfiguration
     let snapshot: Snapshot?
     let connected: Bool
+    var syncNotice: String?
 }
 
 struct QuotaTimeline: AppIntentTimelineProvider {
@@ -48,9 +49,17 @@ struct QuotaTimeline: AppIntentTimelineProvider {
 
     func timeline(for configuration: QuotaConfiguration, in context: Context) async -> Timeline<QuotaEntry> {
         // All instances share one fetch. Reloading after a manual sync reuses that snapshot.
-        _ = try? await Repository.shared.sync(minimumAge: 15 * 60)
+        let connected = (try? SharedStore.live.session()) != nil
+        var notice: String?
+        if connected {
+            do { _ = try await Repository.shared.sync(minimumAge: 15 * 60) }
+            catch ServiceError.expired { notice = "连接已失效，请重新连接" }
+            catch ServiceError.forbidden { notice = "当前连接无权查看额度" }
+            catch { notice = "同步失败，轻点查看" }
+        }
         let now = Date()
-        let first = entry(configuration, at: now)
+        var first = entry(configuration, at: now)
+        first.syncNotice = notice
         let changes = first.snapshot?.summary.transitions(from: now) ?? []
         let future = changes.map { QuotaEntry(date: $0, configuration: configuration, snapshot: first.snapshot, connected: first.connected) }
         let due = now.addingTimeInterval(Summary.widgetRefreshInterval)
@@ -109,8 +118,7 @@ struct QuotaWidgetView: View {
                     BrandTitle(compact: true)
                     Spacer(minLength: 2)
                     if offline { Text("离线").font(.caption).foregroundStyle(.orange) }
-                    if !pools.isEmpty {
-                        let oldest = pools.compactMap(\.observedAt).min()
+                    if let oldest = pools.compactMap(\.observedAt).min() {
                         Text("最早 \(Stamp.time(oldest, now: entry.date))").font(.caption).foregroundStyle(.secondary)
                     }
                 }.lineLimit(1).minimumScaleFactor(0.7).contentShape(Rectangle())
@@ -126,7 +134,8 @@ struct QuotaWidgetView: View {
 
     private var empty: some View {
         VStack(spacing: 5) {
-            if !entry.connected { Text("连接服务器") }
+            if let notice = entry.syncNotice { Text(notice) }
+            else if !entry.connected { Text("连接服务器") }
             else if fixed != nil && entry.snapshot != nil { Text("请长按重新选择供应商") }
             else { Text("暂无读数，轻点查看") }
         }.font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
@@ -19,9 +20,12 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "Server"))
 import preferences
 from service import Handler, LocalServer, Store, save
+from Web.tests.issues import check_issues
+from Web.tests.wallet import check_wallet, refresh, replay
 
 CADDY = (ROOT / "Caddyfile.example").read_text()
 CSP = CADDY.split('Content-Security-Policy "', 1)[1].split('"', 1)[0]
@@ -43,6 +47,11 @@ def check_site():
     }
 
 
+class BrowserServer(LocalServer):
+    # Unlike production, this one TLS listener serves assets, module preloads and API calls.
+    request_queue_size = 32
+
+
 class Site(Handler, SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Content-Security-Policy", CSP)
@@ -51,7 +60,18 @@ class Site(Handler, SimpleHTTPRequestHandler):
     def __init__(self, *args):
         super().__init__(*args, directory=str(ROOT / "public"))
 
+    def send_json(self, code, body, *, cookie=None):
+        # A service worker can bypass Playwright page.route in WebKit. Substitute only
+        # successful, authenticated data responses on this local test server.
+        if code == 200 and self.path == "/web/data":
+            body = getattr(self.server.store, "fixture_response", body)
+        return super().send_json(code, body, cookie=cookie)
+
     def do_GET(self):
+        gate = getattr(self.server.store, "gate", None)
+        if gate and self.path == gate[0]:
+            gate[1].set()
+            gate[2].wait(timeout=15)
         if self.path == "/web/data" and getattr(self.server.store, "pause", False):
             self.server.store.pause = False
             self.server.store.started.set()
@@ -76,7 +96,7 @@ def sample():
         ("codex", [31, 90]),
         ("gemini", [22]),
     ]:
-        items = []
+        items: list[dict] = []
         for i, value in enumerate(values):
             day = 86400
             reset = now + [9000, 70000, 150000, 268000, 302000, 422000, 506000][i]
@@ -110,11 +130,14 @@ def sample():
                     "read": now - 180 - i * 60,
                     "windows": windows,
                     "excluded": [] if plan == "max" else ["fable/7d"],
-                    "credits": 62.75,
-                    "quantity": 2,
-                    "expiries": [now + day * (2 + i), None],
                 }
             )
+            if name == "codex":
+                items[-1].update(
+                    credits=0 if i else 12.5,
+                    quantity=0 if i else 2,
+                    expiries=[] if i else [now + 4 * 3600, None],
+                )
             if i != 2:
                 items[-1]["email"] = (
                     LONG_EMAIL if name == "claude" and i == 1 else f"{name}.team{i + 1}@example.org"
@@ -130,7 +153,7 @@ def capture(page, path, *, full_page=False):
     page.mouse.move(0, 0)
     page.evaluate("""async () => {
         await Promise.all([...document.images].filter(img => img.offsetWidth).map(img => img.decode()));
-        await Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition)
+        await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity)
             .map(a => a.finished.catch(() => {})));
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     }""")
@@ -282,6 +305,9 @@ def check_offline(page, store):
     try:
         page.get_by_role("button", name="立即同步").click()
         expect(page.locator("#notice")).to_contain_text("上次成功读取")
+        timestamp = page.locator("#last-sync time").get_attribute("datetime")
+        assert page.locator("#notice time").count() == 1, page.locator("#notice").inner_text()
+        expect(page.locator("#notice time")).to_have_attribute("datetime", timestamp)
         assert page.locator(".pool .quota").all_text_contents() == before
         page.get_by_role("button", name="设置", exact=True).click()
         page.get_by_role("button", name="本机显示").click()
@@ -293,7 +319,7 @@ def check_offline(page, store):
         expect(dialog.get_by_role("button", name="取消")).to_be_focused()
         assert store.devices()[0]["id"] == device_id
         page.keyboard.press("Escape")
-        page.get_by_role("button", name="完成").click()
+        page.get_by_role("button", name="关闭设置").click()
     finally:
         page.context.set_offline(False)
     expect(page.locator("#notice")).to_be_empty()
@@ -364,6 +390,107 @@ def check_logout(page, store, out=None):
     )
 
 
+@contextmanager
+def waiting_for(store, path):
+    # Let a real response finish only after the intermediate UI has been inspected.
+    started, release = threading.Event(), threading.Event()
+    store.gate = (path, started, release)
+    try:
+        yield started
+    finally:
+        store.gate = None
+        release.set()
+
+
+def connect_wait(page, store, box):
+    button = page.locator("#connect")
+    with waiting_for(store, "/web/data") as requested:
+        button.click()
+        assert requested.wait(timeout=15)
+        expect(button).to_be_disabled()
+        expect(button).to_have_attribute("aria-busy", "true", timeout=1000)
+        assert button.bounding_box() == box
+        expect(page.locator("#token")).to_have_value("")
+        expect(page.locator("#loading")).to_be_hidden()
+    expect(button).to_be_enabled()
+
+
+def check_loading(page, store, out):
+    brand = page.locator(".brand").bounding_box()
+    with waiting_for(store, "/web/data") as requested:
+        page.reload(wait_until="domcontentloaded")
+        assert requested.wait(timeout=15)
+        loading = page.locator("#loading")
+        expect(loading).to_be_visible()
+        assert page.locator(".brand").bounding_box() == brand
+        expect(page.locator("#pair:visible, #board:visible")).to_have_count(0)
+        assert not loading.inner_text().strip(), "unexpected loading text"
+        assert not loading.locator("button, input, a").count()
+        assert "@example.org" not in page.content()
+        sample = loading.locator(".track").first
+        expect(sample).to_be_visible()
+        track = sample.bounding_box()
+        assert loading.evaluate("e => e.scrollWidth <= e.clientWidth")
+        if out:
+            capture(page, out / f"{page.context.browser.browser_type.name}-loading.png")
+    expect(page.locator("#board")).to_be_visible()
+    expect(loading).to_be_hidden()
+    assert page.locator(".brand").bounding_box() == brand
+    real = page.locator(".pool > .weekly > .track").first.bounding_box()
+    for key in ("x", "y", "width"):
+        assert abs(track[key] - real[key]) < 2, (track, real)
+    # Restoring a history entry must clear old data without flashing the sign-in form.
+    page.emulate_media(reduced_motion="reduce")
+    with waiting_for(store, "/web/data") as requested:
+        initial = loading.evaluate("""e => {
+            getComputedStyle(e).opacity;
+            window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}));
+            return getComputedStyle(e).opacity;
+        }""")
+        assert requested.wait(timeout=15)
+        assert initial == "0", "quick requests must skip the placeholder even with reduced motion"
+        expect(page.locator("#pair")).to_be_hidden()
+        expect(loading).to_have_css("opacity", "1")
+        expect(loading.locator(".block").first).to_have_css("animation-name", "none")
+        assert "@example.org" not in page.content()
+    expect(page.locator("#board")).to_be_visible()
+    expect(loading).to_be_hidden()
+    page.emulate_media(reduced_motion="no-preference")
+
+
+def check_pending_controls(page, store):
+    # The existing readings stay legible during a manual sync.
+    before = page.locator(".pool .quota").all_text_contents()
+    with waiting_for(store, "/web/data") as requested:
+        page.locator("#refresh").click()
+        assert requested.wait(timeout=15)
+        expect(page.locator("#loading")).to_be_hidden()
+        assert page.locator(".pool .quota").all_text_contents() == before
+        expect(page.locator("#refresh")).to_be_disabled()
+        assert page.locator("#refresh svg").evaluate(
+            "e=>parseFloat(getComputedStyle(e).animationDelay) > 0"
+        )
+    expect(page.locator("#refresh")).to_be_enabled()
+    with waiting_for(store, "/web/settings") as requested:
+        page.get_by_role("button", name="设置", exact=True).click()
+        assert requested.wait(timeout=15)
+        expect(page.locator("#settings-message")).to_be_empty()
+        editor = page.locator("#editor")
+        expect(editor).to_have_attribute("aria-busy", "true")
+        expect(editor.locator("h2")).to_have_text("Magpie 来源")
+        expect(editor.locator("input,button")).to_have_count(0)
+        heading = editor.locator("h2").bounding_box()
+        page.locator('[data-tab="refresh"]').click()
+        expect(editor.locator("h2")).to_have_text("刷新条件")
+        page.locator('[data-tab="device"]').click()
+        expect(page.locator("#device")).to_be_visible()
+        page.locator('[data-tab="sources"]').click()
+    expect(editor).to_have_attribute("aria-busy", "false")
+    expect(editor.get_by_role("switch", name="Gemini CLI")).to_be_visible()
+    assert editor.locator("h2").bounding_box() == heading
+    page.get_by_role("button", name="关闭设置").click()
+
+
 def check_overlap(page, store):
     # An in-flight snapshot must not prevent fresh data after a settings save.
     store.started = threading.Event()
@@ -378,13 +505,14 @@ def check_overlap(page, store):
         expect(page.locator('.pool[data-provider="gemini"] .pct')).to_have_text("—")
         page.get_by_role("switch", name="Gemini CLI").click()
         expect(page.locator('.pool[data-provider="gemini"] .pct')).not_to_have_text("—")
-        page.locator("#done").click()
+        page.get_by_role("button", name="关闭设置").click()
     finally:
         store.release.set()
 
 
 def check_hover(page, selector):
-    for item in [page.locator(selector).first, page.locator(selector).last]:
+    items = page.locator(selector)
+    for item in items.all() if selector == ".pool" else [items.first, items.last]:
         item.hover()
         assert item.evaluate("""node => {
             const s = getComputedStyle(node);
@@ -393,6 +521,141 @@ def check_hover(page, selector):
                 && parseFloat(s.borderRadius) >= 9;
         }"""), selector
         expect(item).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
+        if selector == ".pool":
+            gaps = item.evaluate("""button => {
+                const card = button.parentElement;
+                const outer = card.getBoundingClientRect(), inner = button.getBoundingClientRect();
+                const radius = node => parseFloat(getComputedStyle(node).borderRadius);
+                return [inner.left - outer.left, inner.top - outer.top,
+                    outer.right - inner.right, outer.bottom - inner.bottom,
+                    radius(card) - radius(button)];
+            }""")
+            assert gaps == [0] * 5, f"Provider hover inset (left, top, right, bottom, radius): {gaps}"
+
+
+def check_email_privacy(page, store, out):
+    engine = page.context.browser.browser_type.name
+    phone = page.viewport_size["width"] <= 800
+    eye = page.get_by_role("button", name="隐藏邮箱", exact=True)
+    reveal = page.get_by_role("button", name="显示邮箱", exact=True)
+    owners = page.locator(".entry .owner")
+    rows = page.locator(".entry")
+
+    def check_hidden(numbers):
+        expect(reveal).to_be_visible()
+        expect(reveal).to_have_attribute("title", "显示邮箱")
+        expect(reveal.locator("use")).to_have_attribute("href", "#eye-off")
+        expect(owners).to_have_text([f"账号 {number}" for number in numbers])
+        # Check hidden panels, attributes and accessible names as well as rendered text.
+        markup = page.content() + page.locator("body").aria_snapshot()
+        assert "@example.org" not in markup and "账号 0003" not in markup
+        assert "@example.org" not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
+
+    expect(eye).to_be_visible()
+    expect(eye).to_have_attribute("title", "隐藏邮箱")
+    assert eye.evaluate("e => !!e.closest('#tools')")
+    size = page.viewport_size
+    page.set_viewport_size(dict(size, width=320))
+    age = page.locator("#last-sync time")
+    stamp = age.text_content()
+    age.evaluate("e => e.textContent = '59 分钟前'")
+    assert page.locator(".toolbar").evaluate("""bar => {
+        const box = name => bar.querySelector(name).getBoundingClientRect();
+        const age = box('#last-sync'), eye = box('#privacy');
+        return age.left >= box('.brand').right + 6 && age.height < 22 &&
+            eye.width >= 44 && eye.height >= 44 && box('#refresh').right <= innerWidth;
+    }""")
+    age.evaluate("(e,stamp) => e.textContent = stamp", stamp)
+    page.set_viewport_size(size)
+    expect(eye.locator("use")).to_have_attribute("href", "#eye")
+    storage = page.evaluate("JSON.stringify(localStorage)")
+    rows.nth(1).locator("summary").click()
+    amounts = rows.locator("summary .amount").all_text_contents()
+    eye.press("Enter")
+    check_hidden(range(1, 8))
+    expect(reveal).to_be_focused()
+    expect(page.locator(".entry[open] .owner")).to_have_text("账号 2")
+    assert rows.locator("summary .amount").all_text_contents() == amounts
+    assert page.evaluate("JSON.stringify(localStorage)") == storage
+    if out:
+        capture(page, out / f"{engine}-private.png")
+    with waiting_for(store, "/web/data") as requested:
+        page.locator("#refresh").click()
+        assert requested.wait(timeout=15)
+        check_hidden(range(1, 8))
+    expect(page.locator("#refresh")).to_be_enabled()
+    check_hidden(range(1, 8))
+    expect(page.locator(".entry[open] .owner")).to_have_text("账号 2")
+    if phone:
+        page.locator("#back").click()
+    page.locator("#fable").click()
+    check_hidden(range(1, 8))
+    if phone:
+        page.locator("#back").click()
+    page.locator('.pool[data-provider="codex"]').click()
+    check_hidden([1, 2])
+    page.get_by_role("button", name="设置", exact=True).click()
+    expect(page.locator("#tools")).to_be_hidden()
+    assert not page.get_by_role("button", name="完成", exact=True).count(), "redundant Done"
+    page.get_by_role("button", name="关闭设置").click()
+    check_hidden([1, 2])
+    page.reload()
+    expect(page.locator("#board")).to_be_visible()
+    check_hidden(range(1, 8))
+    # A cached history page should never restore the previously visible names.
+    reveal.click()
+    page.evaluate("""() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted:true}));
+        sessionStorage.setItem('qp.hideEmails','1');
+    }""")
+    assert "@example.org" not in page.content()
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    expect(page.locator("#board")).to_be_visible()
+    check_hidden(range(1, 8))
+    if phone:
+        page.locator('.pool[data-provider="claude"]').click()
+    rows.first.locator("summary").click()
+    reveal.click()
+    expect(eye).to_be_visible()
+    expect(page.locator(".entry[open] .owner")).to_have_text("claude.team1@example.org")
+    expect(owners.nth(1)).to_have_text(LONG_EMAIL)
+    expect(owners.nth(2)).to_have_text("账号 0003")
+    rows.first.locator("summary").click()
+    assert page.evaluate("JSON.stringify(localStorage)") == storage
+
+
+def check_pinned(page, source, phone, out):
+    size = page.viewport_size
+    page.set_viewport_size(dict(size, height=630))
+    stage = page.locator("#stage")
+    header = stage.locator(".provider-head")
+    y = header.bounding_box()["y"]
+    stage.evaluate("s => s.scrollTop = s.scrollHeight")
+    assert stage.evaluate("s => s.scrollTop > 150")
+    assert abs(header.bounding_box()["y"] - y) <= 1, "Provider summary scrolled away"
+    assert header.evaluate("""h => {
+        const b = h.getBoundingClientRect();
+        return h.contains(document.elementFromPoint(b.x + 20, b.bottom - 6)) &&
+            getComputedStyle(h).backgroundColor !== 'rgba(0, 0, 0, 0)';
+    }""")
+    if out:
+        capture(page, out / f"{page.context.browser.browser_type.name}-pinned.png")
+    if phone:
+        expect(page.locator("#back")).to_be_visible()
+    stage.evaluate("s => s.scrollTop = 0")
+    page.set_viewport_size(size)
+
+
+def check_detail_events(page, source, mode):
+    expected = [e for e in source["forecast"]["events"] if e["id"] == "claude"]
+    fable = source["details"]["claude"]["fable"]["events"]
+    assert len(expected) == 7 and len(fable) == 3
+    for period, events in [("common", expected), ("fable", fable)]:
+        rows = page.locator(f"#accounts .schedule.{period} li")
+        expect(rows).to_have_count(len(events))
+        for row, event in zip(rows.all(), events):
+            expect(row.locator("time")).to_have_attribute("datetime", event["at"])
+            expect(row.locator(".gain")).to_have_text(recovery(event, mode))
 
 
 def check_owners(page):
@@ -494,6 +757,8 @@ def set_perspective(page, label):
     settings = page.get_by_role("button", name="设置", exact=True)
     settings.press("Enter")
     expect(page.get_by_role("button", name="来源", exact=True)).to_be_focused()
+    assert page.get_by_role("button", name="完成", exact=True).count() == 0
+    expect(page.locator("#tabs h3")).to_have_count(0)
     device = page.get_by_role("button", name="本机显示", exact=True)
     device.click()
     expect(page.locator('#tabs [aria-pressed="true"]')).to_have_text(["本机显示"])
@@ -509,8 +774,64 @@ def set_perspective(page, label):
     expect(group.get_by_role("button", pressed=True)).to_have_text(label)
     expect(page.locator('#navigation [aria-pressed="true"]')).to_have_count(1)
     expect(page.locator("#mobile-settings")).to_have_attribute("aria-pressed", "true")
-    page.get_by_role("button", name="完成").press("Enter")
+    page.keyboard.press("Escape")
     expect(settings).to_be_focused()
+
+
+def check_older_claude(page, store):
+    page.locator("#fable").click()
+    data = refresh(page)
+    details = data["details"]["claude"]
+    first = details["fable"].pop("events")[0]
+    week = next(w for w in details["accounts"][0]["windows"] if w["period"] == "7d")
+    week.update(usedPct=0, rawUsedPct=0, estimated=False)
+    replay(page, store, data)
+    schedule = page.locator(".schedule.fable")
+    expect(schedule.locator("li")).to_have_count(1)
+    expect(schedule.locator("time")).to_have_attribute("datetime", first["at"])
+    mode = page.locator(".provider-head .weekly small").inner_text()
+    expect(schedule.locator(".gain")).to_have_text(recovery(first, mode))
+    amount = page.locator('.entry [data-period="7d"] .amount').first
+    expect(amount).to_have_text("0%" if mode == "已用" else "100%")
+    details["fable"]["recoveryPp"] = None
+    replay(page, store, data)
+    expect(schedule.locator(".gain")).to_have_text("—")
+    refresh(page)
+    if page.locator("#back").is_visible():
+        page.locator("#back").click()
+
+
+def check_return(page):
+    size = page.viewport_size
+    page.set_viewport_size({"width": 360, "height": 570})
+    page.locator("#home").click()
+    overview = page.locator("#overview")
+    card = page.locator('.pool[data-provider="claude"]')
+    overview.evaluate("n => n.scrollTop = 48")
+    old = overview.evaluate("n => n.scrollTop")
+    assert old > 0
+    page.locator("#fable").click()
+    row = page.locator(".entry summary").nth(4)
+    row.focus()
+    row.press("Enter")
+    expect(page.locator(".entry[open]")).to_have_count(1)
+    assert row.evaluate("""s => {
+        const b = s.getBoundingClientRect();
+        return b.top >= document.querySelector('.provider-head').getBoundingClientRect().bottom - 1
+            && s.contains(document.elementFromPoint(b.x + 20, b.y + 20));
+    }"""), "Expanded account obscured by sticky header"
+    page.locator("#stage").evaluate("n => n.scrollTop = n.scrollHeight")
+    page.locator("#back").press("Enter")
+    assert overview.evaluate("n => n.scrollTop") == old, "Lost position returning to overview"
+    assert card.evaluate("n => n === document.activeElement"), "Return focus missed the provider"
+    card.press("Enter")
+    expect(page.locator(".entry[open] summary")).to_have_count(1)
+    page.locator(".entry[open] summary").press("Enter")
+    page.locator("#back").click()
+    overview.evaluate("n => n.scrollTop = 0")
+    page.set_viewport_size(size)
+    for card in page.locator("#pools .pool").all():
+        expect(card.locator(".chev")).to_be_visible(timeout=1000)
 
 
 def check_narrow(page, store, engine, out):
@@ -544,7 +865,13 @@ def check_narrow(page, store, engine, out):
     page.locator(".pool").first.click()
     expect(page.locator("#accounts h2")).to_contain_text(name)
     expect(page.locator(".tier").nth(1)).to_contain_text(name)
-    fits("#stage, #accounts h2, .tier, .owner")
+    fits("#stage, #accounts h2, .tier, .identity-line .owner, .reset-owners")
+    # Inline owner names can wrap across several lines and have zero clientWidth.
+    assert page.locator(".reset-owners .owner").evaluate_all("""names => names.length && names.every(n => {
+        const parent = n.parentElement.getBoundingClientRect();
+        return n.getClientRects().length && [...n.getClientRects()].every(r =>
+            r.width > 0 && r.left >= parent.left - 1 && r.right <= parent.right + 1);
+    })""")
     beside_logo(page.locator("#accounts h2"))
     if out:
         capture(page, out / f"{engine}-narrow.png")
@@ -559,6 +886,42 @@ def check_narrow(page, store, engine, out):
     page.set_viewport_size(size)
 
 
+def check_permissions(page, store):
+    # The same-origin check is independent of both login and the management scope.
+    grant = store.devices()[0]["id"]
+    with patch.object(Site, "web_request", return_value=False):
+        page.get_by_role("button", name="设置", exact=True).click()
+        expect(page.locator("#shared")).to_contain_text("同源")
+        expect(page.locator("#shared")).not_to_contain_text("只读")
+        page.get_by_role("button", name="关闭设置").click()
+        with page.expect_response("**/web/data") as response:
+            page.locator("#refresh").click()
+        assert response.value.status == 403
+        expect(page.locator("#pair-error")).to_contain_text("同源")
+        expect(page.locator(".entry, .pool")).to_have_count(0)
+        assert "@example.org" not in page.content()
+        page.locator("#token").fill("test-only")
+        with page.expect_response("**/web/pair") as response:
+            page.locator("#connect").click()
+        assert response.value.status == 403
+        expect(page.locator("#connect")).to_be_enabled()
+        expect(page.locator("#pair-error")).to_contain_text("同源")
+    assert store.devices()[0]["id"] == grant
+    page.reload()
+    expect(page.locator("#board")).to_be_visible()
+
+    def deny_read(handler):
+        handler.send_json(403, {"error": "forbidden"})
+
+    with patch.object(Site, "do_GET", deny_read):
+        page.locator("#refresh").click()
+        expect(page.locator("#pair-error")).to_contain_text("权限")
+        expect(page.locator("#pair-error")).not_to_contain_text("失效")
+    page.reload()
+    expect(page.locator("#board")).to_be_visible()
+    assert store.devices()[0]["id"] == grant
+
+
 def check_measurements(page, store):
     data = sample()
     del data["claude"]["accounts"][0]["windows"]["7d"]
@@ -568,19 +931,23 @@ def check_measurements(page, store):
     save(store.snapshot, data)
     with page.expect_response(lambda res: res.url.endswith("/web/data")):
         page.locator("#refresh").click()
-    expect(page.locator('.pool[data-provider="claude"] .pct')).to_have_text("—")
+    expect(page.locator('.pool[data-provider="claude"] .weekly .pct')).to_have_text("—")
     expect(page.locator('.pool[data-provider="codex"] .pct')).to_contain_text("≈")
-    expect(page.locator('.pool[data-provider="gemini"]')).to_contain_text("需登录")
-    expect(page.locator('.pool[data-provider="gemini"] .read')).to_have_text("—")
-    expect(page.locator('.pool[data-provider="codex"] .warning')).to_have_text("估算")
+    gemini = page.locator('.pool[data-provider="gemini"]')
+    expect(gemini.locator(".warning")).to_contain_text("登录")
+    expect(gemini.locator(".read")).to_have_text("沿用上次读数")
+    expect(gemini.locator(".read time")).to_have_count(0)
+    expect(page.locator('.pool[data-provider="codex"] .warning')).to_contain_text("估算")
     page.locator('.pool[data-provider="codex"]').click()
     page.locator(".entry summary").first.click()
-    expect(page.locator(".entry").first).to_contain_text("重置后估算")
+    expect(page.locator('.entry [data-period="7d"]').first).to_contain_text("估算")
     if page.locator("#back").is_visible():
         page.locator("#back").click()
     page.locator('.pool[data-provider="claude"]').click()
-    expect(page.locator(".entry summary .amount").first).to_have_text("—")
-    expect(page.locator(".entry summary .track").first).to_have_attribute("aria-label", "原始已用 —")
+    expect(page.locator('.entry summary [data-period="7d"] .amount').first).to_have_text("—")
+    expect(page.locator('.entry summary [data-period="7d"] .track').first).to_have_attribute(
+        "aria-label", "原始已用 —"
+    )
     page.locator(".entry summary").first.click()
     expect(page.locator(".entry").first).to_contain_text("暂无周额度读数")
     save(store.snapshot, sample())
@@ -620,6 +987,7 @@ def check(engine, url, store, out, cert, secret):
             capture(page, out / f"{engine.name}-pair.png", full_page=True)
         address = page.get_by_label("服务器地址", exact=True)
         password = page.get_by_label("Token", exact=True)
+        connect_box = page.locator("#connect").bounding_box()
         expect(address).to_have_value(url.rstrip("/"))
         expect(password).to_have_attribute("type", "password")
         expect(page.locator("#pair-form input")).to_have_count(2)
@@ -639,7 +1007,7 @@ def check(engine, url, store, out, cert, secret):
         assert not store.devices()
         password.fill(secret)
         with page.expect_response(lambda res: res.url.endswith("/web/data")) as reply:
-            page.locator("#connect").click()
+            connect_wait(page, store, connect_box)
         source = reply.value.json()
         expect(page.locator("#board")).to_be_visible()
         check_brand(page)
@@ -651,6 +1019,13 @@ def check(engine, url, store, out, cert, secret):
         assert page.evaluate("Object.keys(localStorage).every(k=>['qp.theme','qp.mode'].includes(k))")
         assert not errors, errors
         expect(page.locator(".pool")).to_have_count(3)
+        for card in page.locator("#pools .block").all():
+            assert card.get_by_role("button").count() == 1, (
+                "One action per provider, including Fable and wallet"
+            )
+            expect(card.locator(".pool .chev")).to_have_count(1)
+        expect(page.locator(".pool #fable")).to_have_count(1)
+        expect(page.locator('[data-provider="codex"] .wallet-line')).to_have_count(1)
         expect(page.locator("#recent .event")).to_have_count(3)
         check_reset_colors(page)
         expect(page.locator("#pools .logo")).to_have_count(3)
@@ -664,7 +1039,7 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator(".pool .count").first).to_have_text("7 个账号")
         assert not any(text in page.content() for text in ["怎么看配速", "已计入通用周额度"])
         for i, pool in enumerate(source["summary"]["pools"]):
-            check_quota(page.locator(".pool").nth(i), pool, "已用")
+            check_quota(page.locator(".pool .weekly").nth(i), pool, "已用")
         fable = source["details"]["claude"]["fable"]
         check_quota(page.locator("#fable"), fable, "已用")
         codex = page.locator('.pool[data-provider="codex"]')
@@ -675,9 +1050,12 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#fable .quota")).to_have_text("已用 28%")
         expect(page.locator("#fable .pace")).to_have_text("-26%")
         if not phone:
-            for selector in [".pool", "#fable", ".entry summary", "#recent .event"]:
+            for selector in [".pool", ".entry summary", "#recent .event"]:
                 check_hover(page, selector)
             page.mouse.move(0, 0)
+            page.locator("#stage, #overview").evaluate_all(
+                "nodes => nodes.forEach(n => n.scrollTop = 0)"
+            )
         if out:
             capture(page, out / f"{engine.name}-board.png")
             if phone:
@@ -704,10 +1082,23 @@ def check(engine, url, store, out, cert, secret):
         check_brand(page)
         expect(page.locator(".entry")).to_have_count(7)
         check_owners(page)
+        expect(page.locator("#accounts .submeter")).to_have_count(1)
+        expect(page.locator("#accounts .weekly .quota")).to_have_count(1)
+        expect(page.locator(".entry .window").filter(has_text="Fable")).to_have_count(3)
+        expect(page.locator(".entry summary .extra-period").filter(has_text="Fable")).to_have_count(3)
+        check_pinned(page, source, phone, out)
+        if phone:
+            assert page.locator(".identity-line").evaluate_all("""items => items.every(item => {
+                const rect = s => item.querySelector(s).getBoundingClientRect();
+                return rect('.chev').left >= rect('.read').right && rect('.chev').top < rect('.read').bottom;
+            })"""), "chevron should stay alongside the time"
+        check_detail_events(page, source, "已用")
         check_readings(page.locator(".entry .read"), source["details"]["claude"]["accounts"])
-        expect(page.locator("#accounts button, #accounts input, #accounts select")).to_have_count(0)
+        expect(page.locator(".entry button, #accounts input, #accounts select")).to_have_count(0)
         expect(page.locator(".entry .tier").nth(1)).to_have_text("Team Premium · 6.25×")
-        expect(page.locator(".entry").first.locator(".amount").first).to_have_text("90%")
+        expect(page.locator(".entry").first.locator('[data-period="7d"] .amount').first).to_have_text(
+            "90%"
+        )
         expect(page.locator("#accounts svg, #accounts canvas, #trend, .axis")).to_have_count(0)
         page.locator(".entry summary").first.click()
         if out:
@@ -722,6 +1113,9 @@ def check(engine, url, store, out, cert, secret):
                 .get_attribute("data-at")
             )
             assert abs(raw - window["capPct"] * window["expectedUsedPct"] / 100) < 0.00001
+        # Privacy checks trigger new snapshots. First compare pace with its original response.
+        page.locator(".entry summary").first.click()
+        check_email_privacy(page, store, out)
         page.locator("#calendar" if phone else "#more").click()
         check_brand(page)
         check_forecast(page, source, "已用")
@@ -739,7 +1133,7 @@ def check(engine, url, store, out, cert, secret):
         page.locator("#fable").click()
         usable = source["details"]["claude"]["usableFablePct"]
         expect(page.locator("#accounts")).to_contain_text(f"可用 {int(usable + 0.5)}%")
-        expect(page.locator(".entry")).to_have_count(3)
+        expect(page.locator(".entry")).to_have_count(7)
         check_quota(page.locator("#accounts .submeter"), fable, "已用")
         check_reset_colors(page)
         if out:
@@ -747,20 +1141,28 @@ def check(engine, url, store, out, cert, secret):
         if phone:
             page.locator("#back").click()
         before = page.locator(".pool .pct").first.inner_text()
+        # Both schedules use the same saved perspective as the overview.
         set_perspective(page, "剩余")
         for i, pool in enumerate(source["summary"]["pools"]):
-            check_quota(page.locator(".pool").nth(i), pool, "剩余")
+            check_quota(page.locator(".pool .weekly").nth(i), pool, "剩余")
         check_quota(page.locator("#fable"), fable, "剩余")
+        if phone:
+            page.locator("#fable").click()
+        check_detail_events(page, source, "剩余")
+        if phone:
+            page.locator("#back").click()
         expect(codex.locator(".quota")).to_have_text("剩余 33%")
         expect(codex.locator(".upcoming")).to_have_text("明天 1:00 重置 +17%")
         after = page.locator(".pool .pct").first.inner_text()
         assert float(before.rstrip("%")) + float(after.rstrip("%")) == 100
-        page.locator('.pool[data-provider="codex"]').click()
+        page.locator('.pool[data-provider="codex"] .wallet-line').click()
         expect(page.locator(".entry")).to_have_count(2)
-        expect(page.locator("#wallet")).to_contain_text("125.5")
-        expect(page.locator("#wallet")).to_contain_text("4 张")
-        page.locator("#wallet summary").click()
-        expect(page.locator("#wallet")).to_contain_text("到期时间未知")
+        expect(page.locator(".provider-head .wallet-line")).to_contain_text("12.50")
+        expect(page.locator(".provider-head .wallet-line")).to_contain_text("2 张")
+        expect(page.locator(".wallet-link, #wallet summary, .balance")).to_have_count(0)
+        expect(page.locator("#wallet .card-expiry")).to_have_count(1)
+        assert "未知" not in page.locator("#accounts").inner_text()
+        check_wallet(page, store, out, capture, set_perspective)
         page.get_by_role("button", name="设置", exact=True).click()
         check_brand(page)
         expect(page.locator('#navigation [aria-pressed="true"]')).to_have_count(1)
@@ -781,15 +1183,15 @@ def check(engine, url, store, out, cert, secret):
         page.locator('[data-theme="dark"]').click()
         page.get_by_label("显示账号数").uncheck()
         expect(page.locator("#device select, #device input[type=number]")).to_have_count(0)
-        page.locator("#done").click()
+        page.get_by_role("button", name="关闭设置").click()
         expect(page.locator('#navigation [aria-pressed="true"]')).to_have_count(1)
         expect(page.locator("#home")).to_have_attribute("aria-pressed", "true")
         violations = page.evaluate("window.violations")
         assert not violations, violations[:3]
-        page.reload()
-        expect(page.locator("#board")).to_be_visible()
+        check_loading(page, store, out)
+        check_pending_controls(page, store)
         expect(page.locator("html")).to_have_class("dark")
-        expect(page.locator(".pool .quota small")).to_have_text(["剩余"] * 3)
+        expect(page.locator(".pool .weekly .quota small")).to_have_text(["剩余"] * 3)
         expect(page.locator('#device [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         expect(page.locator(".pool .count")).to_have_count(0)
         check_reset_colors(page)
@@ -846,7 +1248,11 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator("#board")).to_be_visible()
         check_overlap(page, store)
         check_offline(page, store)
+        check_older_claude(page, store)
+        check_return(page)
         check_narrow(page, store, engine.name, out)
+        check_permissions(page, store)
+        check_issues(page, store, out, capture, set_perspective)
         check_measurements(page, store)
         page.get_by_role("button", name="设置", exact=True).click()
         page.locator('[data-tab="device"]').click()
@@ -868,6 +1274,7 @@ def check(engine, url, store, out, cert, secret):
         assert store.devices()[0]["id"] == replacement
         expect(page.locator("#board")).to_be_visible()
         expect(page.locator("#accounts")).to_be_hidden()
+        expect(page.locator("#tools #privacy")).to_be_hidden()
         expect(page.locator(".entry")).to_have_count(0)
         assert "@example.org" not in page.content()
         if phone:
@@ -876,24 +1283,25 @@ def check(engine, url, store, out, cert, secret):
         store.legacy = True
         page.get_by_role("button", name="设置", exact=True).click()
         expect(page.locator("#shared")).to_contain_text("不支持")
-        page.locator("#done").click()
+        page.get_by_role("button", name="关闭设置").click()
         store.legacy = False
         page.get_by_role("button", name="设置", exact=True).click()
         expect(page.locator("#shared")).to_contain_text("只读")
         expect(page.locator("#shared input")).to_have_count(0)
         page.locator('[data-tab="device"]').click()
         expect(page.get_by_label("同步间隔")).to_have_count(0)
-        page.locator("#done").click()
+        page.get_by_role("button", name="关闭设置").click()
         store.revoke(store.devices()[0]["id"])
         page.locator("#refresh").click()
         expect(page.locator("#pair")).to_be_visible()
+        expect(page.locator("#pair-error")).to_contain_text("授权已失效")
         expect(page.locator(".pool")).to_have_count(0)
         if engine.name == "chromium":
             page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-7"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-13"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )
@@ -912,7 +1320,8 @@ def check(engine, url, store, out, cert, secret):
         assert not errors, errors
         print(
             engine.name,
-            "branding, login, split view, emails, relative times, Fable, signed resets, wallet, "
+            "branding, login, split view, email privacy, relative times, Fable, signed resets, "
+            "wallet ownership, expiry, reordering, permissions, window and account issues, empty forecasts, "
             "refresh, conflicts, local perspective, read-only, CSP, keyboard navigation, long titles, "
             "responsive widths, offline recovery, logout confirmation and device change passed",
         )
@@ -934,7 +1343,7 @@ def main():
     tls.load_cert_chain(args.cert, args.key)
     with (
         tempfile.TemporaryDirectory() as tmp,
-        LocalServer(("127.0.0.1", 0), Site) as api,
+        BrowserServer(("127.0.0.1", 0), Site) as api,
         sync_playwright() as p,
     ):
         api.socket = tls.wrap_socket(api.socket, server_side=True)

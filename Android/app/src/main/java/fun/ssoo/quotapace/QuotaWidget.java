@@ -17,7 +17,59 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-public final class QuotaWidget extends AppWidgetProvider {
+public class QuotaWidget extends AppWidgetProvider {
+    // Android's picker requires a distinct receiver for each initial grid size. Keep the
+    // original component for 4×2 so upgrading does not orphan widgets on existing desktops.
+    public static final class Size5x2 extends QuotaWidget {}
+    public static final class Size3x2 extends QuotaWidget {}
+    public static final class Size2x2 extends QuotaWidget {}
+    public static final class Size1x1 extends QuotaWidget {}
+    public static final class Size2x1 extends QuotaWidget {}
+    public static final class Size3x1 extends QuotaWidget {}
+    public static final class Size4x1 extends QuotaWidget {}
+    public static final class Size5x1 extends QuotaWidget {}
+    public static final class Size3x3 extends QuotaWidget {}
+    public static final class Size4x3 extends QuotaWidget {}
+    public static final class Size5x3 extends QuotaWidget {}
+    public static final class Size4x4 extends QuotaWidget {}
+    public static final class Size5x4 extends QuotaWidget {}
+
+    static final class Preset {
+        final Class<? extends QuotaWidget> type;
+        final int label, width, height;
+
+        Preset(Class<? extends QuotaWidget> type, int label, int width, int height) {
+            this.type = type;
+            this.label = label;
+            this.width = width;
+            this.height = height;
+        }
+
+        ComponentName component(Context c) { return new ComponentName(c, type); }
+    }
+
+    static final Preset[] PRESETS = {
+        new Preset(QuotaWidget.class, R.string.size_4x2, 250, 110),
+        new Preset(QuotaWidget.Size5x2.class, R.string.size_5x2, 320, 110),
+        new Preset(QuotaWidget.Size3x2.class, R.string.size_3x2, 180, 110),
+        new Preset(QuotaWidget.Size2x2.class, R.string.size_2x2, 110, 110),
+        new Preset(QuotaWidget.Size1x1.class, R.string.size_1x1, 40, 40),
+        new Preset(QuotaWidget.Size2x1.class, R.string.size_2x1, 110, 40),
+        new Preset(QuotaWidget.Size3x1.class, R.string.size_3x1, 180, 40),
+        new Preset(QuotaWidget.Size4x1.class, R.string.size_4x1, 250, 40),
+        new Preset(QuotaWidget.Size5x1.class, R.string.size_5x1, 320, 40),
+        new Preset(QuotaWidget.Size3x3.class, R.string.size_3x3, 180, 180),
+        new Preset(QuotaWidget.Size4x3.class, R.string.size_4x3, 250, 180),
+        new Preset(QuotaWidget.Size5x3.class, R.string.size_5x3, 320, 180),
+        new Preset(QuotaWidget.Size4x4.class, R.string.size_4x4, 250, 250),
+        new Preset(QuotaWidget.Size5x4.class, R.string.size_5x4, 320, 250)
+    };
+
+    static boolean owns(Context c, ComponentName component) {
+        for (Preset p : PRESETS) if (p.component(c).equals(component)) return true;
+        return false;
+    }
+
     private static final String REFRESH = "fun.ssoo.quotapace.SYNC";
     private static final int FLAGS = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
 
@@ -60,15 +112,24 @@ public final class QuotaWidget extends AppWidgetProvider {
         for (int id : ids) Prefs.prefs(c).edit().remove("fixed" + id).remove("left" + id).apply();
     }
 
-    @Override public void onDisabled(Context c) { c.getSystemService(AlarmManager.class).cancel(sync(c)); }
+    @Override public void onDisabled(Context c) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(c);
+        for (Preset p : PRESETS) if (manager.getAppWidgetIds(p.component(c)).length != 0) return;
+        c.getSystemService(AlarmManager.class).cancel(sync(c));
+    }
 
     static void updateAll(Context c) {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
-        int[] ids = m.getAppWidgetIds(new ComponentName(c, QuotaWidget.class));
-        if (ids.length == 0) return;
         Store s = Sync.state;
         if (s == null) return;
-        for (int id : ids) m.updateAppWidget(id, views(c, s, id, m.getAppWidgetOptions(id)));
+        boolean active = false;
+        for (Preset p : PRESETS) {
+            for (int id : m.getAppWidgetIds(p.component(c))) {
+                active = true;
+                m.updateAppWidget(id, views(c, s, id, m.getAppWidgetOptions(id), p));
+            }
+        }
+        if (!active) return;
         AlarmManager alarms = c.getSystemService(AlarmManager.class);
         alarms.cancel(sync(c));
         if (s.session != null) {
@@ -78,7 +139,7 @@ public final class QuotaWidget extends AppWidgetProvider {
         }
     }
 
-    private static RemoteViews views(Context c, Store s, int id, Bundle b) {
+    private static RemoteViews views(Context c, Store s, int id, Bundle b, Preset preset) {
         if (Build.VERSION.SDK_INT >= 31) {
             List<SizeF> sizes = b.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
             if (sizes != null && !sizes.isEmpty() && sizes.size() <= 16) {
@@ -87,10 +148,67 @@ public final class QuotaWidget extends AppWidgetProvider {
                 return new RemoteViews(layouts);
             }
         }
-        int w = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 290);
-        int h = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 145);
+        int w = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, preset.width);
+        int h = b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, preset.height);
         return new RemoteViews(render(c, s, id, b.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, w), h),
                 render(c, s, id, w, b.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, h)));
+    }
+
+    private static void placeholder(Context c, RemoteViews root, Store s, int widget, boolean empty) {
+        String hint = s.session == null ? "连接服务器" : !empty ? "重新选择" :
+                !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
+        root.setViewVisibility(R.id.empty, View.VISIBLE);
+        root.setTextViewText(R.id.empty, hint);
+        if (!empty) {
+            Intent config = new Intent(c, WidgetSettings.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget);
+            root.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(c, widget, config, FLAGS));
+        }
+    }
+
+    private static int logo(Quota.Pool p) {
+        return switch (p.id) {
+            case "claude" -> R.drawable.widget_claude;
+            case "codex" -> R.drawable.widget_codex;
+            default -> R.drawable.widget_gemini;
+        };
+    }
+
+    private static RemoteViews strip(Context c, Store s, int widget, int width, int height, String fixed,
+                                     boolean single, boolean left) {
+        RemoteViews root = new RemoteViews(c.getPackageName(), R.layout.strip);
+        root.setOnClickPendingIntent(R.id.widget, open(c, ""));
+        root.removeAllViews(R.id.rows);
+        boolean empty = s.summary == null || s.summary.pools.isEmpty();
+        Quota.Pool pinned = empty || fixed.isEmpty() ? null : s.summary.pool(fixed);
+        if (empty || (!fixed.isEmpty() && pinned == null)) {
+            placeholder(c, root, s, widget, empty);
+            return root;
+        }
+        int count = single ? 1 : Math.min(3, s.summary.pools.size());
+        int cell = width / count;
+        String mode = Prefs.mode(left);
+        for (int i = 0; i < count; i++) {
+            Quota.Pool p = pinned == null ? s.summary.pools.get(i) : pinned;
+            RemoteViews row = new RemoteViews(c.getPackageName(), R.layout.tile);
+            row.setTextViewCompoundDrawables(R.id.name, logo(p), 0, 0, 0);
+            boolean tiny = cell < 70;
+            row.setTextViewText(R.id.name, tiny ? mode : p.label + (s.offline ? " !" : ""));
+            row.setTextViewText(R.id.mode, mode);
+            row.setViewVisibility(R.id.mode, tiny ? View.GONE : View.VISIBLE);
+            row.setTextViewText(R.id.amount, p.amount(left));
+            row.setTextViewText(R.id.pace, Quota.pace(p.paceUsedPp, left));
+            row.setTextColor(R.id.pace, Track.paceColor(p.paceUsedPp));
+            row.setViewVisibility(R.id.pace, cell >= 134 ? View.VISIBLE : View.GONE);
+            row.setTextViewTextSize(R.id.name, TypedValue.COMPLEX_UNIT_DIP, tiny ? 9 : 11);
+            row.setTextViewTextSize(R.id.mode, TypedValue.COMPLEX_UNIT_DIP, 10);
+            row.setTextViewTextSize(R.id.amount, TypedValue.COMPLEX_UNIT_DIP, tiny ? 11 : height < 50 || cell < 90 ? 14 : 17);
+            row.setTextViewTextSize(R.id.pace, TypedValue.COMPLEX_UNIT_DIP, 12);
+            row.setContentDescription(R.id.row, p.label + "，" + mode + p.amount(left) + "，" +
+                    (s.offline ? "离线" : p.widgetState(System.currentTimeMillis())));
+            row.setOnClickPendingIntent(R.id.row, open(c, p.id));
+            root.addView(R.id.rows, row);
+        }
+        return root;
     }
 
     static RemoteViews render(Context c, Store s, int widget, int width, int height) {
@@ -99,13 +217,20 @@ public final class QuotaWidget extends AppWidgetProvider {
         float scale = c.getResources().getConfiguration().fontScale;
         boolean single = WidgetPlan.rows(width, height, scale, fixed) == 1;
         boolean large = WidgetPlan.large(height, scale);
+        if (WidgetPlan.strip(width, height)) return strip(c, s, widget, width, height, fixed, single, left);
         RemoteViews root = new RemoteViews(c.getPackageName(), R.layout.widget);
-        boolean compact = width < 139 * Math.max(1, scale);
+        boolean dense = width < 225 * Math.max(1, scale) || height < 125 * Math.max(1, scale);
+        boolean compact = single ? width < 139 * Math.max(1, scale) : width < 220;
         int side = Math.round((compact ? 5 : 12) * c.getResources().getDisplayMetrics().density);
         int vertical = Math.round(5 * c.getResources().getDisplayMetrics().density);
         root.setViewPadding(R.id.widget, side, vertical, side, vertical);
         root.setTextViewTextSize(R.id.brandName, TypedValue.COMPLEX_UNIT_SP, compact ? 10 : 12);
         root.setViewVisibility(R.id.title, single ? View.GONE : View.VISIBLE);
+        if (dense) {
+            root.setTextViewTextSize(R.id.refresh, TypedValue.COMPLEX_UNIT_DIP, 18);
+            root.setTextViewTextSize(R.id.brandName, TypedValue.COMPLEX_UNIT_DIP, single ? 10 : 11);
+            root.setTextViewTextSize(R.id.title, TypedValue.COMPLEX_UNIT_DIP, 11);
+        }
         root.setTextViewText(R.id.oldest, "");
         root.setViewVisibility(R.id.empty, View.GONE);
         root.removeAllViews(R.id.rows);
@@ -115,36 +240,25 @@ public final class QuotaWidget extends AppWidgetProvider {
         boolean empty = s.summary == null || s.summary.pools.isEmpty();
         Quota.Pool target = empty ? null : fixed.isEmpty() ? s.summary.pools.get(0) : s.summary.pool(fixed);
         if (target == null) {
-            String hint = s.session == null ? "连接服务器" : !empty ? "重新选择" :
-                    !s.permits("summary") || s.denied.contains("summary") ? "未授权" : s.offline ? "离线 · 重试" : "暂时无数据";
-            root.setViewVisibility(R.id.empty, View.VISIBLE);
-            root.setTextViewText(R.id.empty, hint);
-            if (!empty) {
-                Intent config = new Intent(c, WidgetSettings.class).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget);
-                root.setOnClickPendingIntent(R.id.widget, PendingIntent.getActivity(c, widget, config, FLAGS));
-            }
+            placeholder(c, root, s, widget, empty);
             return root;
         }
         String mode = Prefs.mode(left);
-        boolean inlineMode = single || width >= 270 * Math.max(1, scale);
+        boolean inlineMode = single || width >= 270;
         if (single) root.setOnClickPendingIntent(R.id.widget, open(c, target.id));
         else {
             String title = s.offline ? "离线" : "周额度";
-            root.setTextViewText(R.id.title, inlineMode ? title : title + " · " + mode);
-            if (inlineMode) root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
+            root.setTextViewText(R.id.title, inlineMode ? title : dense ? (s.offline ? "离线 " : "") + mode : title + " · " + mode);
+            if (width >= 275 * Math.max(1, scale) && s.summary.oldest() != null)
+                root.setTextViewText(R.id.oldest, "最早 " + Quota.when(s.summary.oldest()));
         }
         long now = System.currentTimeMillis();
         int count = single ? 1 : Math.min(3, s.summary.pools.size());
         for (int i = 0; i < count; i++) {
             Quota.Pool p = single ? target : s.summary.pools.get(i);
             RemoteViews row = new RemoteViews(c.getPackageName(), single ? R.layout.single : R.layout.row);
-            String state = p.state(now);
-            int icon = switch (p.id) {
-                case "claude" -> R.drawable.widget_claude;
-                case "codex" -> R.drawable.widget_codex;
-                default -> R.drawable.widget_gemini;
-            };
-            row.setTextViewCompoundDrawables(R.id.name, icon, 0, 0, 0);
+            String state = p.widgetState(now);
+            row.setTextViewCompoundDrawables(R.id.name, logo(p), 0, 0, 0);
             String name = p.label;
             if (single && s.offline) name += " 离线";
             else if (single && width >= 180 * scale) name += " 周额度";
@@ -160,12 +274,21 @@ public final class QuotaWidget extends AppWidgetProvider {
                 row.setTextViewTextSize(R.id.amount, TypedValue.COMPLEX_UNIT_SP, 17);
                 row.setTextViewTextSize(R.id.pace, TypedValue.COMPLEX_UNIT_SP, 12);
             }
-            String read = "读数 " + Quota.when(p.observedAt);
-            boolean showReset = large || (single && height >= 130 * scale);
+            if (dense) {
+                row.setTextViewTextSize(R.id.name, TypedValue.COMPLEX_UNIT_DIP, 11);
+                row.setTextViewTextSize(R.id.mode, TypedValue.COMPLEX_UNIT_DIP, 10);
+                row.setTextViewTextSize(R.id.pace, TypedValue.COMPLEX_UNIT_DIP, 11);
+                row.setTextViewTextSize(R.id.amount, TypedValue.COMPLEX_UNIT_DIP, single ? 17 : 14);
+                row.setTextViewTextSize(R.id.info, TypedValue.COMPLEX_UNIT_DIP, 10);
+            }
+            String read = Quota.time(p.observedAt) > 0 ? (p.retained() ? "沿用 " : "读数 ") + p.observation() : "";
+            boolean showReset = large || (single && height >= 130 * (dense ? 1 : Math.max(1, scale)));
             String info = read;
-            if (!state.isEmpty() && !(showReset && state.equals("重置待读"))) info += " · " + state;
-            if (showReset) info += "\n" + p.reset(left, now);
-            if (single || large) row.setTextViewText(R.id.info, info);
+            if (!state.isEmpty() && !(showReset && state.equals("重置待读")))
+                info += (info.isEmpty() ? "" : " · ") + state;
+            if (showReset && Quota.time(p.nextResetAt) > 0) info += (info.isEmpty() ? "" : "\n") + p.reset(left, now);
+            if (large || (single && height >= 105)) row.setTextViewText(R.id.info, info);
+            else if (!single && height >= 175 * Math.max(1, scale)) row.setTextViewText(R.id.info, p.reset(left, now));
             else row.setViewVisibility(R.id.info, View.GONE);
             row.setContentDescription(R.id.row, p.label + "，" + mode + p.amount(left) + "，" +
                     Quota.explain(p.paceUsedPp) + "，" + info);

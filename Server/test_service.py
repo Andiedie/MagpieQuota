@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import service
+from quota import iso, parse_wallet
 from service import Store, collect, merge, server
 
 
@@ -96,6 +97,57 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(
             self.req("/v1/mac", token)["groups"]["local|claude"]["accounts"][0]["email"], email
         )
+
+    def test_wallet_access_and_ownership_across_clients(self):
+        now = int(time.time())
+        a = {"id": "first", "plan": "plus", "read": now, "windows": {}}
+        b = dict(a, id="second")
+        token = self.manager()
+        limited = self.store.pair(self.store.invite(["summary", "detail"]), "Android")["token"]
+        summary_only = self.store.pair(self.store.invite(["summary"]), "iPad")["token"]
+        self.req("/v1/pools/codex", summary_only, status=403)
+
+        paid = parse_wallet(
+            {
+                "balance": "12.50 Credits",
+                "resets": {
+                    "count": 3,
+                    "each": [
+                        {"id": "card-private", "until": iso(now + 7200)},
+                        {"id": "card-private", "until": iso(now + 7200)},
+                        {"id": "expired", "until": iso(now - 1)},
+                    ],
+                },
+            }
+        )
+        free = parse_wallet({"balance": "0 credits", "resets": {"count": 0}})
+        for i in range(2):
+            a.update(free if i else paid)
+            b.update(paid if i else free)
+            service.save(self.store.snapshot, {"codex": {"checked": now, "accounts": [a, b]}})
+            pool = self.req("/v1/pools/codex", token)
+            mac = self.req("/v1/mac", token)["groups"]["local|codex"]["accounts"]
+            self.assertEqual(pool["wallet"]["quantity"], 2)
+            self.assertEqual(pool["wallet"]["credits"], 12.5)
+            for j, item in enumerate(pool["accounts"]):
+                wallet = item["wallet"]
+                self.assertEqual(wallet["credits"], 12.5 if i == j else 0)
+                self.assertEqual(wallet["credits"], mac[j]["credits"])
+                dates = [
+                    iso(t + 978307200) if t else None
+                    for t in mac[j]["expiries"]
+                    if t is None or t + 978307200 > now
+                ]
+                self.assertEqual(wallet["expiries"], dates)
+                self.assertEqual(wallet["quantity"], len(dates))
+            self.assertNotIn("card-private", json.dumps([pool, mac]))
+            restricted = self.req("/v1/pools/codex", limited)
+            self.assertIsNone(restricted["wallet"])
+            self.assertNotIn("wallet", restricted["accounts"][0])
+            for path in ("/v1/summary", "/v1/forecast", "/v1/mac"):
+                result = self.req(path, limited if path == "/v1/mac" else token)
+                self.assertNotIn("credits", json.dumps(result))
+                self.assertNotIn("accountKey", json.dumps(result))
 
     def test_sources_are_shared_and_key_is_write_only(self):
         token = self.manager()

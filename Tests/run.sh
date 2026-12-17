@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-name=${1:?pass Live, Render, Example, Integration, Interactive, Menu, or Server}; shift
-case "$name" in Live|Render|Example|Integration|Interactive|Menu|Server) ;; *) exit 2;; esac
+name=${1:?pass Live, Render, Example, Integration, Interactive, Menu, Server, or Command}; shift
+case "$name" in Live|Render|Example|Integration|Interactive|Menu|Server|Command) ;; *) exit 2;; esac
 build_test() {
     set -- "Tests/$name.swift"
     for f in Sources/*.swift; do

@@ -16,7 +16,7 @@ import AppKit
         for k in prefs.selected {
             let item = snap.group(k)
             let pool = item.pool(t)
-            panel.display(prefs, snap, expanded: [.detail(k, "7d")], working: nil, message: nil, now: t)
+            panel.display(prefs, snap, expanded: [.provider(k)], working: nil, message: nil, now: t)
             let labels = views(panel.view).compactMap { $0 as? NSTextField }
             let emails = item.accounts.compactMap(\.email)
             let displayed = emails.filter { value in labels.contains { $0.stringValue == value } }
@@ -27,74 +27,68 @@ import AppKit
                 item.provider, "accounts", item.accounts.count, "emails available", emails.count, "displayed",
                 displayed.count, "truncated", truncated.count)
             guard displayed.count == emails.count else { throw ReadError("Account label did not render") }
-            // Read the account row only. Provider totals and the separate wallet cannot satisfy these checks.
-            for name in item.hasFable ? ["7d", "fable/7d"] : ["7d"] {
-                panel.display(prefs, snap, expanded: [.detail(k, name)], working: nil, message: nil, now: t)
-                let all = views(panel.view)
-                let buttons = all.compactMap { $0 as? RowButton }
-                let accounts = item.accounts.filter { !$0.excluded.contains(name) }
-                var verified = 0
-                var wallets = 0
-                for a in accounts {
-                    let label = a.alias
-                    guard let row = buttons.first(where: { $0.toolTip?.hasPrefix(label + " · ") == true }) else {
-                        throw ReadError("Missing account")
-                    }
-                    let contents = row.superview!.subviews.filter { row.frame.contains($0.frame) }
-                    let fields = contents.compactMap { $0 as? NSTextField }
-                    let text = fields.map(\.stringValue)
-                    let plan = a.planSummary(item.provider)
-                    guard let badge = fields.first(where: { $0.stringValue == plan }),
-                        badge.maximumNumberOfLines == 0 || badge.intrinsicContentSize.width <= badge.frame.width,
-                        row.toolTip?.contains(plan) == true,
-                        row.excluded?.frame.intersects(badge.frame) != true
-                    else { throw ReadError("Missing or truncated account plan") }
-                    let meters = contents.compactMap { $0 as? Meter }
-                    let periods = ["5h", "7d", "fable/7d"].filter { a.windows[$0] != nil }
-                    guard meters.compactMap(\.windowKey) == periods else {
-                        throw ReadError("Window list mismatch")
-                    }
-                    for (meter, id) in zip(meters, periods) {
-                        let window = a.windows[id]!.current(t)
-                        let one = Pool([window], now: t)
-                        let cap = window.cap.flatMap { $0 > 0 && $0 < 100 ? $0 : nil }
-                        let tick = cap.map { limit in one.tick.map { $0 * limit / 100 } } ?? one.tick
-                        let fill = cap == nil ? one.used : window.used.flatMap { $0 >= 0 ? min(100, $0) : nil }
-                        guard meter.used == fill, meter.tick == tick, meter.cap == cap,
-                            text.contains(prefs.perspective.pace(one)),
-                            meter.frame.maxX <= row.frame.maxX
-                        else { throw ReadError("Personal progress mismatch") }
-                        if let deadline = window.reset, !text.contains(relativeTime(deadline, now: t)) {
-                            throw ReadError("Reset time mismatch")
-                        }
-                    }
-                    verified += 1
-                    if item.provider == "codex" {
-                        let balance = a.credits.map { amount($0) + " Credits" } ?? a.balance ?? "Credits 未知"
-                        let count = a.quantity == nil ? "未知" : "\(a.tickets(t).count) 张"
-                        guard text.contains(balance), text.contains("重置卡 " + count) else {
-                            throw ReadError("Missing per-account credits or cards")
-                        }
-                        if let expiry = a.tickets(t).compactMap({ $0 }).min(),
-                            !text.contains(relativeTime(expiry, now: t) + "到期")
-                        {
-                            throw ReadError("Card expiry mismatch")
-                        }
-                        wallets += 1
+            // Read each account once, independent of the provider totals and expiry list.
+            let buttons = views(panel.view).compactMap { $0 as? RowButton }
+            let accounts = item.accounts
+            var verified = 0
+            var wallets = 0
+            for a in accounts {
+                let label = a.alias
+                guard let row = buttons.first(where: { $0.toolTip?.hasPrefix(label + " · ") == true }) else {
+                    throw ReadError("Missing account")
+                }
+                let contents = row.superview!.subviews.filter { row.frame.contains($0.frame) }
+                let fields = contents.compactMap { $0 as? NSTextField }
+                let text = fields.map(\.stringValue)
+                let plan = a.planSummary(item.provider)
+                guard let badge = fields.first(where: { $0.stringValue == plan }),
+                    badge.maximumNumberOfLines == 0 || badge.intrinsicContentSize.width <= badge.frame.width,
+                    row.toolTip?.contains(plan) == true,
+                    row.excluded?.frame.intersects(badge.frame) != true
+                else { throw ReadError("Missing or truncated account plan") }
+                let meters = contents.compactMap { $0 as? Meter }
+                let periods = ["5h", "7d", "fable/7d"].filter { a.windows[$0] != nil }
+                guard meters.compactMap(\.windowKey) == periods else {
+                    throw ReadError("Window list mismatch")
+                }
+                for (meter, id) in zip(meters, periods) {
+                    let window = a.windows[id]!.current(t)
+                    let one = Pool([window], now: t)
+                    let cap = window.cap.flatMap { $0 > 0 && $0 < 100 ? $0 : nil }
+                    let tick = cap.map { limit in one.tick.map { $0 * limit / 100 } } ?? one.tick
+                    let fill = cap == nil ? one.used : window.used.flatMap { $0 >= 0 ? min(100, $0) : nil }
+                    guard meter.used == fill, meter.tick == tick, meter.cap == cap,
+                        text.contains(prefs.perspective.pace(one)),
+                        meter.frame.maxX <= row.frame.maxX
+                    else { throw ReadError("Personal progress mismatch") }
+                    if let deadline = window.reset, !text.contains(relativeTime(deadline, now: t)) {
+                        throw ReadError("Reset time mismatch")
                     }
                 }
-                print(
-                    "PASS account plans and meters", item.provider, name, verified, "wallet rows", wallets,
-                    "5h", accounts.filter { $0.windows["5h"] != nil }.count,
-                    "capped windows", accounts.flatMap { $0.windows.values }.filter { ($0.cap ?? 100) < 100 }.count
-                )
+                verified += 1
+                if item.provider == "codex" {
+                    let credits = (a.credits ?? 0) > 0 ? a.credits.map { amount($0) + " Credits" } : nil
+                    let cards = a.tickets(t)
+                    let count = cards.isEmpty ? nil : "重置卡 \(cards.count) 张"
+                    guard text.first(where: { $0.hasSuffix(" Credits") }) == credits,
+                          text.first(where: { $0.hasPrefix("重置卡") }) == count else {
+                        throw ReadError("Unexpected per-account credits or cards")
+                    }
+                    if let expiry = cards.first ?? nil, !text.contains(relativeTime(expiry, now: t) + "到期") {
+                        throw ReadError("Card expiry mismatch")
+                    }
+                    if credits != nil || count != nil { wallets += 1 }
+                }
             }
-            panel.display(prefs, snap, expanded: [.detail(k, "7d"), .wallet(k)], working: nil, message: nil, now: t)
-            let titles = views(panel.view).compactMap { ($0 as? NSTextField)?.stringValue }
-            let expectedCopies = item.provider == "codex" ? 2 : 1
+            print(
+                "PASS account plans and meters", item.provider, verified, "wallet rows", wallets,
+                "5h", accounts.filter { $0.windows["5h"] != nil }.count,
+                "capped windows", accounts.flatMap { $0.windows.values }.filter { ($0.cap ?? 100) < 100 }.count
+            )
+            let titles = labels.map(\.stringValue)
             for (title, accounts) in Dictionary(grouping: item.accounts, by: { $0.planSummary(item.provider) }) {
-                guard titles.filter({ $0 == title }).count == accounts.count * expectedCopies else {
-                    throw ReadError("Missing plan in account list or wallet")
+                guard titles.filter({ $0 == title }).count == accounts.count else {
+                    throw ReadError("Missing or duplicate account plan")
                 }
             }
             guard pool.remaining != nil, pool.tick != nil else { throw ReadError("Missing selected pool") }

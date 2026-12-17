@@ -64,6 +64,13 @@ struct Preferences: Codable, Equatable {
     var theme: DisplayTheme = .system
     // Local sources, ordering and threshold remain intact while the server is active.
     var server: ServerLink? = nil
+    // Optional local SSH socket imported when retiring the legacy Python client.
+    var identityAgent: String? = nil
+    func localRules(_ rules: JSON) -> JSON {
+        var local = rules
+        if let identityAgent, !identityAgent.isEmpty { local["identity_agent"] = identityAgent }
+        return local
+    }
     private static let serverRows = ["local|claude", "local|codex", "local|agy-cli"]
     func usesFable(_ group: Group) -> Bool {
         group.hasFable && server == nil && fable.contains(group.id)
@@ -124,6 +131,7 @@ extension Preferences {
         showCount = try box.decodeIfPresent(Bool.self, forKey: .showCount) ?? true
         theme = (try? box.decode(DisplayTheme.self, forKey: .theme)) ?? .system
         server = try box.decodeIfPresent(ServerLink.self, forKey: .server)
+        identityAgent = try box.decodeIfPresent(String.self, forKey: .identityAgent)
     }
 }
 struct Snapshot: Codable {

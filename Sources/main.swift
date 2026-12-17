@@ -24,6 +24,12 @@ import AppKit
     }
     func applicationWillTerminate(_ notification: Notification) { dashboard?.shutdown() }
 }
+// The terminal route must exit before constructing NSApplication or starting its timers.
+if CommandLine.arguments.dropFirst().first == "--cli" {
+    let arguments = Array(CommandLine.arguments.dropFirst(2))
+    Task.detached { exit(await QuotaCommand.main(arguments)) }
+    dispatchMain()
+}
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = App()

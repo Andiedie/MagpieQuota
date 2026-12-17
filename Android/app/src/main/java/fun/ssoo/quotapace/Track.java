@@ -16,7 +16,8 @@ final class Track extends View {
         this.used = used;
         this.expected = expected;
         this.cap = cap;
-        setContentDescription("已用 " + Quota.percent(used, false) + "，匀速 " + Quota.percent(expected, false)
+        setContentDescription("已用 " + Quota.percent(used, false)
+                + (expected == null ? "" : "，匀速 " + Quota.percent(expected, false))
                 + (cap == null ? "" : "，上限 " + Quota.percent(cap, false)));
     }
 

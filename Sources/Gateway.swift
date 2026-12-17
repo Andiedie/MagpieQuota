@@ -214,7 +214,7 @@ final class Gateway {
     {
         guard prefs.server == nil else { return Outcome(snapshot: Snapshot(), failed: 1) }
         var out = Outcome(snapshot: previous)
-        let rules = Storage.rules()
+        let rules = prefs.localRules(Storage.rules())
         var shared = [String: [JSON]]()
         let allowed = Set(prefs.sources.map { [$0.id, $0.url, $0.prefix, $0.owner].joined(separator: "|") })
         limits = limits.filter { allowed.contains($0.key) }

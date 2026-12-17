@@ -40,7 +40,7 @@ func render(_ view: NSView, to url: URL) throws {
             let openai = prefs.selected.first(where: { $0.hasSuffix("|codex") }) ?? ""
             let claude = prefs.selected.first(where: { $0.hasSuffix("|claude") }) ?? ""
             let cases: [[Disclosure]] = [
-                [], [.detail(openai, "7d")], [.wallet(openai)], [.detail(claude, "fable/7d")], [],
+                [], [.provider(openai)], [.provider(openai), .provider(claude)], [.provider(claude)], [],
             ]
             for (i, rows) in cases.enumerated() {
                 let panel = QuotaPanel { _ in }

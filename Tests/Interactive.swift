@@ -40,11 +40,42 @@ import QuartzCore
         print("PASS threshold validation and save")
     }
     private func run() {
-        guard let snap: Snapshot = Storage.load("snapshot") else {
-            print("no snapshot")
-            exit(1)
+        var prefs: Preferences
+        let snap: Snapshot
+        if CommandLine.arguments.contains("--demo") {
+            prefs = Preferences.initial(rules: [:])
+            var data = Snapshot()
+            let now = Date()
+            for key in prefs.selected {
+                var group = Group(id: key, accounts: [])
+                for i in 1...(group.provider == "claude" ? 12 : 2) {
+                    let provider = group.provider
+                    let plan = provider == "claude" ? "max" : (provider == "codex" ? "pro" : "Google AI Pro")
+                    let card: JSON = ["provider": provider, "user": "demo-\(provider)-\(i)@example.org", "plan": plan]
+                    var account = Account.parse(card, source: group.source, meta: [:], rules: [:])!
+                    account.read = now
+                    account.cached = false
+                    let keys = provider == "claude" && i == 1 ? ["5h", "7d", "fable/7d"] : ["7d"]
+                    for period in keys {
+                        account.windows[period] = Window(id: account.id, weight: 1, cap: 100, used: Double(20 * (i % 4)),
+                                                         reset: now + 3600 * Double(i))
+                    }
+                    if provider == "codex" && i == 1 {
+                        account.credits = Decimal(string: "12.50")
+                        account.quantity = 2
+                        account.expiries = [now + 7200, nil]
+                    }
+                    group.accounts.append(account)
+                }
+                data.groups[key] = group
+                data.checked[group.source] = now
+            }
+            snap = data
+        } else {
+            guard let cached: Snapshot = Storage.load("snapshot") else { exit(1) }
+            snap = cached
+            prefs = Preferences.load()
         }
-        var prefs = Preferences.load()
         prefs.fable.removeAll()
         let board = Dashboard(prefs: prefs, snapshot: snap, persistent: false)
         board.paint()
@@ -59,7 +90,8 @@ import QuartzCore
         print(
             "status", button.window?.isVisible as Any, button.window?.frame as Any, button.action as Any,
             button.isEnabled)
-        if CommandLine.arguments.count > 2, let rep = button.bitmapImageRepForCachingDisplay(in: button.bounds) {
+        if CommandLine.arguments.count > 2, !CommandLine.arguments[2].hasPrefix("--"),
+           let rep = button.bitmapImageRepForCachingDisplay(in: button.bounds) {
             button.cacheDisplay(in: button.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(
                 to: URL(fileURLWithPath: CommandLine.arguments[2]))
@@ -133,7 +165,7 @@ import QuartzCore
             checkBackdrop()
         }
         checkPlacement()
-        func tap(_ name: String) {
+        func tap(_ name: String, reading: String? = nil) {
             guard
                 let b = all(root).compactMap({ $0 as? TapButton }).first(where: {
                     $0.toolTip?.hasPrefix(name) == true || $0.title == name
@@ -144,7 +176,14 @@ import QuartzCore
             }
             b.scrollToVisible(b.bounds)
             root.layoutSubtreeIfNeeded()
-            let p = NSPoint(x: b.bounds.midX, y: b.bounds.midY)
+            var p = NSPoint(x: b.bounds.midX, y: b.bounds.midY)
+            if let reading {
+                let label = b.superview!.subviews.compactMap { $0 as? NSTextField }.first {
+                    b.frame.contains($0.frame) && $0.stringValue.contains(reading)
+                }
+                guard let label else { print("FAIL secondary reading"); exit(1) }
+                p = label.convert(NSPoint(x: label.bounds.midX, y: label.bounds.midY), to: b)
+            }
             let hit = root.hitTest(b.convert(p, to: root.superview))
             verify(hit === b, "hit test " + name)
             b.performClick(nil)
@@ -203,7 +242,7 @@ import QuartzCore
                 rows.last?.frame as Any)
             verify(rows.count == board.data.group(key).accounts.count, "all accounts visible in the list")
             for row in rows {
-                let bars = meters.filter { row.frame.contains($0.frame) }
+                let bars = meters.filter { $0.superview === row.superview && row.frame.contains($0.frame) }
                 let account = board.data.group(key).accounts.first {
                     row.toolTip?.hasPrefix($0.alias + " · ") == true
                 }!
@@ -233,54 +272,55 @@ import QuartzCore
                 }
             }
         }
-        tap("Codex · ")
+        let demo = CommandLine.arguments.contains("--demo")
+        tap("Codex · ", reading: demo ? "积分" : nil)
         checkAccountList(key, "7d")
         verify(
-            board.expanded == [.detail(key, "7d")] && titles().contains("Claude") && titles().contains("QuotaPace"),
+            board.expanded == [.provider(key)] && titles().contains("Claude") && titles().contains("QuotaPace"),
             "provider stays inline")
         tap(first.alias + " · ")
-        verify(titles().contains("通用倍率") && board.expanded.last == .account(key, "7d", first.id), "inline account")
+        verify(titles().contains("通用倍率") && board.expanded.last == .account(key, first.id), "inline account")
         tap(first.alias + " · ")
         verify(!titles().contains("通用倍率"), "account collapses")
-        tap("查看 OpenAI")
-        verify(
-            board.expanded.last == .wallet(key) && board.expanded.contains(.detail(key, "7d"))
-                && titles().filter { $0 == first.alias }.count >= 2 && titles().contains("重置卡"),
-            "wallet opens alongside account list")
-        tap("查看 OpenAI")
-        tap("Codex · ")
-        tap("Claude · 通用 · ")
-        verify(board.expanded.count == 1, "Claude expands")
-        checkAccountList(claude, "7d")
-        tap("Claude · 通用 · ")
-        guard
-            all(root).compactMap({ $0 as? RowButton }).first(where: {
-                $0.toolTip?.hasPrefix("Claude · Fable · ") == true
-            }) != nil
-        else {
-            print("Fable missing")
-            exit(1)
+        if demo {
+            verify(titles().contains("重置卡") && titles().contains("12.50 Credits"), "card dates and account funds")
         }
-        tap("Claude · Fable · ")
-        verify(board.expanded.last == .detail(claude, "fable/7d"), "Fable inline")
-        checkAccountList(claude, "fable/7d")
+        tap("Codex · ", reading: demo ? "张重置卡" : nil)
+        verify(board.expanded.isEmpty, "card summary closes Codex")
+        tap("Claude · ", reading: "Fable")
+        verify(board.expanded == [.provider(claude)], "Fable expands Claude")
+        verify(titles().contains { $0.hasPrefix("实际可用") }, "Fable allowance in Claude")
+        checkAccountList(claude, "7d + Fable")
         root.layoutSubtreeIfNeeded()
         guard let scroll = all(root).compactMap({ $0 as? NSScrollView }).first, let doc = scroll.documentView
         else { exit(1) }
         verify(scroll.scrollerStyle == .overlay, "overlay style")
         doc.scrollToVisible(NSRect(x: 1, y: doc.bounds.maxY - 2, width: 10, height: 2))
         verify(scroll.documentVisibleRect.maxY >= doc.bounds.maxY - 1, "last recovery visible")
-        tap("Claude · Fable · ")
+        if demo {
+            let header = all(root).compactMap { $0 as? RowButton }.first { $0.toolTip?.hasPrefix("Claude · ") == true }!
+            let pinned = header.convert(header.bounds, to: scroll)
+            verify(scroll.documentVisibleRect.minY > header.frame.minY && abs(pinned.minY - 8) <= 1,
+                   "Claude stays pinned when scrolled to the last forecast")
+            let control = header.excluded!
+            let center = NSPoint(x: control.bounds.midX, y: control.bounds.midY)
+            verify(root.hitTest(control.convert(center, to: root.superview)) === control, "pinned refresh target")
+            let before = scroll.documentVisibleRect.minY
+            tap("Claude · ", reading: "Fable")
+            verify(before > 0 && board.expanded.isEmpty, "pinned Fable folds the provider")
+        } else {
+            tap("Claude · ")
+        }
         verify(board.expanded.isEmpty, "all providers collapse")
         tap("Gemini · ")
         guard let gemini = prefs.selected.first(where: { family(board.data.group($0).provider) == "gemini" })
         else { exit(1) }
-        verify(board.expanded.contains(.detail(gemini, "7d")), "Gemini expands")
+        verify(board.expanded.contains(.provider(gemini)), "Gemini expands")
         checkAccountList(gemini, "7d")
         tap("Gemini · ")
         verify(board.expanded.isEmpty, "last provider collapses")
         verify(pop.contentSize == panel.preferredContentSize, "popover size")
-        print("PASS AppKit hover, independent disclosures, account details, scrolling, placement")
+        print("PASS AppKit hover, provider and account expansion, scrolling, placement")
         let control = all(root).compactMap { $0 as? TapButton }.first { $0.title == "全部刷新" }!
         pop.close()
         board.showPanel()

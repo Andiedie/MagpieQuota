@@ -343,6 +343,16 @@ class Handler(BaseHTTPRequestHandler):
         settings = self.path in ("/v1/settings", "/web/settings")
         browser = self.path in {"/web/pair", "/web/logout", "/web/settings"}
         if browser and not self.web_request():
+            # Unread POST bytes can reset a TLS connection before WebKit gets the
+            # error body. Discard only a bounded payload, without interpreting it.
+            try:
+                size = int(self.headers.get("Content-Length", "-1"))
+                if 0 < size <= (8192 if settings else MAX_BODY) and not self.headers.get(
+                    "Transfer-Encoding"
+                ):
+                    self.rfile.read(size)
+            except (ValueError, OSError):
+                pass
             return self.send_json(403, {"error": "same_origin_required"})
         if not browser and self.path != "/v1/pair" and not settings:
             return self.send_json(404, {"error": "not_found"})

@@ -53,18 +53,39 @@ import AppKit
             expect(settings().count == 1 && board.popup?.isShown != true, "gear opens one settings window alone")
             return settings()[0]
         }
+        func eye(_ title: String) -> NSButton {
+            let header = board.popup!.contentViewController!.view.subviews.compactMap { $0 as? NSButton }
+            let button = header.first { $0.accessibilityLabel() == title }
+            expect(button?.toolTip == title, "email visibility on the mounted popover: " + title)
+            return button!
+        }
         clickMenu()
         expect(board.popup?.isShown == true && settings().isEmpty, "first click only opens overview")
+        eye("隐藏邮箱").performClick(nil)
+        board.handle(.toggle(.calendar))
+        _ = eye("显示邮箱")
+        let calendar = board.popup
+        clickMenu()
+        clickMenu()
+        expect(board.popup !== calendar && board.expanded.isEmpty, "closing the calendar creates a fresh overview")
+        _ = eye("显示邮箱")
         let editor = gear()
         clickMenu()
         expect(board.popup?.isShown == true && settings().isEmpty, "menu click after settings only shows overview")
+        eye("显示邮箱").performClick(nil)
+        _ = eye("隐藏邮箱")
         expect(gear() === editor, "opening settings again preserves the editor")
-        editor.close()
+        let close = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editor.windowNumber, context: nil,
+            characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13)!
+        expect(editor.performKeyEquivalent(with: close), "Command-W closes the settings window")
+        pump(0.12)
+        expect(settings().isEmpty, "keyboard close returns to the menu bar")
         pump(0.12)
         clickMenu()
         expect(board.popup?.isShown == true && settings().isEmpty, "closed settings stay closed")
         clickMenu()
         expect(board.popup?.isShown != true && settings().isEmpty, "no extra windows remain")
-        print("PASS menu clicks, settings exclusivity, editor reuse, close and reopen")
+        print("PASS menu clicks, temporary email visibility, settings exclusivity, editor reuse, close and reopen")
     }
 }

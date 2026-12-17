@@ -1,0 +1,9 @@
+#!/bin/sh
+# Invoke the same signed binary as the installed menu bar app.
+set -eu
+app="$HOME/Applications/QuotaPace.app/Contents/MacOS/QuotaPace"
+if [ ! -x "$app" ]; then
+    printf '%s\n' 'quotapace: 未找到 ~/Applications/QuotaPace.app。' >&2
+    exit 3
+fi
+exec "$app" --cli "$@"

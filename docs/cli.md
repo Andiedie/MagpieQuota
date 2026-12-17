@@ -1,0 +1,60 @@
+# QuotaPace 命令行
+
+在 Mac 终端运行 `quotapace` 查看周额度。程序直接使用 Mac 应用的连接、钥匙串授权、视角和账号数量显示设置。查询不会打开菜单栏应用、修改设置、触发采集或写入额度缓存。
+
+## 常用查询
+
+```sh
+quotapace
+quotapace claude
+quotapace codex
+quotapace gemini
+quotapace calendar
+quotapace --all
+quotapace --all --json
+```
+
+按供应商查询会显示账号表和七天预测。复制表格里的代号接在供应商后面，例如 `quotapace codex A71C`。代号跟随账号，后四位冲突时会自动加长。也能输入完整邮箱，但终端可能把它记入历史。邮箱重复时请用代号。`--all` 展开所有账号的全部窗口和权益。
+
+进度条填充表示已用，`│` 是匀速位置，`┆` 是低于原始额度的上限。单个账号的进度条用原始额度作刻度。上限 80%、原始已用 48% 时，有效额度已用 60%。红色表示消耗偏快，绿色表示有富余。`≈` 表示估算，`—` 表示缺少读数。重置变化按额度池的百分点计算，假设期间没有新增消耗。Fable 独立预测，实际可用量同时受通用周额度限制。全局日历只列通用周额度。
+
+- `--used` 或 `--remaining` 只改变这次的文字输出。剩余视角下，重置恢复 10 个百分点显示 `+10%`，已用视角下显示 `-10%`。
+- `--hide-email` 将邮箱、代号和账号标识替换成供应商内的编号，也适用于 JSON、重置卡和日历。编号可能随账号排序变化。向别人分享前建议打开此选项。
+- `--no-color` 关闭颜色。重定向、管道和设置了 `NO_COLOR` 的终端默认关闭颜色。
+- `--help`、`--version` 不需要联网或读取钥匙串。
+
+## 脚本调用
+
+```sh
+quotapace --json | jq '.providers[] | {provider, status, remaining: .weekly.remainingPct}'
+quotapace codex --json | jq '.accounts[] | {code, remaining: .windows["7d"].remainingPct}'
+quotapace calendar --json --hide-email | jq '.events[] | {at, provider, recoveryPp, owners}'
+```
+
+`--json` 在标准输出返回一个 JSON 对象。`schemaVersion` 为 1，`asOf` 是本次计算时间。时间带时区，`readAt` 是实测时间，`cachedAt` 是只有缓存时的时间，`checkedAt` 是快照同步时间。服务器提供的是共用的最早检查时间。百分比字段以 `Pct` 结尾，`paceUsedPp` 是已用减去匀速应使用的百分点，`recoveryPp` 是自然恢复的正百分点。机器字段不跟随显示视角。数值缺失用 `null`，真实零值保留。没有对应窗口时省略该窗口。
+
+| 查询 | 主要字段 |
+| --- | --- |
+| 默认 | `providers[]` 下的 `provider`、`status`、`weekly`、`fable`、`wallet` |
+| 供应商 | 上述字段以及 `accounts[]`、`weekly.events[]` 和适用的 `fable.events[]` |
+| 单账号 | `accountKey`、`code`、`email`、`plan`、`windows`、`status`、`providerStatus` 和适用的 `wallet` |
+| 日历 | `events[]` 按时间排序，`owners` 列出对应账号 |
+| 全部 | `providers[]` 包含全部账号和独立预测，`events[]` 是通用日历 |
+
+`windows` 的键为 `5h`、`7d`、`fable/7d`。`wallet.quantity` 是有效卡数，`expiries` 中每张无日期的有效卡保留一个 `null`。过期卡排除。未授予钱包权限时 `walletAllowed` 为 `false`。请用 `accountKey` 跨次关联账号，不要依赖表格行号。
+
+读取成功返回 0。供应商状态可为 `ok`、`auth`、`missing`、`stale`、`partial`、`estimated`，单账号还可能是 `failed`。遇到个别供应商异常时，仍保留其他供应商的数据。查询整体失败时标准输出为空，错误写到标准错误。退出码 2 表示参数错误，3 表示应用设置或授权不可用，4 表示快照或网络错误，5 表示供应商或账号无法唯一匹配。
+
+## 如何判断是否需要处理
+
+`status` 只描述当前对象。查看 `issues[]` 的 `code`、`message`、`affects` 和 `actionRequired`，可选的 `window` 指明额度窗口。单账号查询同时提供 `providerIssues`，方便脚本单独处理来源故障。没有问题时 `issues` 为空数组。
+
+- 成功读取后，5 小时窗口原始用量为零且没有重置时间时，`status` 为 `unused`，用量为 0，配速和重置时间为 `null`。已有时间的零读数照常计算。
+- 有消耗但没有重置时间时，`missing_reset_time` 只影响该窗口的配速和预测。重置后等待新的实测值时显示 `estimated`，并保留估算标记。
+- `stale` 可能仅表示读数已超过自动刷新间隔。查看 `refresh_failed`、`source_unavailable` 和 `login_required` 区分刷新失败、来源不可用和需要登录的情况。不要仅凭 `stale` 触发登录或重试。
+
+## 数据来源与安装
+
+服务器模式每次只请求一次 `GET /v1/mac`，沿用应用已有的明细权限。授权失败时不回退到旧数据。应用退出后仍能查询。本地模式只读应用最近保存的快照，快照不保存邮箱，可用代号查询。同一供应商有多个本地来源时，按供应商查询的 JSON 用 `providers[]` 分列各来源。
+
+命令入口 `scripts/quotapace` 调用 `~/Applications/QuotaPace.app/Contents/MacOS/QuotaPace --cli`。首次安装时，将 1.6.0 或更高版本的应用放入 `~/Applications`，再把入口安装到 `PATH` 下的 `~/.local/bin/quotapace`。若系统提示访问钥匙串，确认请求来自 QuotaPace。命令没有单独的登录或配置步骤。

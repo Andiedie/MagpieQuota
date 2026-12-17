@@ -72,11 +72,17 @@ actor Repository {
         let bytes = try await fetch(.pool(provider), session)
         let result = try Wire.decode(Details.self, bytes)
         guard result.id == provider else { throw ServiceError.incompatible }
+        let canReadWallet = provider == .codex && session.scopes.contains("wallet")
+        var accounts = session.scopes.contains("detail") ? result.accounts : []
+        if !canReadWallet {
+            for index in accounts.indices { accounts[index].wallet = nil }
+        }
         return Details(id: result.id, label: result.label,
-                       accounts: session.scopes.contains("detail") ? result.accounts : [],
-                       wallet: session.scopes.contains("wallet") ? result.wallet : nil,
+                       accounts: accounts, wallet: canReadWallet ? result.wallet : nil,
                        fable: session.scopes.contains("detail") ? result.fable : nil,
-                       usableFablePct: session.scopes.contains("detail") ? result.usableFablePct : nil)
+                       usableFablePct: session.scopes.contains("detail") ? result.usableFablePct : nil,
+                       issues: session.scopes.contains("detail") ? result.issues : nil,
+                       reason: session.scopes.contains("detail") ? result.reason : nil)
     }
 
     func settings(session: Session, change: ServerSettings.Change? = nil) async throws -> ServerSettings {

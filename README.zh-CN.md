@@ -31,7 +31,7 @@
 
 Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/latest)** · 旧版安装包为 **v1.2.1**。下载以 `arm64.zip` 结尾的压缩包和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c MagpieQuota-*.zip.sha256`，确认显示 `OK` 后解压，将应用移到「应用程序」并打开。
+- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1)** · 下载 `QuotaPace-1.6.1-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.1-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
 - **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
 
 ```sh
@@ -84,7 +84,7 @@ open build/QuotaPace.app
 <details>
 <summary>查看 Codex 余额和即将到期的重置卡</summary>
 
-点开 Codex 比较各账号的余额。点积分一行可以查看每张重置卡的到期时间，24 小时内到期的卡会标成橙色。应用只展示余额和重置卡，不会消费余额或使用卡片。
+点击 Codex 卡片的任意位置可查看各账号的积分、可用重置卡数量和最近到期时间。点账号可查看逐张到期时间。账号列表下方按到期顺序列出卡片和归属，不足 24 小时标成橙色。无日期的卡只计入张数。为零或缺失的权益会隐藏。查看不会消耗积分或重置卡。
 
 <p align="center">
   <img width="346" src="docs/images/accounts.png" alt="两个 Codex 账号的周额度、余额和下次重置时间">
@@ -102,7 +102,7 @@ open build/QuotaPace.app
 
 ## 最近更新
 
-开发中的 QuotaPace 版本新增 Token 连接、iPad 和 Android 小组件。GitHub 的旧版下载只含 Mac 本地模式。1.5 系列还补充了账号套餐与周额度倍率，详情见[更新记录](CHANGELOG.md)。
+[v1.6.1 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) 支持服务器连接和 Mac 只读命令行。成功读取后，已用为零且没有重置时间的 5 小时窗口显示「尚未使用」。仅超过刷新间隔时显示读数年龄。各端变化见[更新记录](CHANGELOG.md)。
 
 | 主分支版本 | 使用上的变化 |
 | --- | --- |
@@ -118,4 +118,4 @@ open build/QuotaPace.app
 
 欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
 
-[使用与排查指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可](LICENSE) · [LobeHub 图标许可](Logos/LICENSE.txt)
+[Mac 命令行与 JSON](docs/cli.md) · [使用与排查指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可](LICENSE) · [LobeHub 图标许可](Logos/LICENSE.txt)

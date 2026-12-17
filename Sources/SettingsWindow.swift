@@ -67,6 +67,18 @@ private final class RankRow: NSView {
     var index = 0
     override var tag: Int { index }
 }
+// The menu bar app has no File menu to handle the standard window shortcut.
+private final class PreferencesWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w", attachedSheet == nil {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 final class SettingsWindow: NSWindowController {
     private var prefs: Preferences, snapshot: Snapshot
     private let apply: (Preferences) -> Void, discover: () -> Void
@@ -103,7 +115,7 @@ final class SettingsWindow: NSWindowController {
         self.manage = manage
         self.connect = connect
         self.disconnect = disconnect
-        let w = NSWindow(
+        let w = PreferencesWindow(
             contentRect: NSRect(x: 0, y: 0, width: 506, height: 468),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         super.init(window: w)
@@ -111,14 +123,12 @@ final class SettingsWindow: NSWindowController {
         w.isRestorable = false
         w.title = "QuotaPace 设置"
         w.center()
-        serverTabs.segmentStyle = .rounded
-        serverTabs.segmentDistribution = .fillEqually
-        serverTabs.target = self
-        serverTabs.action = #selector(switchTab)
-        tabs.segmentStyle = .rounded
-        tabs.target = self
-        tabs.action = #selector(switchTab)
-        for i in 0...2 { tabs.setWidth(92, forSegment: i) }
+        for control in [tabs, serverTabs] {
+            control.segmentStyle = .rounded
+            control.segmentDistribution = .fillEqually
+            control.target = self
+            control.action = #selector(switchTab)
+        }
         render(0)
         NotificationCenter.default.addObserver(
             self, selector: #selector(readLoginStatus),
@@ -261,7 +271,7 @@ final class SettingsWindow: NSWindowController {
     private func deviceDisplay(_ parent: NSView, compact: Bool) {
         let left: CGFloat = compact ? 22 : 14
         let right = parent.bounds.width - left
-        let first: CGFloat = compact ? 70 : 22
+        let first: CGFloat = compact ? 78 : 22
         let step: CGFloat = compact ? 30 : 44
         let themeY = compact ? first : first + step
         let togglesY = themeY + step
@@ -302,19 +312,21 @@ final class SettingsWindow: NSWindowController {
         }
         readLoginStatus()
     }
+    private func header(_ root: Surface, _ control: NSSegmentedControl, selected: Int) {
+        root.brandMark()
+        let size = NSSize(width: 298, height: 30)
+        control.frame = NSRect(x: root.bounds.width - 18 - size.width, y: 11, width: size.width, height: size.height)
+        control.selectedSegment = selected
+        root.addSubview(control)
+        root.line(52)
+    }
     private func serverPage(_ index: Int, link: ServerLink) {
         page = index
-        let root = Surface(frame: NSRect(x: 0, y: 0, width: 582, height: 616))
+        let root = Surface(frame: NSRect(x: 0, y: 0, width: 582, height: 520))
         root.bg = Palette.paper
         window?.setContentSize(root.frame.size)
         window?.contentView = root
-        root.brandMark()
-        root.text(index == 2 ? "本机设置" : "服务器设置", 191, 19, 200, 13, .medium, .secondaryLabelColor, .center)
-        root.button(505, 11, 66, "完成", blue: true, h: 30) { [weak self] in self?.doneEditing() }
-        root.line(55)
-        serverTabs.frame = NSRect(x: 18, y: 70, width: 546, height: 31)
-        serverTabs.selectedSegment = index
-        root.addSubview(serverTabs)
+        header(root, serverTabs, selected: index)
         if index != 2 {
             let pane = shared ?? ServerSettingsView(link, tabs: serverTabs, request: manage)
             shared = pane
@@ -325,14 +337,14 @@ final class SettingsWindow: NSWindowController {
         }
         shared?.cancel()
         shared = nil
-        root.text("本机显示", 18, 125, 350, 17, .semibold)
-        let display = Surface(frame: NSRect(x: 18, y: 163, width: 546, height: 220))
+        root.text("菜单栏与外观", 18, 72, 350, 15, .semibold)
+        let display = Surface(frame: NSRect(x: 18, y: 107, width: 546, height: 220))
         display.border = .separatorColor
         display.corner = 12
         root.addSubview(display)
         deviceDisplay(display, compact: false)
-        root.text("服务器", 18, 410, 200, 17, .semibold)
-        let server = Surface(frame: NSRect(x: 18, y: 448, width: 546, height: 86))
+        root.text("服务器连接", 18, 352, 200, 15, .semibold)
+        let server = Surface(frame: NSRect(x: 18, y: 387, width: 546, height: 86))
         server.border = .separatorColor
         server.corner = 12
         root.addSubview(server)
@@ -373,13 +385,10 @@ final class SettingsWindow: NSWindowController {
         window?.setContentSize(NSSize(width: width, height: height))
         if scroll.documentView != nil { offsets[page] = scroll.contentView.bounds.minY }
         page = index
-        tabs.selectedSegment = index
         let root = Surface(frame: NSRect(x: 0, y: 0, width: width, height: height))
         root.bg = Palette.paper
         window?.contentView = root
-        root.brandMark()
-        tabs.frame = NSRect(x: 189, y: 12, width: 298, height: 29)
-        root.addSubview(tabs)
+        header(root, tabs, selected: index)
         let list = Surface(frame: NSRect(x: 0, y: 0, width: width - 36, height: 348))
         list.bg = .controlBackgroundColor
         list.corner = 12
@@ -389,7 +398,7 @@ final class SettingsWindow: NSWindowController {
             root.button(12, 422, 120, "连接服务器", "link", blue: true) { [weak self] in
                 self?.pairingForm()
             }
-            root.text("Magpie 来源", 22, 64, 230, 15, .semibold)
+            root.text("Magpie 来源", 22, 67, 230, 15, .semibold)
             let reload = root.button(266, 57, 104, searching ? "检测中…" : "重新检测", "arrow.clockwise", blue: true) {
                 [weak self] in self?.discover()
             }
@@ -442,7 +451,7 @@ final class SettingsWindow: NSWindowController {
                 y = 92
             }
         case 2:
-            root.text("自动刷新", 22, 64, 250, 15, .semibold)
+            root.text("刷新条件", 22, 67, 250, 15, .semibold)
             let threshold = RefreshThreshold(list, value: prefs.staleMinutes)
             let status = root.text("", 18, 429, 342, 12, .medium, .systemRed)
             let save = CommitButton(frame: NSRect(x: 384, y: 13, width: 70, height: 32)) { [weak self] in
@@ -469,7 +478,7 @@ final class SettingsWindow: NSWindowController {
             y += 6
         default:
             deviceDisplay(root, compact: true)
-            root.text("显示顺序", 22, 185, 250, 13, .medium)
+            root.text("显示顺序", 22, 193, 250, 13, .medium)
             for (i, k) in prefs.order.enumerated() {
                 let g = snapshot.group(k)
                 let name = prefs.providerName(g.provider)
@@ -521,7 +530,7 @@ final class SettingsWindow: NSWindowController {
         }
         list.frame.size.height = y
         scroll = OverlayScroll(
-            frame: NSRect(x: 18, y: index == 0 ? 211 : 98, width: 470, height: min(y, index == 0 ? 196 : 309)))
+            frame: NSRect(x: 18, y: index == 0 ? 219 : 98, width: 470, height: min(y, index == 0 ? 188 : 309)))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -533,12 +542,7 @@ final class SettingsWindow: NSWindowController {
         if index == 0 {
             root.button(12, 424, 167, "选择来源和供应商…", "plus", blue: true) { [weak self] in self?.render(1) }
         }
-        let done = NSButton(title: "完成", target: self, action: #selector(doneEditing))
-        done.frame = NSRect(x: 398, y: 420, width: 93, height: 33)
-        if index != 2 { done.keyEquivalent = "\r" }
-        root.addSubview(done)
     }
-    @objc private func doneEditing() { window?.close() }
     private func remove(_ s: Source) {
         let alert = NSAlert()
         alert.messageText = "移除「\(s.name)」？"

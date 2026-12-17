@@ -21,6 +21,21 @@ struct Summary: Codable {
     let pools: [Pool]
 }
 
+struct ReadingIssue: Codable {
+    let code, message: String
+    let actionRequired: Bool
+    let affects: [String]
+    let window: String?
+
+    // Only short, single-line explanations belong in quota labels.
+    static func explanation(_ text: String?) -> String? {
+        guard let value = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty, value.count <= 160, !value.contains("@"), !value.contains("://"),
+              value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return value
+    }
+}
+
 struct Pool: Codable, Identifiable {
     enum Status: String, Codable { case ok, stale, estimated, missing, auth, partial }
     let id: Provider
@@ -31,6 +46,8 @@ struct Pool: Codable, Identifiable {
     let status: Status
     let reason: String?
     let observedAt, checkedAt: Date?
+    var estimated: Bool?
+    var issues: [ReadingIssue]?
 }
 
 enum Mode: String, Codable, CaseIterable {
@@ -75,20 +92,62 @@ enum Stamp {
 }
 
 extension Pool {
-    var delayedAt: Date? { observedAt?.addingTimeInterval(45 * 60) }
+    var isEstimated: Bool { estimated == true || status == .estimated }
+    private var weeklyIssue: ReadingIssue? { issues?.first { $0.window == nil || $0.window == period } }
+    private var explanation: String? {
+        if let issue = weeklyIssue { return ReadingIssue.explanation(issue.message) }
+        if issues?.isEmpty == false || reason == "上次读数已过期或同步失败" { return nil }
+        return ReadingIssue.explanation(reason)
+    }
+
+    // WidgetKit gets fixed, short labels, never arbitrary server text.
     func warning(at now: Date) -> String? {
         if status == .auth { return "登录失效" }
+        switch weeklyIssue?.code {
+        case "login_required": return "登录失效"
+        case "refresh_failed", "source_unavailable": return "刷新失败"
+        case "unknown_read_time": return "缓存读数"
+        case "pending": return "等待首次同步"
+        case "pending_reset": return "估算"
+        case "missing_reset_time": return "缺重置时间"
+        case "missing_cap": return "缺少上限"
+        case "missing_weight": return "缺少倍率"
+        case "missing_usage", "no_readings": return "暂无读数"
+        default: break
+        }
         if status == .missing || usedPct == nil { return "暂无读数" }
         if let nextResetAt, nextResetAt <= now { return "重置待读" }
-        if status == .stale || (delayedAt ?? .distantFuture) <= now { return "旧读数" }
-        if status == .estimated { return "估算" }
-        if status == .partial { return "部分缺失" }
+        if isEstimated { return "估算" }
+        if status == .stale, let explanation {
+            return explanation.contains("缓存") ? "缓存读数" : "刷新失败"
+        }
+        if status == .partial && (issues?.isEmpty != false || weeklyIssue != nil) { return "部分缺失" }
+        if let issue = weeklyIssue { return issue.actionRequired ? "需要处理" : "请查看详情" }
         return nil
     }
+
+    func notice(at now: Date) -> String? {
+        guard let warning = warning(at: now) else { return explanation }
+        if warning == "重置待读" { return "已到重置时间，等待新读数" }
+        if explanation == "刷新失败，显示上次读数", reusedAge(at: now) != nil { return warning }
+        return explanation ?? warning
+    }
+
+    func reusedAge(at now: Date) -> String? {
+        guard usedPct != nil, let observedAt, let warning = warning(at: now),
+              warning == "刷新失败" || warning == "登录失效" else { return nil }
+        return "沿用 " + Stamp.time(observedAt, now: now)
+    }
+
+    func measurement(at now: Date) -> String? {
+        if let reused = reusedAge(at: now) { return reused + "的读数" }
+        return observedAt.map { Stamp.time($0, now: now) }
+    }
+
     func readingTime(at now: Date) -> String {
         let warning = warning(at: now)
-        guard let observedAt else { return warning ?? "—" }
-        let age = Stamp.time(observedAt, now: now)
+        if let warning, let reused = reusedAge(at: now) { return warning + " · " + reused }
+        guard let age = measurement(at: now) else { return warning ?? "—" }
         return warning.map { age + " " + $0 } ?? age
     }
     var paceText: String {
@@ -109,7 +168,7 @@ extension Summary {
     static let widgetRefreshInterval: TimeInterval = 30 * 60
 
     func transitions(from now: Date) -> [Date] {
-        let changes = pools.flatMap { [$0.nextResetAt, $0.delayedAt] }.compactMap { $0 }
+        let changes = pools.compactMap(\.nextResetAt)
         var dates = Set(changes.filter { $0 > now && $0.timeIntervalSince(now) <= 86400 })
         // Advance relative labels from the same snapshot, without additional fetches.
         if earliest != nil {
@@ -131,21 +190,22 @@ struct Snapshot: Codable {
 }
 
 enum Route: Hashable {
-    case overview, calendar, settings, fable, wallet, pool(Provider)
+    case overview, calendar, settings, pool(Provider)
     var url: URL {
         let path: String
         switch self {
         case .pool(let id): path = "pool/" + id.rawValue
         case .overview: path = "overview"
-        case .fable: path = "fable"
-        case .wallet: path = "wallet"
         case .settings: path = "settings"
         case .calendar: path = "calendar"
         }
         return URL(string: "quotapace://" + path)!
     }
     init?(url: URL) {
-        let all: [Route] = [.overview, .settings, .calendar, .fable, .wallet] + Provider.allCases.map(Route.pool)
+        // Old bookmarks now open the unified provider detail.
+        if url.absoluteString == "quotapace://fable" { self = .pool(.claude); return }
+        if url.absoluteString == "quotapace://wallet" { self = .pool(.codex); return }
+        let all: [Route] = [.overview, .settings, .calendar] + Provider.allCases.map(Route.pool)
         guard let match = all.first(where: { $0.url == url }) else { return nil }
         self = match
     }

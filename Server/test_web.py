@@ -1,3 +1,4 @@
+import io
 import json
 import secrets
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
-from service import Store, digest, load, save, server
+from service import MAX_BODY, Handler, Store, digest, load, save, server
 
 
 class WebTest(unittest.TestCase):
@@ -45,6 +46,23 @@ class WebTest(unittest.TestCase):
             return data, res.getheader("Set-Cookie")
         finally:
             c.close()
+
+    def test_origin_denial_discards_only_bounded_post_body(self):
+        class Denied(Handler):
+            def web_request(self):
+                return False
+
+            def send_json(self, code, body, **kwargs):
+                return code, body
+
+        for length, consumed in [(5, 5), (MAX_BODY + 1, 0), (-1, 0), ("bad", 0)]:
+            request = object.__new__(Denied)
+            request.path = "/web/pair"
+            request.headers = {"Content-Length": str(length)}
+            request.rfile = io.BytesIO(b"abcde")
+            self.assertEqual(request.do_POST(), (403, {"error": "same_origin_required"}))
+            self.assertEqual(request.rfile.tell(), consumed)
+        self.assertEqual(self.store.devices(), [])
 
     def pair(self, scopes):
         post = {"code": self.store.invite(scopes), "device": "Web iPad"}
@@ -92,6 +110,7 @@ class WebTest(unittest.TestCase):
             "plan": "pro",
             "read": now,
             "credits": 42,
+            "quantity": 1,
             "expiries": [None],
             "windows": {"7d": {"used": 20, "weight": 2, "cap": 80, "reset": now + 300}},
         }
@@ -106,8 +125,13 @@ class WebTest(unittest.TestCase):
             self.assertEqual(item["accounts"][0]["windows"][0]["capPct"], 80)
             if "wallet" in scopes:
                 self.assertEqual(item["wallet"]["credits"], 42)
+                self.assertEqual(
+                    item["accounts"][0]["wallet"], {"credits": 42, "quantity": 1, "expiries": [None]}
+                )
             else:
                 self.assertIsNone(item["wallet"])
+                self.assertNotIn("wallet", item["accounts"][0])
+                self.assertNotIn("credits", json.dumps(body))
             self.request("/web/logout", {"deviceId": "old-tab"}, 409)
             self.request("/web/logout", {"deviceId": uid}, 403, "https://elsewhere.example")
             self.request("/web/data")

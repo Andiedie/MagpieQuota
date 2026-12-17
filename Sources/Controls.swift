@@ -1,26 +1,24 @@
 import AppKit
 
 enum Disclosure: Hashable {
-    case detail(String, String)
+    case provider(String)
     case calendar
-    case wallet(String)
-    case account(String, String, String)
+    case account(String, String)
     var parent: Disclosure? {
-        if case .account(let key, let window, _) = self {
-            return window == "wallet" ? .wallet(key) : .detail(key, window)
-        }
+        if case .account(let key, _) = self { return .provider(key) }
         return nil
     }
     var scope: Scope {
         switch self {
         case .calendar: return .all
-        case .detail(let k, _), .wallet(let k): return .provider(k)
-        case .account(let k, _, let id): return .account(k, id)
+        case .provider(let key): return .provider(key)
+        case .account(let key, let id): return .account(key, id)
         }
     }
 }
 enum Action: Equatable {
     case toggle(Disclosure)
+    case toggleEmails
     case settings
     case refresh(Scope)
     case quit

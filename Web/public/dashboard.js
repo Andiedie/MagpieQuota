@@ -3,8 +3,14 @@ const $ = id => document.getElementById(id);
 const known = Number.isFinite;
 const plans = {max:'Max', pro:'Pro', ultra:'Ultra', 'team-premium':'Team Premium', 'team-standard':'Team Standard', plus:'Plus', 'pro-100':'Pro 100', 'pro-200':'Pro 200', 'pro-500':'Pro 500', 'ultra-5x':'Ultra', 'ultra-20x':'Ultra', unknown:'套餐未知'};
 const periods = {'7d':'7 天','5h':'5 小时','fable/7d':'Fable 周'};
-const statuses = {auth:'需登录',missing:'暂无数据',estimated:'估算',stale:'读数过期',partial:'部分缺失'};
 let selected = 'claude';
+const expandedByProvider = new Map();
+let overviewOffset = 0;
+export function resetNavigation() {
+  selected = 'claude';
+  expandedByProvider.clear();
+  overviewOffset = 0;
+}
 let left = false;
 const value = n => known(n) ? Math.round(n) + '%' : '—';
 const pct = (n, estimated = false) => !known(n) ? '—' : (estimated ? '≈' : '') + value(left ? 100 - n : n);
@@ -25,6 +31,20 @@ function relative(d, past) {
     (days >= 3 && days <= 7 ? `${days} 天后` : `${d.getMonth()+1}/${d.getDate()}`);
   return `${day} ${d.getHours()}:${two(d.getMinutes())}`;
 }
+function countdown(iso) {
+  const minutes = Math.ceil((Date.parse(iso) - Date.now()) / 60000);
+  if (minutes <= 0) return '待重置';
+  if (minutes < 60) return `${minutes} 分钟后`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小时后`;
+  return `${Math.floor(minutes / 1440)} 天后`;
+}
+function shortReset(iso) {
+  const node = moment(iso);
+  if (node === '—') return node;
+  node.className = 'countdown';
+  node.textContent = countdown(iso);
+  return node;
+}
 function moment(iso, past = false) {
   if (!iso || !known(Date.parse(iso))) return '—';
   const d = new Date(iso);
@@ -38,7 +58,7 @@ function moment(iso, past = false) {
 setInterval(() => {
   if (document.hidden) return;
   for (const node of document.querySelectorAll('#board time, #last-sync time')) {
-    const next = relative(new Date(node.dateTime),node.classList.contains('age'));
+    const next = node.classList.contains('countdown') ? countdown(node.dateTime) : relative(new Date(node.dateTime),node.classList.contains('age'));
     if (node.textContent !== next) node.textContent = next;
   }
 },60000);
@@ -88,54 +108,100 @@ function button(cls, action, ...children) {
 }
 const planName = plan => (Object.hasOwn(plans, plan) ? plans[plan] : plan) || '套餐未知';
 const perspective = () => left ? '剩余' : '已用';
-const credits = w => known(w.credits) ? w.credits.toLocaleString('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—';
+const credits = new Intl.NumberFormat('zh-CN', {minimumFractionDigits:2, maximumFractionDigits:2});
 function recovery(n) {
   return known(n) ? (left ? '+' : '-') + value(n) : '—';
 }
+function emptyForecast(pools) {
+  if (!pools.length || pools.some(p => !known(p?.usedPct) || (p.usedPct === 0 && p.estimated))) {
+    return '缺少用量数据，暂时无法预测';
+  }
+  if (pools.every(p => p.usedPct === 0)) return '尚无消耗，无需恢复额度';
+  if (pools.some(p => p.usedPct > 0 && !p.nextResetAt && !known(p.expectedUsedPct))) {
+    return '缺少重置时间，暂时无法预测';
+  }
+  return '未来七天没有预计重置';
+}
 function upcoming(p) {
-  if (!p.nextResetAt) return span('upcoming','暂无重置预测');
+  if (!p.nextResetAt) return span('upcoming',emptyForecast([p]));
   return span('upcoming',moment(p.nextResetAt),' 重置',
     known(p.recoveryPp) ? el('strong','gain',' ' + recovery(p.recoveryPp)) : null);
 }
 function quota(p) {
   return span('quota',el('small','',perspective()),' ',span('pct',pct(p.usedPct,p.estimated)));
 }
-function fableMeter(target, d) {
-  const f = d.fable;
-  const name = span('name','Fable',span('usable','可用 ' + value(d.usableFablePct)));
-  target.append(span('line',name,f ? quota(f) : null));
-  if (f) target.append(track(f.usedPct,f.expectedUsedPct),span('meta',pace(f.paceUsedPp),upcoming(f)));
-  return target;
+function hasFable(d) {
+  return d.id === 'claude' && (d.fable || known(d.usableFablePct) ||
+    d.accounts.some(a => a.windows.some(w => w.period === 'fable/7d')));
 }
-function pool(p, d, select, view, counts) {
-  const node = el(d ? 'button' : 'div', 'pool');
-  node.dataset.provider = p.id;
-  const name = span('name', span('provider',logo(p.id),p.label,d ? span('chev') : null));
+function fableMeter(d) {
+  const f = d.fable;
+  const name = span('name','Fable',span('usable','实际可用 ' + value(d.usableFablePct)));
+  const node = span('submeter',span('line',name,f ? quota(f) : null));
+  if (f) node.append(track(f.usedPct,f.expectedUsedPct),span('meta',pace(f.paceUsedPp),upcoming(f)));
+  return node;
+}
+// Diagnostics are public, identity-free explanations. Never repeat a mailbox in a note.
+function message(text) {
+  return typeof text === 'string' && !text.includes('@') ? text.trim() : '';
+}
+function issues(item) {
+  if (!Array.isArray(item?.issues)) return [];
+  return item.issues.filter(i => message(i?.message) &&
+    !(i.affects?.length && i.affects.every(field => field === 'wallet')));
+}
+function primaryIssue(notes) {
+  return notes.find(i => i.actionRequired) || notes[0];
+}
+function weeklyNote(p) {
+  // In schema 1 a null reason explicitly rules out an issue with the common week.
+  if (p.reason === null) return '';
+  const reason = message(p.reason);
+  // Old servers use the same label for age and collection errors.
+  if (reason === '上次读数已过期或同步失败') return '';
+  if (reason === '部分窗口或重置时间未知') {
+    if (!known(p.usedPct)) return '周额度读数不完整';
+    return known(p.expectedUsedPct) ? '' : '周额度重置时间不完整，暂时无法计算配速';
+  }
+  if (reason === '部分账号重置后待读') return '部分账号重置后使用估算值';
+  const weekly = issues(p).find(i => (!i.window || i.window === '7d') &&
+    (!i.affects?.length || i.affects.some(field => ['weekly','summary','7d'].includes(field))));
+  return reason || weekly?.message || {auth:'采集端需登录',missing:'暂无周额度读数',estimated:'估算'}[p.status];
+}
+function reading(item, retained) {
+  const time = moment(item.observedAt,true);
+  if (retained) return span('read',time === '—' ? '沿用上次读数' : span('','沿用 ',time,'的读数'));
+  if (item.cached) return span('read','缓存读数',time === '—' ? '，时间未知' : span('',' · ',time));
+  return span('read',time);
+}
+function weekly(p, title) {
+  const tag = title.tagName === 'H2' ? 'div' : 'span';
+  const retained = known(p.usedPct) && weeklyNote(p) && (p.status === 'auth' || p.status === 'stale' ||
+    issues(p).some(i => !i.window && ['refresh_failed','auth'].includes(i.code)));
+  return el(tag,'weekly',el(tag,'line',title,quota(p)),track(p.usedPct,p.expectedUsedPct),
+    span('meta',pace(p.paceUsedPp),reading(p,retained),upcoming(p)));
+}
+function pool(p, d, select, view, counts, funds) {
+  const name = span('name',span('provider',logo(p.id),p.label,d ? span('chev') : null));
   if (d && counts) name.append(span('count', `${d.accounts.length} 个账号`));
-  node.append(
-    span('line',name,quota(p)),
-    track(p.usedPct, p.expectedUsedPct),
-    span('meta', pace(p.paceUsedPp), span('read',moment(p.observedAt,true)),
-      upcoming(p))
-  );
-  if (p.status !== 'ok') node.append(span('warning', (d ? statuses[p.status] : p.reason) || '待确认'));
+  const node = el(d ? 'button' : 'div', 'pool',weekly(p,name));
+  node.dataset.provider = p.id;
+  const note = weeklyNote(p);
+  if (note) node.append(span('warning',note));
   const block = el('div','block',node);
   if (!d) return block;
   const active = p.id === selected && view !== 'forecast';
-  node.setAttribute('aria-pressed', active && view !== 'fable');
+  node.type = 'button';
+  node.setAttribute('aria-pressed', active);
   node.setAttribute('aria-controls','accounts');
   node.onclick = () => select(p.id);
   block.classList.toggle('selected', active);
-  const f = d.fable;
-  if (p.id === 'claude' && (f || known(d.usableFablePct) || d.accounts.some(a => a.windows.some(w => w.period === 'fable/7d')))) {
-    const sub = button('submeter', () => select(p.id, 'fable'));
+  if (hasFable(d)) {
+    const sub = fableMeter(d);
     sub.id = 'fable';
-    sub.setAttribute('aria-pressed', view === 'fable');
-    block.append(fableMeter(sub,d));
+    node.append(sub);
   }
-  const w = d.wallet;
-  if (w) block.append(button('wallet-link', () => select(p.id,'wallet'),
-    `${credits(w)} 积分`, span('',`${w.expiries.length} 张重置卡`), span('chev')));
+  if (funds?.balance || funds?.count) node.append(walletLine(funds));
   return block;
 }
 function windowTrack(w) {
@@ -143,64 +209,250 @@ function windowTrack(w) {
   return track(w?.rawUsedPct, tick, w?.capPct);
 }
 const owner = a => a.email?.trim() || a.label;
-function account(a, period) {
-  const week = a.windows.find(w => w.period === period);
+// The server key survives renames and duplicate labels. Older snapshots lack it.
+const accountId = a => a.accountKey ?? owner(a);
+// Remember only the switch for this tab. No identities in DOM attributes or storage.
+const privacy = $('privacy');
+const names = new WeakMap();
+let emailsHidden = false;
+function ownerName(account,number) {
+  const name = el('strong','owner');
+  names.set(name,{account,number});
+  updateName(name);
+  return name;
+}
+function updateName(node) {
+  const {account, number} = names.get(node);
+  node.textContent = emailsHidden ? `账号 ${number}` : owner(account);
+}
+function applyPrivacy(hide) {
+  emailsHidden = hide;
+  privacy.title = hide ? '显示邮箱' : '隐藏邮箱';
+  privacy.setAttribute('aria-label',privacy.title);
+  privacy.querySelector('use').setAttribute('href',hide ? '#eye-off' : '#eye');
+  $('accounts').querySelectorAll('.owner').forEach(updateName);
+}
+function restorePrivacy() {
+  let hide = emailsHidden;
+  try { hide = sessionStorage.getItem('qp.hideEmails') === '1'; } catch { /* Storage unavailable. */ }
+  applyPrivacy(hide);
+}
+privacy.onclick = () => {
+  applyPrivacy(!emailsHidden);
+  try {
+    if (emailsHidden) sessionStorage.setItem('qp.hideEmails','1');
+    else sessionStorage.removeItem('qp.hideEmails');
+  } catch { /* Keep the in-memory choice for this page. */ }
+};
+restorePrivacy();
+// A cached history entry may predate a privacy change on another page in this tab.
+window.addEventListener('pagehide', e => { if (e.persisted) $('accounts').replaceChildren(); });
+window.addEventListener('pageshow', e => { if (e.persisted) restorePrivacy(); });
+function walletValues(w, now, legacy = false) {
+  const balance = known(w.credits) && w.credits > 0 ? credits.format(w.credits) : null;
+  const dates = Array.isArray(w.expiries) ? w.expiries : [];
+  // Only old pooled responses can supply dates without a card count.
+  let count = legacy && w.quantity === undefined ? dates.length : w.quantity;
+  if (!Number.isSafeInteger(count) || count < 0 || (!legacy && count > 1000)) count = 0;
+  const cards = [];
+  for (const iso of dates.slice(0,count)) {
+    const at = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (!known(at)) continue;
+    if (at <= now) count--;
+    else cards.push({iso,at,soon:at - now < 86400000});
+  }
+  cards.sort((a,b) => a.at - b.at);
+  return {balance,count,cards};
+}
+function codexWallet(data, now) {
+  const d = data.details.codex;
+  if (!d?.wallet || !data.scopes?.includes('detail') || !data.scopes.includes('wallet')) return null;
+  const accounts = d.accounts.map(a => a.wallet && walletValues(a.wallet,now));
+  const total = walletValues(d.wallet,now,true);
+  if (accounts.length && accounts.every(Boolean)) {
+    // Carry the source account with each dated card, even when two dates match.
+    total.count = accounts.reduce((n,w) => n + w.count,0);
+    total.cards = accounts.flatMap((w,i) => w.cards.map(card =>
+      ({...card,account:d.accounts[i],number:i+1}))).sort((a,b) => a.at - b.at);
+  }
+  return {...total, accounts};
+}
+function walletLine({balance,count,cards}, total = true) {
+  if (!balance && !count) return null;
+  return span(total ? 'wallet-line' : 'wallet-line account-wallet',
+    balance ? span('',balance,total ? ' 积分' : ' Credits') : null,
+    count ? span('',total ? `${count} 张重置卡` : `重置卡 ${count} 张`) : null,
+    cards.length ? expiryLabel(cards[0]) : null);
+}
+function expiryLabel(card) {
+  return span(card.soon ? 'expiry soon' : 'expiry',moment(card.iso),' 到期');
+}
+function cardRow(card, index) {
+  return el('div','card-expiry line',card.account ? ownerName(card.account,card.number)
+    : span('',`重置卡 ${index+1}`),expiryLabel(card));
+}
+function displayWindow(w, account) {
+  const estimated = w.estimated || w.status === 'estimated';
+  const unused = w.period === '5h' && w.rawUsedPct === 0 && w.resetAt == null &&
+    !estimated && !account.failed && !account.cached && (!w.status || w.status === 'unused');
+  const resetAt = known(Date.parse(w.resetAt)) ? w.resetAt : null;
+  const notes = [...issues(w), ...issues(account).filter(i => i.window === w.period)];
+  let note = primaryIssue(notes)?.message;
+  if (estimated) note ||= '重置后估算';
+  else if (!known(w.usedPct) && !unused) note ||= known(w.rawUsedPct) ? '无法计算额度比例' : '未返回用量';
+  else if (!resetAt && w.rawUsedPct > 0) note = '未返回重置时间，暂时无法计算配速';
+  return {...w,estimated,unused,note,resetAt,usedPct:unused ? 0 : w.usedPct,
+    expectedUsedPct:resetAt && known(w.usedPct) ? w.expectedUsedPct : null};
+}
+function accountWindow(w) {
+  const delta = known(w.expectedUsedPct) ? w.usedPct - w.expectedUsedPct : null;
+  const node = span('window',span('line',span('period',periods[w.period] || w.period),
+    el('strong','amount',pct(w.usedPct,w.estimated))),windowTrack(w),
+    w.resetAt ? span('line when',shortReset(w.resetAt),known(delta) ? pace(delta) : null) : null,
+    w.unused ? span('when','尚未使用') : w.note ? span('warning',w.note) : null);
+  node.dataset.period = w.period;
+  if (w.period === 'fable/7d') node.classList.add('extra-period');
+  return node;
+}
+function account(a, number, funds) {
+  const week = a.windows.find(w => w.period === '7d');
   const plan = planName(a.plan);
   const tier = known(week?.weight) ? `${plan} · ${week.weight}×` : plan;
-  const row = el('details','entry',el('summary','columns',
-    el('strong','owner',owner(a)), span('tier',tier),
-    span('measurement',windowTrack(week),el('strong','amount',pct(week?.usedPct,week?.estimated))),
-    span('when',moment(week?.resetAt)),span('chev')));
-  const more = el('div','expanded',span('read',moment(a.observedAt,true)));
-  if (!week) more.append(span('warning', '暂无周额度读数'));
-  for (const w of a.windows) {
-    const line = el('div','window',span('period',periods[w.period] || w.period),windowTrack(w),
-      el('strong','amount',pct(w.usedPct, w.estimated)),span('when', w.resetAt ? moment(w.resetAt) : '重置时间未知'));
+  const windows = a.windows.map(w => displayWindow(w,a));
+  const notes = issues(a).filter(i => !i.window && !(a.cached && i.code === 'cached') &&
+    !windows.some(w => w.note === i.message));
+  const note = primaryIssue(notes)?.message || (a.failed ? '刷新失败' : '');
+  const retained = a.failed && windows.some(w => known(w.rawUsedPct));
+  if (!week) windows.unshift({period:'7d',note:note ? null : '暂无周额度读数'});
+  const summary = el('summary','',span('identity-line',ownerName(a,number),span('tier',tier),
+    span('row-end',reading(a,retained),span('chev'))),
+    note ? span('warning',note) : null,
+    span('measurement',...windows.map(accountWindow)));
+  const more = el('div','expanded');
+  for (const w of windows) {
+    if (!week && w.period === '7d') continue;
     const hints = [];
-    if (w.estimated) hints.push('重置后估算');
-    if (known(w.capPct) && w.capPct < 100) hints.push(`原始已用 ${value(w.rawUsedPct)} · 上限 ${w.capPct}%`);
-    if (known(w.weight) && w.weight !== week?.weight) hints.push(`${w.weight}×`);
-    if (hints.length) line.append(span('hint',hints.join(' · ')));
-    more.append(line);
+    if (known(w.weight)) hints.push(`${w.weight}×`);
+    if (known(w.capPct)) {
+      if (w.capPct < 100) hints.push(`原始已用 ${value(w.rawUsedPct)}`);
+      hints.push(`上限 ${value(w.capPct)}`);
+    }
+    if (known(w.expectedUsedPct)) hints.push(`匀速${perspective()} ${pct(w.expectedUsedPct)}`);
+    more.append(el('div','breakdown',span('period',periods[w.period] || w.period),
+      span('hint',hints.join(' · ')),w.resetAt ? span('when',moment(w.resetAt),' 重置') : null));
   }
-  row.append(more);
-  return row;
+  if (funds) {
+    const line = walletLine(funds,false);
+    if (line) summary.append(line);
+    more.append(...funds.cards.map(cardRow));
+  }
+  return el('details','entry',summary,more);
 }
-function wallet(w) {
-  const box = el('details','wallet',el('summary','line',`${credits(w)} 积分`,span('quiet',`重置卡 ${w.expiries.length} 张`,span('chev'))));
-  box.id = 'wallet';
-  if (w.partial) box.append(el('p','warning','部分账号的积分或卡片信息不完整。'));
-  w.expiries.forEach((expiry,i) => box.append(el('div','line',span('',`重置卡 ${i+1}`),expiry ? span('',moment(expiry),' 到期') : '到期时间未知')));
-  return box;
+function scheduleList(d, period, heading, events, meter) {
+  const list = el('ol','events');
+  for (const event of events) {
+    const row = el('li','reset-row',moment(event.at),el('strong','gain',recovery(event.recoveryPp)));
+    const owners = span('reset-owners');
+    d.accounts.forEach((account,i) => {
+      if (!account.windows.some(w => w.period === period && w.resetAt === event.at && w.usedPct > 0)) return;
+      if (owners.childNodes.length) owners.append('、');
+      owners.append(ownerName(account,i+1));
+    });
+    if (owners.childNodes.length) row.append(owners);
+    list.append(row);
+  }
+  const name = period === '7d' ? 'common' : 'fable';
+  return el('section','schedule ' + name,el('h3','',heading),
+    events.length ? list : el('p','empty',emptyForecast([meter])));
 }
-function showAccounts(d,view,preserve) {
+function schedules(d,p,events) {
+  const multiple = hasFable(d);
+  const weekly = events.filter(e => e.id === d.id);
+  const node = el('div','schedules',scheduleList(d,'7d',
+    multiple ? '通用 · 未来七天重置' : '未来七天重置',weekly,p));
+  if (multiple) {
+    // Servers predating the schedule expose just the first Fable reset.
+    const f = d.fable;
+    const rows = f?.events ?? (f?.nextResetAt ? [{at:f.nextResetAt,recoveryPp:f.recoveryPp}] : []);
+    node.append(scheduleList(d,'fable/7d',f?.events ? 'Fable · 未来七天重置' : 'Fable · 下次重置',rows,f));
+  }
+  return node;
+}
+// The available height changes with rotation, zoom and offline notices.
+const stage = $('stage');
+function revealSummary(summary) {
+  const header = stage.querySelector('.provider-head');
+  if (!header || header.classList.contains('flow')) return;
+  const top = header.getBoundingClientRect().bottom + 5;
+  const row = summary.getBoundingClientRect();
+  const bottom = stage.getBoundingClientRect().bottom - 5;
+  if (row.top < top) stage.scrollTop += row.top - top;
+  else if (row.bottom > bottom) stage.scrollTop += Math.min(row.top - top, row.bottom - bottom);
+}
+stage.addEventListener('focusin',event => {
+  if (event.target.matches('.entry summary')) revealSummary(event.target);
+});
+stage.addEventListener('toggle',event => {
+  if (event.target.open && event.target.contains(document.activeElement)) {
+    revealSummary(event.target.querySelector('summary'));
+  }
+},true);
+const inset = new ResizeObserver(() => {
+  const header = stage.querySelector('.provider-head');
+  const height = header?.offsetHeight || 0;
+  const pin = height + 110 <= stage.clientHeight;
+  header?.classList.toggle('flow',!pin);
+  stage.style.setProperty('--header-inset',(pin ? height + 6 : 0) + 'px');
+  if (document.activeElement?.matches('.entry summary')) revealSummary(document.activeElement);
+});
+function showAccounts(d,p,view,preserve,funds,events) {
   const target = $('accounts');
   target.hidden = !d || view === 'forecast';
-  const opened = new Set(preserve ? [...target.querySelectorAll('.entry[open] .owner')].map(n => n.textContent) : []);
-  const cards = preserve ? $('wallet')?.open : view === 'wallet';
+  const previous = target.dataset.provider;
+  const key = node => accountId(names.get(node.querySelector('.owner')).account);
+  const focus = document.activeElement?.closest('.entry');
+  const restore = preserve && previous === d?.id && focus ? key(focus) : null;
+  if (previous) {
+    expandedByProvider.set(previous,new Set([...target.querySelectorAll('.entry[open]')].map(key)));
+  }
+  target.dataset.provider = target.hidden ? '' : d.id;
+  const opened = expandedByProvider.get(d?.id);
+  inset.disconnect();
+  inset.observe(stage);
   target.replaceChildren();
   if (target.hidden) return;
-  const fable = view === 'fable';
-  const provider = span('provider',logo(d.id),fable ? 'Fable' : d.label);
-  const title = el('h2','name',provider,span('count',fable ? '周额度' : '账号明细'));
-  target.append(el('div','line section-title',title));
-  if (d.reason) target.append(el('p','warning',d.reason));
-  if (fable) target.append(fableMeter(el('div','submeter expanded'),d));
-  if (d.wallet) {const item = wallet(d.wallet); item.open = !!cards; target.append(item);}
-  const period = fable ? 'fable/7d' : '7d';
-  const entries = d.accounts.filter(a => !fable || a.windows.some(w => w.period === period));
-  if (entries.length) target.append(el('div','columns labels',span('','账号 · 套餐'),span('','周额度'+perspective()),span('when','下次重置')));
-  for (const a of entries) {
-    const row = account(a,period);
-    row.open = opened.has(owner(a));
+  const title = el('h2','name',span('provider',logo(d.id),d.label));
+  const header = el('div','provider-head',weekly(p,title));
+  if (hasFable(d)) header.append(fableMeter(d));
+  if (funds?.balance || funds?.count) header.append(walletLine(funds));
+  target.append(header);
+  inset.observe(header);
+  const note = weeklyNote({...p,...d});
+  const entries = d.accounts;
+  let refocus;
+  for (const [index,a] of entries.entries()) {
+    const row = account(a,index+1,funds?.accounts[index]);
+    row.open = opened?.has(accountId(a)) ?? false;
     target.append(row);
+    if (restore && restore === accountId(a)) refocus = row.querySelector('summary');
   }
-  if (!entries.length && !d.reason) target.append(el('p','empty','暂无账号读数'));
+  // An account or window may already be showing the same explanation.
+  if (note && ![...target.querySelectorAll('.warning')].some(n => n.textContent === note)) {
+    header.after(el('p','warning',note));
+  }
+  if (!entries.length && !note) target.append(el('p','empty','暂无账号读数'));
+  if (funds?.cards.length) {
+    const list = el('section','card-list',el('h3','','重置卡'),...funds.cards.map(cardRow));
+    list.id = 'wallet';
+    target.append(list);
+  }
+  if (entries.length) target.append(schedules(d,p,events));
+  refocus?.focus({preventScroll:true});
 }
 function timeline(data, select, all) {
   const pools = new Map(data.summary.pools.map(p => [p.id,p]));
   function populate(target, events) {
-    if (!events.length) return target.append(el('p','empty','暂无可预测的重置'));
+    if (!events.length) return target.append(el('p','empty',emptyForecast(data.summary.pools)));
     const list = el('ol','events');
     for (const event of events) {
       const pool = pools.get(event.id);
@@ -231,22 +483,35 @@ export function updateNavigation() {
 }
 export function dashboard(data, mode, lastSync, counts) {
   left = mode === 'left';
+  privacy.hidden = !Object.values(data.details).some(d => d?.accounts?.length);
   $('last-sync').classList.toggle('off',!!$('notice').textContent);
   $('last-sync').replaceChildren(moment(new Date(lastSync).toISOString(),true),' 同步');
 
   const pools = data.summary.pools;
   if (!data.details[selected]) selected = pools.find(p => data.details[p.id])?.id || 'claude';
   const select = (id, view = 'accounts', preserve = false) => {
+    const overview = $('overview');
+    const focused = document.activeElement?.closest('.pool')?.dataset.provider;
+    if ($('pools').offsetHeight) overviewOffset = overview.scrollTop;
+    const returning = !preserve && view === 'overview' && $('back').offsetWidth;
     selected = id;
     $('panels').dataset.view = view;
     const calendar = view === 'forecast';
     $('detail-mode').textContent = calendar ? perspective() + '额度变化' : '周额度' + perspective();
     updateNavigation();
-    $('pools').replaceChildren(...pools.map(p => pool(p,data.details[p.id],select,view,counts)));
+    const funds = codexWallet(data,Date.now());
+    $('pools').replaceChildren(...pools.map(p =>
+      pool(p,data.details[p.id],select,view,counts,p.id === 'codex' ? funds : null)));
     const d = data.details[selected];
-    showAccounts(d,view,preserve);
+    showAccounts(d,pools.find(p => p.id === selected),view,preserve,selected === 'codex' ? funds : null,data.forecast.events);
     timeline(data,select,calendar || !d);
-    if (!preserve) $('stage').scrollTop = 0;
+    if (!preserve) stage.scrollTop = 0;
+    if ($('pools').offsetHeight) overview.scrollTop = overviewOffset;
+    const cards = [...$('pools').querySelectorAll('button.pool')];
+    if (!preserve && $('back').offsetWidth) $('back').focus({preventScroll:true});
+    else if (returning || focused) {
+      cards.find(n => n.dataset.provider === (returning ? selected : focused))?.focus({preventScroll:true});
+    }
   };
   $('home').onclick = $('back').onclick = () => select(selected,'overview');
   $('calendar').onclick = $('more').onclick = () => select(selected,'forecast');

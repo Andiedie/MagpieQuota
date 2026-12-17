@@ -51,9 +51,27 @@ class SurfaceTests(unittest.TestCase):
         phases = source("QuotaPace.xcodeproj/project.pbxproj").split("Begin PBXResourcesBuildPhase")[1]
         self.assertEqual(phases.count("Logos.xcassets in Resources"), 2)
 
+    def test_email_control_in_shared_header_is_session_only(self):
+        app = source("App/QuotaPaceApp.swift")
+        window = app.split("WindowGroup {")[1].split("Divider()")[0]
+        self.assertIn("DashboardActions(model: model", window)
+        actions = app.split("struct DashboardActions:")[1].split("struct ConnectionView:")[0]
+        self.assertIn('model.showsEmail ? "eye" : "eye.slash"', actions)
+        self.assertIn('model.showsEmail ? "隐藏邮箱" : "显示邮箱"', actions)
+        self.assertIn(".accessibilityLabel(", actions.split("arrow.clockwise")[0])
+        self.assertIn(".help(", actions)
+        self.assertIn("model.showsEmail.toggle()", actions)
+        self.assertIn("@Published var showsEmail = true", source("App/Dashboard.swift"))
+        for path in ["App/QuotaPaceApp.swift", "App/DetailView.swift", "App/Dashboard.swift"]:
+            self.assertNotRegex(source(path), r"(?i)(AppStorage|SceneStorage|UserDefaults).*email")
+
     def test_long_email_only_in_account_detail(self):
         detail = source("App/DetailView.swift")
-        self.assertTrue("Text(verbatim: account.displayName)" in detail)
+        self.assertIn(r'let displayName = model.showsEmail ? account.displayName : "账号 \(index + 1)"', detail)
+        self.assertIn("Text(verbatim: displayName)", detail)
+        self.assertEqual(detail.count("account.displayName"), 1)
+        self.assertNotRegex(detail, r"\.(accessibility\w+|help)\([^\n]*(account\.|key\b)")
+        self.assertNotIn(".blur(", detail)
         self.assertIn(".privacySensitive()", detail)
         self.assertTrue(".typesettingLanguage(" in detail, "avoid inserting word hyphens in identifiers")
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", detail)
@@ -61,25 +79,73 @@ class SurfaceTests(unittest.TestCase):
                      "Shared/Presentation.swift"]:
             self.assertNotRegex(source(path), r"(?i)email|邮箱|account\.displayName")
 
+    def test_expanded_account_shows_its_own_observation_and_reset(self):
+        content = source("App/DetailView.swift").rsplit("if open {", 1)[1].split("private func reading", 1)[0]
+        self.assertIn("account.observedAt", content)
+        self.assertIn("更新于", content)
+        self.assertIn("window.resetAt.map", source("App/DetailView.swift"))
+
+    def test_wallet_names_and_ids_stay_out_of_shared_surfaces(self):
+        for path in ["Shared/Storage.swift", "Shared/Presentation.swift", "Widget/QuotaPaceWidget.swift"]:
+            self.assertNotRegex(source(path), r"(?i)accountKey|\.wallet\b|credits|expiries|重置卡")
+        detail = source("App/DetailView.swift")
+        self.assertNotRegex(detail, r"\.(accessibility\w+|help)\([^\n]*(accountKey|displayName|email|row\.id|account\.label)")
+        app = source("App/QuotaPaceApp.swift")
+        wallet = app.split("struct WalletLabel:")[1]
+        self.assertNotRegex(wallet, r"accountKey|displayName|\.email|\.label\b|\bmode\b")
+        self.assertIn(".privacySensitive()", wallet)
+        self.assertNotIn("七天内到期", detail)
+
+    def test_provider_card_has_one_target_and_no_asset_placeholders(self):
+        app = source("App/QuotaPaceApp.swift")
+        card = app.split("ForEach(model.pools) { pool in")[1].split('Text("近期重置")')[0]
+        self.assertEqual(card.count("Button {"), 1)
+        self.assertIn(".contentShape(Rectangle())", card)
+        self.assertIn(".accessibilityElement(children: .combine)", card)
+        self.assertIn("configuration.isPressed", app)
+        self.assertEqual(app.split("struct WeeklyReading:")[1].count('"chevron.right"'), 1)
+        detail = source("App/DetailView.swift")
+        for text in ["已知", "余额未知", "重置卡未知", "到期时间未知", "待核实", "账号余额", "cardsOpen", "DisclosureGroup", "isFable"]:
+            self.assertFalse(text in app + detail + source("Shared/Endpoint.swift"), text)
+        self.assertIn(".dated(at: now)", detail)
+        self.assertLess(detail.index("ForEach(accounts)"), detail.index(".cards(by:"))
+
+    def test_single_detail_pins_provider_above_scroll(self):
+        detail = source("App/DetailView.swift")
+        container = detail.split("struct DetailContent:")[0]
+        self.assertIn("ProviderHeader(", container)
+        self.assertLess(container.index("ProviderHeader("), container.index("ScrollView {"))
+        self.assertEqual(detail.count("ForEach(accounts)"), 1)
+        self.assertIn("fable.forecast", detail)
+        self.assertIn("provider: pool.id", detail)
+        self.assertIn("通用", detail)
+        self.assertNotIn(".route = .fable", detail)
+        self.assertNotIn(".route = .wallet", detail)
+
     def test_sidebar_and_account_surfaces(self):
         app = source("App/QuotaPaceApp.swift")
         detail = source("App/DetailView.swift")
         self.assertIn("NavigationSplitView(", app)
         for title in ["额度概览", "近期重置", "Fable", "重置卡"]:
             self.assertIn(title, app + detail)
-        for title in ["账号明细", "七天重置预测", "套餐 · 倍率", "Fable 可用"]:
+        for title in ["账号明细", "七天重置预测", "通用", "Fable"]:
             self.assertIn(title, detail)
         for text in ["进度条显示原始", "已计入通用", "轨道始终", "已连接 QuotaPace", "服务检查", "假设此后"]:
             self.assertNotIn(text, app + detail)
         self.assertIn(".refreshable", app)
         self.assertIn(".refreshable", detail)
 
+    def test_matching_version_across_targets(self):
+        project = source("QuotaPace.xcodeproj/project.pbxproj")
+        self.assertEqual(project.count("MARKETING_VERSION = 1.0.3;"), 6)
+        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 4;"), 6)
+
     def test_reading_time_in_app_and_widget(self):
         app = source("App/QuotaPaceApp.swift")
         widget = source("Shared/Presentation.swift")
         self.assertNotIn("实测", app + widget + source("App/SettingsView.swift"))
         self.assertIn("ReadingTime(pool: pool, now: now)", app)
-        self.assertIn("ReadingTime(pool: pool, now: now)", widget.split("struct PoolRow:")[1])
+        self.assertIn("ReadingTime(pool: pool, now: now, compact: true)", widget.split("struct PoolRow:")[1])
         self.assertIn("pool.readingTime(at: now)", widget)
 
     def test_seven_day_forecast_is_a_list_of_changes(self):
@@ -88,7 +154,7 @@ class SurfaceTests(unittest.TestCase):
                         "change.before", "change.after", "last.after", "重置后"]:
             self.assertFalse(removed in detail, removed)
         self.assertIn("EventsView(", source("App/QuotaPaceApp.swift"))
-        self.assertEqual(detail.count("EventsView("), 2)
+        self.assertEqual(detail.count("EventsView("), 3)
         events = detail.split("struct EventsView:")[1]
         for text in [".upcoming(", "Stamp.time(", "ProviderTitle(", "mode.recovery(event.recoveryPp)"]:
             self.assertIn(text, events)
@@ -96,7 +162,7 @@ class SurfaceTests(unittest.TestCase):
 
     def test_next_reset_uses_recovery_only(self):
         detail = source("App/DetailView.swift")
-        for path, field in [("App/QuotaPaceApp.swift", "pool.recoveryPp"), ("App/DetailView.swift", "fable.recoveryPp"),
+        for path, field in [("App/QuotaPaceApp.swift", "pool.recoveryPp"), ("App/QuotaPaceApp.swift", "fable.recoveryPp"),
                             ("Shared/Presentation.swift", "pool.recoveryPp")]:
             code = source(path)
             self.assertTrue("mode.reset(" in code, path)
@@ -126,9 +192,9 @@ class SurfaceTests(unittest.TestCase):
 
     def test_account_readings_include_perspective(self):
         detail = source("App/DetailView.swift")
-        reading = detail.split("private func reading(")[1].split("private func walletView(")[0]
-        self.assertIn("QuotaValue(mode: mode, used: window?.usedPct", reading)
-        self.assertIn("window?.estimated", reading)
+        reading = detail.split("private func reading(")[1].split("private func accountName(")[0]
+        self.assertIn("QuotaValue(mode: mode, used: window.usedPct", reading)
+        self.assertIn("window.estimated", reading)
         self.assertNotIn('Text("周额度\\(mode.rawValue)', detail)
 
     def test_labeled_readings_and_fable_pace(self):
@@ -143,14 +209,54 @@ class SurfaceTests(unittest.TestCase):
         fable = app.split("struct FableReading:")[1].split("struct WalletLabel:")[0]
         self.assertLess(fable.index("QuotaValue("), fable.index("UsageBar("))
         self.assertLess(fable.index("UsageBar("), fable.index("mode.pace("))
-        self.assertIn(".padding(.horizontal,", app.split(".buttonStyle(.plain)")[-1].split(".background {")[0])
+        self.assertIn(".padding(.horizontal, rowInset)", app)
+
+    def test_medium_widget_identifies_the_reused_reading(self):
+        row = source("Shared/Presentation.swift").split("if layout == .medium {")[1].split("} else { bar }")[0]
+        self.assertIn("pool.warning(at: now)", row)
+        self.assertIn("pool.reusedAge(at: now)", row)
+
+    def test_fable_issues_and_first_sync_are_scoped(self):
+        app = source("App/QuotaPaceApp.swift")
+        fable = app.split("struct FableReading:")[1].split("struct WalletLabel:")[0]
+        self.assertIn("fable.notice", fable)
+        self.assertIn('case "pending"', source("Shared/Model.swift"))
+        self.assertNotIn("estimated: pool.isEstimated, now: now", app + source("App/DetailView.swift"))
+
+    def test_detail_and_forecast_failures_have_context(self):
+        dashboard = source("App/Dashboard.swift")
+        self.assertIn("当前连接无权查看账号明细", dashboard)
+        self.assertIn("当前连接无权查看重置预测", dashboard)
+        self.assertIn("沿用", dashboard)
+        self.assertNotIn("detailErrors[id] = explanation(error)", dashboard)
+
+    def test_scoped_notices_and_forecast(self):
+        app = source("App/QuotaPaceApp.swift")
+        detail = source("App/DetailView.swift")
+        widget = source("Widget/QuotaPaceWidget.swift")
+        self.assertNotIn("if let reason = pool.reason", app)
+        self.assertNotIn("暂无重置事件", detail)
+        self.assertIn("Forecast.emptyText", detail)
+        self.assertIn(".forbidden", widget)
+        self.assertIn(".expired", widget)
+        self.assertNotIn(".reason", widget)
+
+    def test_window_messages_follow_the_window(self):
+        detail = source("App/DetailView.swift")
+        reading = detail.split("private func reading(")[1].split("private func accountName(")[0]
+        self.assertNotIn("重置时间未知", reading)
+        self.assertIn("window.notice", reading)
+        self.assertIn("window.pace", reading)
+        self.assertIn("account.notice", detail)
 
     def test_read_only_account_details(self):
         detail = source("App/DetailView.swift")
-        self.assertRegex(detail, r"(?s)if size == \.compact && !isFable \{\s*WeeklyReading\(.*?\} else \{\s*HStack \{\s*ProviderTitle")
+        self.assertIn("WeeklyReading(", detail)
         self.assertIn("window.capPct", detail)
-        self.assertIn("window?.rawExpected", detail)
-        self.assertIn("week?.weight", detail)
+        self.assertIn("window.rawExpected", detail)
+        self.assertIn("window.weight", detail)
+        self.assertIn("HStackLayout(alignment: .quotaTrack", detail)
+        self.assertIn(".alignmentGuide(.quotaTrack)", detail)
         self.assertIn("UsageBar(", detail)
         app = "\n".join(path.read_text() for path in (ROOT / "App").glob("*.swift"))
         code = app + source("Shared/Settings.swift")
@@ -176,7 +282,7 @@ class SurfaceTests(unittest.TestCase):
 
     def test_connect_only_when_disconnected(self):
         app = source("App/QuotaPaceApp.swift")
-        self.assertRegex(app, r"if model.session == nil \{\s*ConnectionView\(model: model\)\s*\} else if model.route == .settings")
+        self.assertRegex(app, r"if model.session == nil \{\s*ConnectionView\(model: model\)\s*\} else \{\s*DashboardView")
         login = app.split("struct ConnectionView:")[1].split("struct DashboardView:")[0]
         self.assertIn('model.busy ? "正在连接…" : "连接服务器"', login)
         self.assertEqual(app.count("连接服务器"), 1)
@@ -239,8 +345,15 @@ class SurfaceTests(unittest.TestCase):
         self.assertIn('Picker("设置", selection: $page)', navigation)
         self.assertIn(".pickerStyle(.segmented)", navigation)
         app = source("App/QuotaPaceApp.swift")
-        self.assertIn('Button("完成") { model.closeSettings() }', app)
-        self.assertIn('Label("概览", systemImage: "chevron.left")', app)
+        self.assertNotIn('"完成"', app + settings)
+        self.assertNotIn('"此设备"', navigation)
+        self.assertNotIn('"服务器"', navigation)
+        self.assertIn(".sheet(isPresented:", app)
+        self.assertIn(".interactiveDismissDisabled(model.savingSettings)", app)
+        self.assertIn(".dismiss)", settings)
+        self.assertIn('Button("取消", action: cancel)', settings)
+        self.assertIn('Button("保存", action: save)', settings)
+        self.assertIn('Label("概览", systemImage: "chevron.left")', source("App/DetailView.swift"))
         self.assertIn("column = route == .overview ? .sidebar : .detail", app)
 
 

@@ -26,13 +26,11 @@
 
 远端要核对账号启用状态和自设上限时，需要已有的 SSH 配置、已验证的主机密钥、非交互登录、远端 Python 3.9+ 和 Magpie 命令行工具。应用会通过 SSH 发送并运行仓库里的 [`owner.py`](../Resources/owner.py)，只取账号摘要。没有这种访问条件时，可以勾选「没有 SSH 时，按返回账号的原始额度计算」。这种方式无法确认远端账号是否已停用，也无法取得自设上限。
 
-### 可选的命令行工具配置
+### 只读命令行
 
-无需另装 `magpie-quota`。如果已经使用该命令行工具，应用能读取 `$XDG_CONFIG_HOME/magpie-quota/config.json`，默认位置为 `~/.config/magpie-quota/config.json`。
+`quotapace` 读取本机应用的设置。用 `quotapace --all` 查看全部账号，追加 `--json` 输出机器可读数据。详见[命令行用法](cli.md)。
 
-- 首次运行时，`remotes` 将本机网关的转发前缀映射为 SSH 别名。例如 `{"remotes":{"studio":"studio-host"}}`。多个映射按前缀排序，首个有效远端默认显示 Codex 和 Claude，Gemini 默认来自本机。保存过的设置优先。
-- `weights` 和 `accounts` 用于覆盖套餐倍率、账号套餐和不适用的窗口。可选的 `identity_agent` 指定已有的 SSH Agent 套接字。
-- 应用不会改写这份配置。请勿在仓库里保存真实映射或账号资料。
+Mac 仍兼容已有的旧来源映射、套餐倍率和 SSH 代理路径。保存过的来源设置优先，账号是否启用、账号套餐和上限由 Magpie 决定。新命令不需要旧的 Python 工具或它的配置。
 
 ## 读懂进度和配速
 

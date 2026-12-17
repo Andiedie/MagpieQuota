@@ -63,6 +63,19 @@ HTTP 服务每次启动时先读取环境变量 `QUOTAPACE_TOKEN`。未设置时
 
 `GET /v1/summary` 返回按 Claude、Codex、Gemini 排序的 `pools`。各比例用 0 至 100 的数值表示，配速用百分点，未知值为 `null`。时间用 UTC ISO 8601。`GET /v1/pools/{id}` 返回账号额度窗口与可选钱包信息。`GET /v1/forecast` 按时间返回未来七天的重置。`GET /v1/mac` 提供兼容 Mac 客户端的 Swift Codable 格式，此接口时间按 2001 年起的秒数表示。
 
+### Claude 重置预测
+
+`GET /v1/pools/claude` 和 `/web/data` 的 `details.claude` 在有 Fable 读数时返回 `fable.events`。每项含 `at`、`recoveryPp` 和 `afterUsedPct`，按七天内的重置时间升序排列。`/v1/forecast` 只汇集各供应商的通用额度事件。客户端按 `recoveryPp` 显示变化量。连接旧服务器时，如缺少 `fable.events`，可用 `fable.nextResetAt` 和 `fable.recoveryPp` 显示下一次重置。
+
+### Codex 账号钱包
+
+`GET /v1/pools/codex` 与 `/web/data` 中的 `details.codex` 使用相同字段。`detail` 权限允许查看 `accounts[].accountKey`。这个不透明标识用于在刷新和排序后定位同一账号，不能用邮箱或行号代替。`wallet` 权限允许同时查看汇总和各账号的钱包。没有该权限时，汇总 `wallet` 为 `null`，账号行省略 `wallet`。旧服务器可能只返回汇总，此时客户端保留汇总，不猜测归属。
+
+- `accounts[].wallet.credits` 是该账号的余额。`quantity` 是仍可用的重置卡数量。`0` 表示已确认用尽，`null` 表示未知。
+- `expiries` 按 UTC 到期时间升序排列，每张可用卡对应一项。已到期的卡不计入，有卡但日期未知时在末尾保留 `null`。不会返回上游卡片标识。
+- 汇总 `wallet` 保留原有的 `credits`、`expiries` 和 `partial`，增加 `quantity`、`creditsPartial` 和 `cardsPartial`。各自只合计有读数的账号，全部未知时数值为 `null`。`partial` 表示至少一项不完整。仅缺少某张卡的日期不影响张数统计。
+- `/v1/mac` 沿用原有格式，客户端按相同的时刻扣除过期卡。概览、预测和桌面组件不展示钱包或账号标识。
+
 ## 可选的网页入口
 
 按 [Web 部署说明](../Web/README.md) 在同一 HTTPS 域名提供静态文件和浏览器接口。浏览器发出请求时需要 `X-QuotaPace: web`，写请求还需同源 `Origin`。`POST /web/pair` 接受 `token` 和可选的 `device`，只通过安全的 HttpOnly Cookie 保留浏览器凭据。`GET /web/data` 从同一份快照返回范围内的概览、预测和明细。`POST /web/logout` 接受当前 `deviceId`，撤销此浏览器授权。旧客户端仍可在这两个登录接口提交 `code` 和 `device`。

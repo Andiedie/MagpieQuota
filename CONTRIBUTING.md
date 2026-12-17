@@ -14,6 +14,20 @@
 
 服务端或客户端更改接口时，核对各客户端的字段、空值和日期解析。测试使用临时 Token 和合成数据。提交前排除真实服务地址、服务器 Token、设备凭据及私有快照。
 
+## Codex 钱包跨端验收
+
+每个供应商只保留一个可访问入口。分别点击 Claude 的通用额度和 Fable、Codex 的周额度和积分，检查是否进入同一份详情。滚到长列表末尾，核对返回导航、账号命中区域与返回后的概览位置。验证两组重置变化的符号以及旧服务器仅提供下一次 Fable 重置的情况。
+
+使用两个虚构账号，保持账号标识和额度窗口不变。A 有 12.50 Credits 和两张可用卡，其中一张 2 小时后到期，另一张日期未知。B 有 0.00 Credits 和零张卡。交换整份钱包后，汇总不变，账号行、展开明细和卡片归属都要跟着变化。保持 A 展开，交换账号顺序，再切换隐藏邮箱和剩余视角，核对展开状态与编号。另测已过期、恰好 24 小时、部分缺失、旧版仅汇总和没有钱包权限的情况。
+
+| 入口 | 检查位置 |
+| --- | --- |
+| 服务器返回值及授权 | `Server/test_views.py`、`Server/test_service.py`、`Server/test_web.py` |
+| Android 解析与屏幕交互 | `StoreTest` 和 [独立空白模拟器检查](Android/README.md#构建和验证) |
+| iPad 解析与渲染 | `iPad/Tests/Checks.swift`、`iPad/Tests/RenderTests.swift` |
+| 网站 | `Web/checks.py` 调用 `Web/tests/wallet.py`，覆盖 Chromium 和 WebKit |
+| Mac 菜单弹窗 | `Tests/main.swift` 使用真实 AppKit 账号行 |
+
 ## macOS 本地验证
 
 在已登录图形桌面的 Mac 上安装 Xcode 或命令行工具，确认 `xcrun swiftc --version` 和 `/usr/bin/python3 --version` 可用。Python 需要 3.9 或更新版本。项目不依赖第三方 Swift 或 Python 包。

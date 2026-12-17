@@ -13,4 +13,5 @@
     <color name="bad">#FF9E90</color>
     <color name="blue">#68B3FF</color>
     <color name="enabled">#54C697</color>
+    <color name="expiry">#FFA650</color>
 </resources>

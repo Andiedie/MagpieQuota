@@ -122,17 +122,27 @@ def cap_for(w, meta):
 def parse_wallet(row):
     result = {}
     m = re.fullmatch(
-        r"([\d,]+(?:\.\d+)?)\s+credits?", str(row.get("balance", "")).strip(), re.IGNORECASE
+        r"([0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(\.[0-9]+)?\s+credits?",
+        str(row.get("balance", "")).strip(),
+        re.IGNORECASE,
     )
     if m:
-        result["credits"] = float(m[1].replace(",", ""))
-    resets = row.get("resets") or {}
+        value = float(m[1].replace(",", "") + (m[2] or ""))
+        if number(value):
+            result["credits"] = value
+    resets = row.get("resets")
+    if not isinstance(resets, dict):
+        return result
     seen, dates = set(), []
-    for e in (resets.get("each") or [])[:1000]:
-        key = e.get("id")
-        if key and key in seen:
+    each = resets.get("each")
+    for e in each[:1000] if isinstance(each, list) else []:
+        if not isinstance(e, dict):
             continue
-        seen.add(key)
+        key = e.get("id")
+        if isinstance(key, (str, int)) and key:
+            if key in seen:
+                continue
+            seen.add(key)
         dates.append(timepoint(e.get("until")))
     size = resets.get("count", len(dates) if dates else None)
     if type(size) is int and size >= 0:
