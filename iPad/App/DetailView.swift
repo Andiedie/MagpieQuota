@@ -8,14 +8,15 @@ struct DetailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        GeometryReader { proxy in
-            let wide = proxy.size.width >= 625 && typeSize <= .xLarge
-            VStack(spacing: 0) {
-                ProviderHeader(provider: pool.id, back: back)
-                Divider()
+        VStack(spacing: 0) {
+            ProviderHeader(provider: pool.id, back: back)
+            Divider()
+            GeometryReader { proxy in
+                let wide = proxy.size.width >= 625 && typeSize <= .xLarge
                 ScrollView {
                     TimelineView(.periodic(from: .now, by: 60)) { tick in
                         DetailContent(model: model, pool: pool, mode: mode, wide: wide, now: tick.date)
+                            .frame(minHeight: proxy.size.height, alignment: .top)
                     }
                 }.refreshable { await model.sync() }
             }
@@ -72,7 +73,9 @@ struct DetailContent: View {
                 accountsSection(detail)
             } else if let last = model.snapshot?.receivedAt, now.timeIntervalSince(last) >= 86400 {
                 Text("超过一天未同步，请重新同步以查看明细。").foregroundStyle(.secondary)
-            } else if model.detailErrors[pool.id] == nil { ProgressView() }
+            } else if model.detailErrors[pool.id] == nil {
+                PageProgress(message: "正在加载账号明细…")
+            }
             VStack(alignment: .leading, spacing: 6) { forecast }
         }.frame(maxWidth: 900, alignment: .leading).padding(.horizontal, wide ? 28 : 16)
             .padding(.vertical, 16).frame(maxWidth: .infinity)
@@ -244,14 +247,18 @@ struct CalendarView: View {
     @ObservedObject var model: Dashboard
     let mode: Mode
     var body: some View {
-        ScrollView {
-            TimelineView(.periodic(from: .now, by: 60)) { tick in
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("七天重置预测").font(.title2.bold())
-                    EventsView(model: model, mode: mode, now: tick.date)
-                }.frame(maxWidth: 760, alignment: .leading).padding(24).frame(maxWidth: .infinity)
-            }
-        }.refreshable { await model.sync() }
+        if model.busy && model.forecast == nil && model.forecastError == nil {
+            PageProgress(message: "正在加载重置预测…")
+        } else {
+            ScrollView {
+                TimelineView(.periodic(from: .now, by: 60)) { tick in
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("七天重置预测").font(.title2.bold())
+                        EventsView(model: model, mode: mode, now: tick.date)
+                    }.frame(maxWidth: 760, alignment: .leading).padding(24).frame(maxWidth: .infinity)
+                }
+            }.refreshable { await model.sync() }
+        }
     }
 }
 

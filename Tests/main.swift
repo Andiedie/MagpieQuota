@@ -1694,6 +1694,19 @@ do {
       let all = views(root)
       let labels = all.compactMap { ($0 as? NSTextField)?.stringValue }
       let buttons = all.compactMap { $0 as? NSButton }
+      if page == (linked ? 2 : 0) {
+        let about = buttons.filter { $0.title == "关于" }
+        check(about.count == 1 && about[0].isEnabled, "About is reachable in both settings modes")
+        let version = all.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("版本 ") }
+        check(version != nil && version!.frame.maxX <= about[0].frame.minX, "version is visible beside About")
+      }
+      if linked && page == 0 {
+        let loading = all.compactMap { $0 as? NSTextField }.first { $0.stringValue == "正在读取服务器设置…" }
+        check(loading != nil, "first shared settings read is visible")
+        let rect = loading!.convert(loading!.bounds, to: root)
+        check(abs(rect.midY - (root.bounds.height + 52) / 2) < 12 && abs(rect.midX - root.bounds.midX) < 2,
+              "center initial settings load inside the empty pane")
+      }
       check(!buttons.contains { $0.title == "完成" }, "no redundant Done in either settings mode")
       check(!labels.contains("服务器设置") && !labels.contains("本机设置"), "no repeating scope title")
       let tabs = all.compactMap { $0 as? NSSegmentedControl }

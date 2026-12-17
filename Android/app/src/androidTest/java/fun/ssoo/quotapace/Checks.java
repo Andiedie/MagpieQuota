@@ -22,10 +22,11 @@ import com.google.gson.JsonParser;
 
 /** Runs only on a disposable emulator using synthetic responses. */
 public final class Checks extends Instrumentation {
-    private boolean preview, walletOnly;
+    private boolean preview, walletOnly, loadingOnly;
     @Override public void onCreate(Bundle args) {
         preview = "true".equals(args.getString("preview"));
         walletOnly = "true".equals(args.getString("wallet"));
+        loadingOnly = "true".equals(args.getString("loading"));
         start();
     }
 
@@ -930,8 +931,40 @@ public final class Checks extends Instrumentation {
             "geminiEnabled":true,"refresh":{"staleMinutes":30}}
             """;
 
+    private void checkLoading(MainActivity a, String label, String name) {
+        android.os.SystemClock.sleep(350);
+        waitForIdleSync();
+        systemScreenshot(a, name);
+        runOnMainSync(() -> {
+            View loader = a.body.getChildAt(a.body.getChildCount() - 1);
+            check(loader != null && label.equals(loader.getContentDescription()) && loader.getAlpha() > 0,
+                    "missing " + label);
+            int delta = loader.getTop() + loader.getBottom() - a.scroll.getHeight();
+            android.util.Log.i("QuotaPaceChecks", name + " top=" + loader.getTop() + " bottom="
+                    + loader.getBottom() + " viewport=" + a.scroll.getHeight());
+            if (loader.getHeight() <= a.scroll.getHeight() - 2 * a.body.getPaddingTop())
+                check(Math.abs(delta) <= 2, name + " center offset " + delta / 2f + "px");
+            else check(loader.getTop() >= 0 && a.scroll.canScrollVertically(1), "short viewport");
+        });
+    }
+
+    private void checkAbout(Activity activity) {
+        try {
+            var info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
+            long build = android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            View page = activity.findViewById(R.id.page);
+            check(find(page, "关于") != null, "missing About");
+            check(find(page, "版本 " + info.versionName + "（构建 " + build + "）") != null,
+                    "About must show installed version and build");
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     private Store firstLaunch(Context c, String data) throws Exception {
         Vault.clear(c);
+        var hold = new java.util.concurrent.CountDownLatch(1);
+        var started = new java.util.concurrent.CountDownLatch(1);
         Sync.state = null;
         Sync.api = new Api((url, auth, body) -> {
             if (url.getPath().equals("/v1/pair")) {
@@ -949,7 +982,11 @@ public final class Checks extends Instrumentation {
             if (url.getPath().equals("/v1/forecast")) return new Api.Reply(200, "{\"events\":[]}");
             if (url.getPath().startsWith("/v1/pools/")) return new Api.Reply(200,
                     "{\"id\":\"" + url.getPath().substring(10) + "\",\"accounts\":[]}");
+            if (url.getPath().equals("/v1/settings")) return new Api.Reply(200, SETTINGS);
             check(url.getPath().equals("/v1/summary") && body == null && "Bearer test-device".equals(auth), "first sync");
+            started.countDown();
+            try { hold.await(60, java.util.concurrent.TimeUnit.SECONDS); }
+            catch (InterruptedException e) { throw new java.io.IOException(e); }
             return new Api.Reply(200, data);
         });
         Intent start = new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -960,6 +997,7 @@ public final class Checks extends Instrumentation {
         runOnMainSync(() -> {
             View root = a.getWindow().getDecorView();
             brand(a);
+            checkAbout(a);
             capture(a.findViewById(R.id.screen), "connect");
             check(buttons(root, "连接服务器") == 1 && countViews(root, Button.class) == 1
                     && countViews(root, EditText.class) == 2, "single connection action");
@@ -1009,6 +1047,24 @@ public final class Checks extends Instrumentation {
             find(root, "连接服务器").performClick();
             check(secret.length() == 0, "input retained");
         });
+        try {
+            check(started.await(15, java.util.concurrent.TimeUnit.SECONDS), "first sync not started");
+            MainActivity activity = (MainActivity) a;
+            checkLoading(activity, "正在加载额度", "loading");
+            runOnMainSync(() -> find(activity.root, "重置").performClick());
+            checkLoading(activity, "正在加载重置时间", "loading-reset");
+            runOnMainSync(() -> {
+                find(activity.root, "设置").performClick();
+                checkAbout(activity);
+                find(activity.root, "来源").performClick();
+            });
+            checkLoading(activity, "正在加载服务器设置", "loading-settings");
+            runOnMainSync(() -> find(activity.root, "本机显示").performClick());
+            waitForIdleSync();
+            runOnMainSync(() -> activity.scroll.fullScroll(View.FOCUS_DOWN));
+            systemScreenshot(activity, "about");
+            runOnMainSync(() -> find(activity.root, "概览").performClick());
+        } finally { hold.countDown(); }
         // Pair, summary and overview details are scheduled by successive UI callbacks.
         settle();
         Store saved = Vault.read(c);
@@ -1098,6 +1154,11 @@ public final class Checks extends Instrumentation {
                 {"id":"gemini","period":"7d","status":"missing"}]}
                 """, now.minusSeconds(300).toString(), soon);
             Store s = firstLaunch(c, data);
+            if (loadingOnly) {
+                result.putString("checks", "About, loading, first sync passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (!walletOnly) readingNotices(c, s, now);
             accountWallets(c, s, data, now);
             if (walletOnly) {
@@ -1370,6 +1431,7 @@ public final class Checks extends Instrumentation {
                 check(text(root).contains("剩余28%") && !Prefs.left(c, 124), "mode after reopening");
                 find(root, "设置").performClick();
                 find(root, "本机显示").performClick();
+                checkAbout(reopened);
                 check(find(root, "剩余").isSelected(), "saved mode selected after reopening");
                 if (android.os.Build.VERSION.SDK_INT >= 29) verifyPicker(reopened);
             });

@@ -2,6 +2,12 @@
 
 [返回中文首页](../README.zh-CN.md) · [English](../README.md)
 
+## 查看当前版本
+
+- Mac 连接服务器后，打开「设置 → 本机」。使用本地来源时，打开「设置 → 菜单栏」。窗口右下方有版本、构建号和「关于」按钮。终端也可运行 `quotapace --version`。
+- Android 和 iPad 在「设置 → 本机显示」的「关于」区域显示安装版本和构建号。
+- Web 在连接页和「设置 → 本机显示」提供「关于」，显示当前窗口加载的网页版本。
+
 ## 跨设备查看额度
 
 在 Linux 上部署 [QuotaPace Server](../Server/README.md)，启动时配置一个共享 Token。Web、Mac、iPad 和 Android 都用同一个 HTTPS 根地址和 Token 连接，地址末尾无需填写 `/v1`。服务器负责定时采集，设备同步时只读取已有快照。

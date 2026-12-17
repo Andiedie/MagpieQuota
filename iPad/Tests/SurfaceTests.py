@@ -122,6 +122,19 @@ class SurfaceTests(unittest.TestCase):
         self.assertNotIn(".route = .fable", detail)
         self.assertNotIn(".route = .wallet", detail)
 
+    def test_full_page_waits_keep_cached_content_and_local_progress(self):
+        app = source("App/QuotaPaceApp.swift")
+        settings = source("App/SettingsView.swift")
+        detail = source("App/DetailView.swift")
+        self.assertIn("model.busy && model.snapshot == nil", app)
+        self.assertIn("model.busy && model.forecast == nil", detail)
+        self.assertIn("editor.busy && editor.value == nil", settings)
+        self.assertIn("if editor.busy { ProgressView()", settings)
+        self.assertIn("if model.busy { ProgressView() } else", app)
+        self.assertIn("if model.busy { ProgressView() }", detail)
+        self.assertIn("PageProgress(", detail.split("struct DetailContent:")[1].split("private struct AccountRow")[0])
+        self.assertIn(".frame(maxWidth: .infinity, maxHeight: .infinity)", app.split("struct PageProgress:")[1])
+
     def test_sidebar_and_account_surfaces(self):
         app = source("App/QuotaPaceApp.swift")
         detail = source("App/DetailView.swift")
@@ -137,8 +150,19 @@ class SurfaceTests(unittest.TestCase):
 
     def test_matching_version_across_targets(self):
         project = source("QuotaPace.xcodeproj/project.pbxproj")
-        self.assertEqual(project.count("MARKETING_VERSION = 1.0.3;"), 6)
-        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 4;"), 6)
+        self.assertEqual(project.count("MARKETING_VERSION = 1.0.4;"), 6)
+        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 5;"), 6)
+
+    def test_offline_about_uses_installed_version(self):
+        settings = source("App/SettingsView.swift")
+        device = settings.split("struct DeviceSettings:")[1]
+        self.assertIn('Text("关于")', device)
+        self.assertIn('LabeledContent("QuotaPace"', device)
+        for key in ["CFBundleShortVersionString", "CFBundleVersion"]:
+            self.assertIn(f'Bundle.main.object(forInfoDictionaryKey: "{key}")', device)
+        self.assertNotIn("1.0.4", device)
+        self.assertNotIn('if model.session != nil', source("App/QuotaPaceApp.swift").split("Divider()")[0])
+        self.assertIn("if model.session == nil", settings.split("struct SettingsView:")[1])
 
     def test_reading_time_in_app_and_widget(self):
         app = source("App/QuotaPaceApp.swift")

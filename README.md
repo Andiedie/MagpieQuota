@@ -31,7 +31,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
 
-- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1)** · Download `QuotaPace-1.6.1-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.1-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
+- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2)** · Download `QuotaPace-1.6.2-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.2-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
 - **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
 
 ```sh
@@ -102,7 +102,7 @@ Sync reads the latest stored measurements. Set one age threshold for automatic r
 
 ## Recent changes
 
-The [v1.6.1 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) includes server connections and the read-only macOS CLI. A 5-hour window with zero recorded use and no reset time is shown as unused after a successful reading. A delayed refresh by itself only changes the displayed age. See the [changelog](CHANGELOG.md) for platform details.
+The [v1.6.2 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) adds About on all four clients. Look under Device or Menu Bar in Mac settings, or under Settings → Device Display on Android, iPad and Web. In Terminal, use `quotapace --version`. See the [changelog](CHANGELOG.md).
 
 | Version on `main` | What changed |
 | --- | --- |

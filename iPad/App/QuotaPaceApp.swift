@@ -13,10 +13,8 @@ import WidgetKit
                 HStack(spacing: 8) {
                     BrandTitle().layoutPriority(1)
                     Spacer(minLength: 0)
-                    if model.session != nil {
-                        TimelineView(.periodic(from: .now, by: 60)) { tick in
-                            DashboardActions(model: model, now: tick.date)
-                        }
+                    TimelineView(.periodic(from: .now, by: 60)) { tick in
+                        DashboardActions(model: model, now: tick.date)
                     }
                 }
                 .padding(.horizontal, 20).frame(minHeight: 64).background(Color(.systemBackground))
@@ -79,11 +77,13 @@ struct DashboardActions: View {
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(action).help(action)
             }
-            Button { Task { await model.sync() } } label: {
-                Group {
-                    if model.busy { ProgressView() } else { Image(systemName: "arrow.clockwise") }
-                }.frame(width: 44, height: 44)
-            }.disabled(model.busy).accessibilityLabel("同步")
+            if model.session != nil {
+                Button { Task { await model.sync() } } label: {
+                    Group {
+                        if model.busy { ProgressView() } else { Image(systemName: "arrow.clockwise") }
+                    }.frame(width: 44, height: 44)
+                }.disabled(model.busy).accessibilityLabel("同步")
+            }
             Button { model.openSettings() } label: {
                 Image(systemName: "gearshape").frame(width: 44, height: 44)
             }.accessibilityLabel("设置")
@@ -142,6 +142,15 @@ struct ConnectionView: View {
     }
 }
 
+struct PageProgress: View {
+    let message: String
+
+    var body: some View {
+        ProgressView(message)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct DashboardView: View {
     @ObservedObject var model: Dashboard
     let mode: Mode
@@ -156,6 +165,14 @@ struct DashboardView: View {
     }
 
     var body: some View {
+        if model.busy && model.snapshot == nil && model.forecast == nil {
+            PageProgress(message: "正在同步…")
+        } else {
+            navigation
+        }
+    }
+
+    private var navigation: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
             Overview(model: model, mode: mode)
                 .navigationSplitViewColumnWidth(min: 300, ideal: 410, max: 470)
@@ -176,7 +193,7 @@ struct DashboardView: View {
                     CalendarView(model: model, mode: mode)
                 } else if let pool {
                     DetailView(model: model, pool: pool, mode: mode, back: needsBack ? returnToOverview : nil).id(pool.id)
-                } else if model.busy { ProgressView("正在同步…") }
+                } else if model.busy { PageProgress(message: "正在同步…") }
                 else { ContentUnavailableView("暂无读数", systemImage: "chart.bar") }
             }
             .toolbar(.hidden, for: .navigationBar)

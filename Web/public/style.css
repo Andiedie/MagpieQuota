@@ -74,7 +74,9 @@ noscript {margin:auto}
 .preview-row:after {height:5px;width:28%;margin-right:17%}
 .pair-box {width:min(452px,calc(100vw - 40px));background:var(--panel);border:1px solid var(--border);border-radius:16px}
 .pair-form {padding:38px}
-.pair-form .install-help {margin-top:14px}
+.pair-links {display:flex;margin-top:14px;flex-wrap:wrap}
+.pair-links button {min-height:36px}
+.pair-links .about {margin-left:auto;min-width:44px}
 .quiet {color:var(--accent);font-size:14px;font-weight:550}
 .quiet:hover {text-decoration:underline;text-underline-offset:4px}
 .muted {color:var(--muted);font-size:14px} .pair-form p {margin-top:9px}

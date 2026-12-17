@@ -193,6 +193,7 @@ $('counts').onchange = () => {
 $('refresh').onclick = () => sync();
 for (const b of all('.dismiss')) b.onclick = () => b.closest('dialog').close();
 for (const b of all('.install-help')) b.onclick = () => $('install-guide').showModal();
+for (const b of all('.about')) b.onclick = () => $('about').showModal();
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault(); installPrompt = event; $('install-app').hidden = false;
 });

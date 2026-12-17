@@ -327,6 +327,24 @@ def check_offline(page, store):
     assert page.locator(".pool .quota").all_text_contents() == before
 
 
+def check_about(page, container, out=None):
+    button = page.locator(container).get_by_role("button", name="关于", exact=True)
+    expect(button).to_be_visible()
+    button.click()
+    dialog = page.get_by_role("dialog", name="关于 QuotaPace")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("Web 版 1.6.2")
+    assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+    if out:
+        capture(page, out / f"{page.context.browser.browser_type.name}-about.png")
+    if container == "#pair":
+        dialog.get_by_role("button", name="关闭关于").click()
+    else:
+        page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(page.locator(container)).to_be_visible()
+
+
 def check_logout(page, store, out=None):
     engine = page.context.browser.browser_type.name
     remove = page.get_by_role("button", name="删除服务器", exact=True)
@@ -991,6 +1009,7 @@ def check(engine, url, store, out, cert, secret):
         expect(address).to_have_value(url.rstrip("/"))
         expect(password).to_have_attribute("type", "password")
         expect(page.locator("#pair-form input")).to_have_count(2)
+        check_about(page, "#pair")
         address.fill("http://example.invalid")
         page.locator("#connect").click()
         expect(page.locator("#pair-error")).to_contain_text("HTTPS")
@@ -1180,6 +1199,7 @@ def check(engine, url, store, out, cert, secret):
         expect(page.locator('#options [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         if out:
             capture(page, out / f"{engine.name}-device.png")
+        check_about(page, "#device", out)
         page.locator('[data-theme="dark"]').click()
         page.get_by_label("显示账号数").uncheck()
         expect(page.locator("#device select, #device input[type=number]")).to_have_count(0)
@@ -1301,7 +1321,7 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-13"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-14"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )

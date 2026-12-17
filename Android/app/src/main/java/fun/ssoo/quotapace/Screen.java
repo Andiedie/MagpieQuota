@@ -116,6 +116,18 @@ abstract class Screen extends Activity {
                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
     }
 
+    void clearBody() {
+        body.removeAllViews();
+        scroll.setFillViewport(false);
+        body.setGravity(Gravity.TOP);
+    }
+
+    void pagePlaceholder(int rows, String label) {
+        scroll.setFillViewport(true);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+        placeholder(body, rows, label);
+    }
+
     // No synthetic numbers. Fast reads finish before the placeholder is shown.
     void placeholder(LinearLayout parent, int rows, String label) {
         LinearLayout loading = box(parent, false);

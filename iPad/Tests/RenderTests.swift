@@ -80,6 +80,67 @@ private actor TestService {
         return SharedStore(directory: directory, vault: MemoryVault())
     }
 
+    func testOfflineAboutAndLoadingPositions() async throws {
+        let store = try temporaryStore()
+        let started = expectation(description: "Initial request is pending")
+        let pending = AsyncStream<Void>.makeStream()
+        defer { pending.continuation.finish() }
+        let repo = Repository(store: store, client: Client { _ in
+            started.fulfill()
+            for await _ in pending.stream {}
+            throw ServiceError.unavailable
+        })
+        let model = Dashboard(store: store, repo: repo)
+        model.openSettings()
+        XCTAssertTrue(model.showsSettings)
+        let settings = UIHostingController(rootView: SettingsView(model: model, mode: .constant(.used)))
+        let sheet = mount(settings, width: 375, height: 720)
+        try capture(settings.view, name: "about-offline")
+        sheet.isHidden = true
+        model.closeSettings()
+        let session = Session(id: UUID(), base: try Endpoint.base("https://example.invalid"), serviceId: "test",
+                              token: "fixture", scopes: ["summary", "detail"])
+        try store.replace(with: session)
+        model.restore()
+        let sync = Task { await model.sync() }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertTrue(model.busy)
+        let service = TestService()
+        _ = try await Repository(store: store, client: Client { try await service.reply($0) }).sync()
+        let cached = Dashboard(store: store, repo: repo)
+        let pool = try XCTUnwrap(cached.pools.first)
+        func indicators(_ view: UIView) -> [UIView] {
+            (view is UIActivityIndicatorView ? [view] : []) + view.subviews.flatMap(indicators)
+        }
+        for (width, height): (CGFloat, CGFloat) in [(1194, 834), (834, 1194), (375, 834)] {
+            func check<V: View>(_ content: V, _ name: String, top: CGFloat = 0) async throws {
+                let host = UIHostingController(rootView: VStack(spacing: 0) {
+                    HStack { BrandTitle(); Spacer() }.padding(.horizontal, 20).frame(height: 64)
+                    Divider()
+                    content
+                }.environment(\.horizontalSizeClass, width < 600 ? .compact : .regular))
+                host.additionalSafeAreaInsets = UIEdgeInsets(top: 24, left: 0, bottom: 20, right: 0)
+                let window = mount(host, width: width, height: height)
+                defer { window.isHidden = true }
+                try await Task.sleep(for: .milliseconds(90))
+                host.view.layoutIfNeeded()
+                try capture(host.view, name: "wait-\(name)-\(Int(width))")
+                let area = host.view.safeAreaLayoutGuide.layoutFrame.inset(by: .init(top: 65 + top, left: 0, bottom: 0, right: 0))
+                let spinner = try XCTUnwrap(indicators(host.view).first)
+                let frame = spinner.convert(spinner.bounds, to: host.view)
+                XCTAssertEqual(frame.midX, area.midX, accuracy: 1)
+                XCTAssertEqual(frame.midY, area.midY, accuracy: 24)
+            }
+            try await check(DashboardView(model: model, mode: .used), "initial")
+            try await check(DetailView(model: cached, pool: pool, mode: .used), "detail", top: 53)
+            try await check(CalendarView(model: model, mode: .used), "calendar")
+            try await check(PageProgress(message: "正在加载设置…"), "settings")
+        }
+        pending.continuation.finish()
+        await sync.value
+        XCTAssertFalse(model.busy)
+    }
+
     func testSettingsConflictAndReadOnly() async throws {
         let store = try temporaryStore()
         let session = Session(id: UUID(), base: try Endpoint.base("https://example.invalid"), serviceId: "test",

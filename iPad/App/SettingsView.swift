@@ -100,7 +100,11 @@ struct SettingsView: View {
                     .disabled(model.savingSettings)
             }.padding(.leading, 20).padding(.trailing, 10).frame(minHeight: 64)
             Divider()
-            navigation
+            if model.session == nil {
+                ScrollView { DeviceSettings(model: model, mode: $mode) }
+            } else {
+                navigation
+            }
         }
     }
 
@@ -131,6 +135,8 @@ struct SettingsView: View {
                 }
                 if page == .device {
                     ScrollView { DeviceSettings(model: model, mode: $mode) }
+                } else if editor.busy && editor.value == nil {
+                    PageProgress(message: "正在加载设置…")
                 } else {
                     if editor.busy { ProgressView().padding(.vertical, 8) }
                     if let notice = editor.notice {
@@ -147,7 +153,7 @@ struct SettingsView: View {
                                 }
                             }.id(settings.revision).frame(maxWidth: 710, alignment: .leading).padding(18).frame(maxWidth: .infinity)
                         }.disabled(editor.busy).scrollDismissesKeyboard(.interactively)
-                    } else if !editor.busy {
+                    } else {
                         Button("重新载入") { Task { await editor.load(model) } }.padding()
                     }
                     Spacer(minLength: 0)
@@ -355,6 +361,12 @@ struct DeviceSettings: View {
     @AppStorage("appearance") private var appearance: Appearance = .system
     @State private var confirm = false
 
+    private var version: String {
+        let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        return "版本 \(release)（构建 \(build)）"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("本机显示").font(.title3.bold())
@@ -392,6 +404,8 @@ struct DeviceSettings: View {
                         }
                 }.settingsCard()
             }
+            Text("关于").font(.headline).accessibilityAddTraits(.isHeader)
+            LabeledContent("QuotaPace", value: version).settingsCard()
         }.frame(maxWidth: 710, alignment: .leading).padding(18).frame(maxWidth: .infinity)
     }
 }

@@ -270,7 +270,7 @@ public final class MainActivity extends Screen {
         actions.removeAllViews();
         boolean detail = s != null && s.session != null && tab != SETTINGS && !pool.isEmpty();
         header(detail);
-        if (s == null) { content(); placeholder(body, 3, "正在加载额度"); return; }
+        if (s == null) { content(); pagePlaceholder(3, "正在加载额度"); return; }
         if (s.session == null) {
             clearPanel();
             tab = 0;
@@ -365,7 +365,7 @@ public final class MainActivity extends Screen {
     private boolean waitingForSummary;
     private void readings(Store s) {
         waitingForSummary = s == null || s.summary == null;
-        body.removeAllViews();
+        clearBody();
         if (s == null || s.session == null) return;
         if (s.offline || s.message != null) {
             LinearLayout notice = box(body, true);
@@ -499,7 +499,27 @@ public final class MainActivity extends Screen {
             render(true);
         });
         primary(submit);
+        about();
         updateForm(s);
+    }
+
+    void about() {
+        String version;
+        try {
+            var info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long build = android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            String name = info.versionName == null || info.versionName.trim().isEmpty() ? "—" : info.versionName;
+            version = "版本 " + name + "（构建 " + build + "）";
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            version = "版本信息不可用";
+        }
+        LinearLayout row = box(body, true);
+        pad(row, 0, 12);
+        text(row, "关于", 14, TEXT);
+        gap(row, 12);
+        TextView value = text(row, version, 14, MUTED);
+        stretch(value);
+        value.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
     }
 
     void pin() {
@@ -520,7 +540,8 @@ public final class MainActivity extends Screen {
     private void overview(Store s) {
         if (!s.permits("summary") || s.denied.contains("summary")) { note(body, "当前设备没有汇总权限"); return; }
         if (s.summary == null || s.summary.pools.isEmpty()) {
-            if (Sync.busy()) placeholder(body, 3, "正在加载额度");
+            if (Sync.busy() && body.getChildCount() == 0) pagePlaceholder(3, "正在加载额度");
+            else if (Sync.busy()) placeholder(body, 3, "正在加载额度");
             else note(body, "暂无额度读数，请检查设置中的来源。");
             return;
         }
@@ -828,6 +849,11 @@ public final class MainActivity extends Screen {
     }
 
     private void forecast(Store s, boolean preview) {
+        if (body.getChildCount() == 0 && s.forecast == null && s.permits("forecast")
+                && !s.denied.contains("forecast") && !s.failed.contains("forecast") && Sync.busy()) {
+            pagePlaceholder(1, "正在加载重置时间");
+            return;
+        }
         gap(body, 10);
         LinearLayout heading = box(body, true);
         String title = preview ? "近期重置" : "七天重置预测";

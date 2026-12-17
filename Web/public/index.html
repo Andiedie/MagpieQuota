@@ -77,7 +77,10 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><use href="#arrow"/><circle cx="12" cy="12" r="8" stroke-dasharray="36 15"/></svg>
           </button>
         </form>
-        <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+        <div class="pair-links line">
+          <button type="button" class="quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+          <button type="button" class="quiet about" aria-haspopup="dialog">关于</button>
+        </div>
       </div>
     </div>
   </main>
@@ -120,6 +123,9 @@
             <label class="setting line">显示账号数<input type="checkbox" role="switch" id="counts"></label>
             <div class="setting line"><span>外观</span><div class="seg" role="group" aria-label="外观"><button data-theme="auto">跟随系统</button><button data-theme="light">浅色</button><button data-theme="dark">深色</button></div></div>
             <button class="setting quiet install-help"><svg><use href="#install"/></svg>添加到主屏幕</button>
+            <button type="button" class="setting line about" aria-haspopup="dialog" aria-label="关于">
+              <span>关于</span><span class="muted" aria-hidden="true">QuotaPace ›</span>
+            </button>
           </div>
             <div class="inset">
             <div class="setting line">
@@ -144,6 +150,13 @@
       <button class="outline dismiss" autofocus>取消</button>
       <button class="danger" id="confirm-logout">确认删除</button>
     </div>
+  </dialog>
+  <dialog id="about" aria-labelledby="about-title" aria-describedby="release-version">
+    <div class="line">
+      <h2 id="about-title">关于 QuotaPace</h2>
+      <button class="icon dismiss" aria-label="关闭关于" autofocus><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <p id="release-version">Web 版 1.6.2</p>
   </dialog>
   <dialog id="install-guide" aria-labelledby="install-title">
     <div class="line"><h2 id="install-title">添加到主屏幕</h2><button class="icon dismiss" aria-label="关闭安装说明"><svg><use href="#close"/></svg></button></div>

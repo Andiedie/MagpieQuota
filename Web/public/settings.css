@@ -18,6 +18,8 @@
 .setting {min-height:57px;font-size:15px;padding-block:8px}
 .setting + .setting,.source-row + .source-row {border-top:1px solid var(--border)}
 #device .install-help {justify-content:flex-start;width:100%}
+#device .about {width:100%;text-align:left}
+#device .about:hover .muted {color:var(--accent)}
 #host {overflow-wrap:anywhere;flex:1;min-width:0}
 #logout {flex:none}
 #logout-dialog .actions {justify-content:flex-end;margin-top:20px}

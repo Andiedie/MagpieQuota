@@ -69,9 +69,14 @@ final class ServerSettingsView: NSView {
         status.toolTip = message
         status.textColor = error ? .systemRed : muted
     }
+    private func showLoading() {
+        clear()
+        let label = list.text("正在读取服务器设置…", 2, 0, width - 4, 14, .medium, muted, .center)
+        label.frame.origin.y = (bounds.height - label.frame.height) / 2
+    }
     private func load() {
         guard task == nil else { return }
-        clear()
+        showLoading()
         submit(nil, message: "")
     }
     private func failure(_ error: Error) {
@@ -89,7 +94,7 @@ final class ServerSettingsView: NSView {
         let controls = enabled(list)
         for c in controls { c.isEnabled = false }
         tabs?.isEnabled = false
-        notify(data == nil ? "正在读取服务器设置…" : test ? "正在检测…" : "正在保存…")
+        if data != nil { notify(test ? "正在检测…" : "正在保存…") }
         let request = self.request, link = self.link
         task = Task { @MainActor [weak self] in
             defer {
@@ -110,7 +115,7 @@ final class ServerSettingsView: NSView {
                 switch error as? SettingsFailure {
                 case .conflict:
                     self.state = nil
-                    self.clear()
+                    self.showLoading()
                     do {
                         let latest = try await request(link, nil)
                         guard !Task.isCancelled else { return }

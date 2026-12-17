@@ -84,7 +84,7 @@ final class SettingsPanel {
         changed = () -> false;
         tabs.removeAllViews();
         a.segments(tabs, TABS, section, index -> leave(() -> page(index)));
-        a.body.removeAllViews();
+        a.clearBody();
         a.scroll.scrollTo(0, 0);
         status = a.text(a.body, "", 14, a.MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -92,7 +92,7 @@ final class SettingsPanel {
         if (section == DEVICE) { device(); return; }
         showStatus(pending ? "" : message, !pending && error);
         if (data == null) {
-            if (pending) a.placeholder(a.body, 2, "正在加载服务器设置");
+            if (pending) a.pagePlaceholder(2, "正在加载服务器设置");
             else if (!message.isEmpty()) a.button(a.body, "重新加载", () -> request(null));
             return;
         }
@@ -423,6 +423,7 @@ final class SettingsPanel {
         Button remove = a.button(service, "删除服务器", this::confirmRemoval);
         remove.setTextColor(a.RED);
         remove.setLayoutParams(new LinearLayout.LayoutParams(Screen.MATCH, Screen.WRAP));
+        a.about();
     }
 
     private void confirmRemoval() {

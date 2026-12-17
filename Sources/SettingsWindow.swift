@@ -312,6 +312,17 @@ final class SettingsWindow: NSWindowController {
         }
         readLoginStatus()
     }
+    private func about(_ root: Surface) {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "开发版"
+        let build = info?["CFBundleVersion"] as? String
+        let title = "版本 " + version + (build.map { "（\($0)）" } ?? "")
+        let x = root.bounds.width - 82, y = root.bounds.height - 44
+        root.text(title, x - 196, y + 4, 186, 12, .regular, .secondaryLabelColor, .right)
+        root.button(x, y, 68, "关于", "info.circle", "关于 QuotaPace", blue: true) {
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
+    }
     private func header(_ root: Surface, _ control: NSSegmentedControl, selected: Int) {
         root.brandMark()
         let size = NSSize(width: 298, height: 30)
@@ -357,6 +368,7 @@ final class SettingsWindow: NSWindowController {
         }
         remove.contentTintColor = .systemRed
         remove.hasDestructiveAction = true
+        about(root)
     }
     private func confirmRemoval(_ link: ServerLink) {
         guard let window, window.attachedSheet == nil, prefs.server == link else { return }
@@ -540,6 +552,7 @@ final class SettingsWindow: NSWindowController {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, y - scroll.bounds.height), offsets[index] ?? 0)))
         scroll.reflectScrolledClipView(scroll.contentView)
         if index == 0 {
+            about(root)
             root.button(12, 424, 167, "选择来源和供应商…", "plus", blue: true) { [weak self] in self?.render(1) }
         }
     }

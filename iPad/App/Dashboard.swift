@@ -39,7 +39,7 @@ import WidgetKit
     @Published private(set) var savingSettings = false
     @Published var showsSettings = false
 
-    func openSettings() { showsSettings = session != nil }
+    func openSettings() { showsSettings = true }
     func closeSettings() { showsSettings = false }
 
     func settings(_ change: ServerSettings.Change? = nil) async throws -> ServerSettings {

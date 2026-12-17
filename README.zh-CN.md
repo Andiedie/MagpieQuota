@@ -31,7 +31,7 @@
 
 Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1)** · 下载 `QuotaPace-1.6.1-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.1-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
+- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2)** · 下载 `QuotaPace-1.6.2-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.2-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
 - **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
 
 ```sh
@@ -102,7 +102,7 @@ open build/QuotaPace.app
 
 ## 最近更新
 
-[v1.6.1 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) 支持服务器连接和 Mac 只读命令行。成功读取后，已用为零且没有重置时间的 5 小时窗口显示「尚未使用」。仅超过刷新间隔时显示读数年龄。各端变化见[更新记录](CHANGELOG.md)。
+[v1.6.2 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) 在四端增加了「关于」。在 Mac 的「本机」或「菜单栏」设置页、Android、iPad 和 Web 的「设置 → 本机显示」查看当前版本。命令行可运行 `quotapace --version`。详见[更新记录](CHANGELOG.md)。
 
 | 主分支版本 | 使用上的变化 |
 | --- | --- |
