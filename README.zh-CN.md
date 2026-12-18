@@ -43,6 +43,8 @@ open build/QuotaPace.app
 
 下载包使用本地签名，未经 Apple 公证。如果 macOS 阻止打开，请先阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
 
+- **Web、iPad 和 Android** · [Web 版](Web/)可作为 PWA 添加到主屏幕；[iPad](iPad/) 和 [Android](Android/) 客户端从各自目录的工程构建，说明中列出依赖、签名和桌面组件测试。
+
 ## 首次使用
 
 **使用服务器**　填写 HTTPS 根地址和 Token。地址无需加 `/v1`，网页版会自动填入本站地址。Mac 用户在「设置 → 来源」点「连接服务器」。在设置里点「删除服务器」并确认后，只有这台设备会移除连接，Mac 会自动恢复原来的本机来源。iPad 和 Android 用户先在应用内连接服务器，再从系统桌面添加小组件。
@@ -78,7 +80,7 @@ open build/QuotaPace.app
 左列看「剩余」，右列看「已用」。切换视角时，配速的正负号会变。**绿色表示有富余，红色表示用得偏快**，偏离匀速越多，颜色越明显。
 
 - **填充部分**始终表示已用额度。灰色细线表示如果每小时用量相同，现在应该用到哪里。
-- **紫线**标出自设上限，百分比按上限内的额度计算。展开供应商后，各账号会按实际情况并排显示 `5h`、`7d` 和 `Fable 7d`。
+- **紫线**标出账号上限：可以是 Magpie 中为 Claude 或 Codex 设置的自设上限，也可以是 QuotaPace 中为 Gemini CLI 设置的 5 小时或每周上限。百分比按上限内的额度计算。展开供应商后，各账号会按实际情况并排显示 `5h`、`7d` 和 `Fable 7d`。
 - **倒计时**显示离重置还有多久，悬停可看准确时间。展开供应商，还能看到未来 7 天每次重置能恢复多少额度。合计时会考虑各账号的套餐倍率和上限。
 
 <details>
@@ -102,19 +104,23 @@ open build/QuotaPace.app
 
 ## 最近更新
 
-[v1.6.3 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) 在四端的「设置 → 来源 → Gemini CLI → 上限」中，分别设置 5 小时额度和每周额度的百分比上限；两项互相独立，留空按 100% 计算。紫色上限线只在账号额度条显示，整体条按生效上限折算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。详见[更新记录](CHANGELOG.md)。
+[v1.6.3 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) 在连接启用了共享管理的服务器后，可在四端的「设置 → 来源 → Gemini CLI → 上限」中分别设置 5 小时额度和每周额度的百分比上限；两项互相独立，留空按 100% 计算。紫色上限线只在账号额度条显示，整体条按生效上限折算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。详见[更新记录](CHANGELOG.md)。
 
-| 主分支版本 | 使用上的变化 |
+<p align="center">
+  <img width="420" src="docs/images/gemini-caps.png" alt="Gemini 上限页，分别设置 5 小时额度和每周额度的百分比上限，留空时显示 100% 占位">
+</p>
+
+| 最近版本 | 使用上的变化 |
 | --- | --- |
-| [1.4.1](https://github.com/Andiedie/QuotaPace/commit/5d737ebdd22acb368eb7080f17b49876e0699cc0) | 弹窗改用不透明底色，背后窗口的文字不再干扰阅读。 |
-| [1.4.0](https://github.com/Andiedie/QuotaPace/commit/530de670aba2ada3adad8f1ba850e117f1a831a9) | 菜单栏用红绿区分配速。读数过旧阈值可以和同步间隔分开设置。 |
-| [1.3.0](https://github.com/Andiedie/QuotaPace/commit/505b97976dce475400bf3226e85619e20871ae9f) | 同一账号的多项额度并排显示，支持登录 Mac 时自动启动。 |
+| [1.6.3](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) | 分别设置 Gemini CLI 的 5 小时和每周上限；隐藏 Magpie 中手动停用的账号。 |
+| [1.6.2](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) | 四端新增「关于」显示已安装版本和构建号；iPad 等待提示居中。 |
+| [1.6.1](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) | 统一同步、缺失读数和重置估算的说明，JSON 增加 `issues`。 |
 
 [已发布版本](https://github.com/Andiedie/QuotaPace/releases) · [完整更新记录](CHANGELOG.md) · [macOS 构建与测试记录](https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml)
 
 ## 隐私与反馈
 
-账号明细直接显示邮箱。分享屏幕或截图前请留意这些信息。服务器私有快照包含邮箱、用量、余额和到期时间。Mac 本地快照不保存邮箱和卡片 ID。网关密钥保存在服务器或 Mac 本地模式的钥匙串里。
+账号明细直接显示邮箱。分享屏幕前，点工具栏的眼睛可以把邮箱地址和账号标签临时换成编号；同一个账号在完整列表和 Fable 中使用同一个编号。点带斜线的眼睛可以恢复。选择只在当前浏览器标签或应用会话内生效，额度、套餐和余额仍会显示。服务器私有快照包含邮箱、用量、余额和到期时间。Mac 本地快照不保存邮箱和卡片 ID。网关密钥保存在服务器或 Mac 本地模式的钥匙串里。
 
 欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
 
