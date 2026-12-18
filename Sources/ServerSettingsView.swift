@@ -205,6 +205,13 @@ final class ServerSettingsView: NSView {
         cli.logo("gemini", 14, 26, 22)
         cli.text("Gemini CLI", 48, 17, 230, 15, .semibold)
         cli.text("服务器本机", 48, 40, 223, 12, .regular, muted)
+        if state.geminiCaps != nil {
+            cli.button(408, 22, 62, "上限", nil, "Gemini 上限", blue: true, h: 28, size: 12) {
+                [weak self] in
+                guard let self, let current = self.state else { return }
+                self.editGeminiCaps(current)
+            }
+        }
         cli.addSubview(SwitchView(493, 25, "Gemini CLI", state.geminiEnabled) { [weak self] enabled in
             self?.save(["action": "gemini", "enabled": enabled])
         })
@@ -216,6 +223,31 @@ final class ServerSettingsView: NSView {
         info.line(43, 14)
         info.text("生效范围", 14, 57, 98)
         info.text("所有已连接设备", 114, 57, 418, 12, .regular, muted, .right)
+    }
+    private func capText(_ value: Double?) -> String {
+        guard let value else { return "" }
+        let hundredths = Int((value * 100).rounded())
+        if hundredths % 100 == 0 { return String(hundredths / 100) }
+        let fraction = hundredths % 100
+        return "\(hundredths / 100).\(fraction % 10 == 0 ? String(fraction / 10) : String(format: "%02d", fraction))"
+    }
+    private func editGeminiCaps(_ state: SharedSettings) {
+        guard let caps = state.geminiCaps else { return }
+        clear()
+        heading("Gemini 上限")
+        let box = card(46, 104)
+        let short = field(box, 0, "5 小时额度（%）", capText(caps.short), hint: "100")
+        let weekly = field(box, 50, "每周额度（%）", capText(caps.weekly), hint: "100")
+        box.line(50, 14)
+        saveBar(162) { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try state.geminiCapsChange(
+                    short: short.stringValue, weekly: weekly.stringValue)
+                self.submit(data, message: "已保存到服务器")
+            } catch { self.notify(error.localizedDescription, error: true) }
+        }
+        window?.makeFirstResponder(short)
     }
     private func chip(_ box: NSView, _ provider: String, _ x: CGFloat, _ y: CGFloat) {
         box.pillBack(x, y, 102, 31)

@@ -31,7 +31,7 @@ final class SettingsPanel {
     int section;
     private Settings data;
     private Settings.Source original;
-    private boolean editing, pending;
+    private boolean editing, capsEditing, pending;
     private TextView status;
     private LinearLayout tabs;
     private String message = "";
@@ -73,6 +73,7 @@ final class SettingsPanel {
         if (pending && data != null) return;
         section = index;
         editing = false;
+        capsEditing = false;
         original = null;
         if (data != null) message = "";
         draw();
@@ -97,7 +98,9 @@ final class SettingsPanel {
             return;
         }
         if (section == SOURCES) {
-            if (editing) sourceForm(); else sources();
+            if (editing) sourceForm();
+            else if (capsEditing) geminiCapsForm();
+            else sources();
         } else refresh();
         if (!editing) {
             a.gap(a.body, 8);
@@ -149,20 +152,21 @@ final class SettingsPanel {
             if (result.status == 403 || result.status == 404) data = null;
             if (section == DEVICE) return;
             // Testing must leave all unsaved inputs intact, including a just-entered replacement key.
-            if (result.status != 409 && editing && data != null && (test || error)) {
+            if (result.status != 409 && (editing || capsEditing) && data != null && (test || error)) {
                 showStatus(message, error);
                 a.scroll.smoothScrollTo(0, 0);
                 return;
             }
             if (error && result.status != 409 && section != SOURCES && data != null) { alert(message); return; }
             editing = false;
+            capsEditing = false;
             original = null;
             draw();
         });
     }
 
     boolean cancelEdit() {
-        if (!editing) return false;
+        if (!editing && !capsEditing) return false;
         if (!pending) leave(() -> page(SOURCES));
         return true;
     }
@@ -240,6 +244,16 @@ final class SettingsPanel {
     private void edit(Settings.Source source) {
         original = source;
         editing = true;
+        capsEditing = false;
+        message = "";
+        draw();
+        a.reveal(a.scroll, 18);
+    }
+    private void editGeminiCaps() {
+        if (data.geminiCaps == null) return;
+        original = null;
+        editing = false;
+        capsEditing = true;
         message = "";
         draw();
         a.reveal(a.scroll, 18);
@@ -269,11 +283,35 @@ final class SettingsPanel {
         LinearLayout group = a.card();
         LinearLayout top = a.box(group, true);
         a.stretch(a.strong(top, "Gemini CLI", 16, a.TEXT));
+        if (data.geminiCaps != null) a.button(top, "上限", () -> editGeminiCaps());
         Switch enabled = toggle(top, "Gemini CLI", data.geminiEnabled);
         enabled.setOnCheckedChangeListener((v, checked) -> submit(() -> data.gemini(checked)));
         a.note(group, "服务器本机");
         LinearLayout line = a.box(group, true);
         chip(line, "gemini", data.geminiEnabled);
+    }
+    private void geminiCapsForm() {
+        title("Gemini 上限");
+        LinearLayout form = a.card();
+        String initialShort = Settings.capText(data.geminiCaps.fiveHour);
+        String initialWeek = Settings.capText(data.geminiCaps.weekly);
+        int type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
+        EditText shortCap = field(form, "5 小时额度（%）", initialShort, "100", type);
+        EditText weekCap = field(form, "每周额度（%）", initialWeek, "100", type);
+        changed = () -> !value(shortCap).equals(initialShort) || !value(weekCap).equals(initialWeek);
+        saveBar(this::cancelEdit, () -> {
+            boolean shortOk = capFieldValid(shortCap), weekOk = capFieldValid(weekCap);
+            if (!shortOk || !weekOk) return;
+            submit(() -> data.geminiCaps(value(shortCap), value(weekCap)));
+        });
+    }
+    private boolean capFieldValid(EditText field) {
+        try { Settings.parseCap(value(field)); return true; }
+        catch (IllegalArgumentException invalid) {
+            field.requestFocus();
+            field.setError("请输入 0.01 到 100 之间的百分比，最多两位小数");
+            return false;
+        }
     }
     private void sourceForm() {
         Settings.Source s = original;

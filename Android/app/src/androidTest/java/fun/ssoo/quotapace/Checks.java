@@ -928,7 +928,7 @@ public final class Checks extends Instrumentation {
     private static final String SETTINGS = """
             {"revision":"ui-1","sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","prefix":"",
             "enabled":true,"providers":["claude","codex"],"hasKey":false}],
-            "geminiEnabled":true,"refresh":{"staleMinutes":30}}
+            "geminiEnabled":true,"geminiCaps":{"5h":80,"7d":null},"refresh":{"staleMinutes":30}}
             """;
 
     private void checkLoading(MainActivity a, String label, String name) {
@@ -1211,15 +1211,17 @@ public final class Checks extends Instrumentation {
                     if (body != null) {
                         JsonObject request = JsonParser.parseString(body).getAsJsonObject();
                         int n = writes.incrementAndGet();
-                        JsonObject expected = JsonParser.parseString(n == 1
-                                ? "{\"revision\":\"ui-1\",\"action\":\"gemini\",\"enabled\":false}"
-                                : "{\"revision\":\"ui-2\",\"action\":\"refresh\",\"refresh\":{\"staleMinutes\":15}}")
-                                .getAsJsonObject();
+                        JsonObject expected = JsonParser.parseString(switch (n) {
+                            case 1 -> "{\"revision\":\"ui-1\",\"action\":\"geminiCaps\",\"geminiCaps\":{\"5h\":60,\"7d\":null}}";
+                            case 2 -> "{\"revision\":\"ui-2\",\"action\":\"gemini\",\"enabled\":false}";
+                            default -> "{\"revision\":\"ui-3\",\"action\":\"refresh\",\"refresh\":{\"staleMinutes\":15}}";
+                        }).getAsJsonObject();
                         check(request.equals(expected), "unexpected settings write");
                     }
                     String current = SETTINGS.replace("ui-1", "ui-" + (writes.get() + 1));
-                    if (writes.get() >= 1) current = current.replace("\"geminiEnabled\":true", "\"geminiEnabled\":false");
-                    if (writes.get() == 2) current = current.replace("\"staleMinutes\":30", "\"staleMinutes\":15");
+                    if (writes.get() >= 1) current = current.replace("\"5h\":80", "\"5h\":60");
+                    if (writes.get() >= 2) current = current.replace("\"geminiEnabled\":true", "\"geminiEnabled\":false");
+                    if (writes.get() == 3) current = current.replace("\"staleMinutes\":30", "\"staleMinutes\":15");
                     yield current;
                 }
                 case "/v1/pools/claude" -> String.format("""
@@ -1374,6 +1376,28 @@ public final class Checks extends Instrumentation {
                 find(decor, "取消").performClick();
                 check(find(decor, "账号") == null && find(decor, "账号与额度") == null, "account editor removed");
                 check(!((View) find(decor, "Claude").getParent()).isClickable(), "source has no editor shortcut");
+                check(find(decor, "上限") != null, "Gemini cap editor available");
+                find(decor, "上限").performClick();
+            });
+            settle();
+            runOnMainSync(() -> {
+                View decor = a.getWindow().getDecorView();
+                check(text(decor).contains("Gemini 上限") && !text(decor).contains("账号上限"),
+                        "Gemini cap editor has only window caps");
+                EditText shortCap = (EditText) find(decor, "80");
+                check(shortCap != null && find(decor, "100") instanceof EditText,
+                        "Gemini caps show independent 5h and weekly fields");
+                shortCap.setText("0");
+                find(decor, "保存").performClick();
+                check(writes.get() == 0 && text(decor).contains("Gemini 上限"), "invalid cap cannot submit");
+                shortCap.setText("60");
+                capture(a.findViewById(R.id.screen), "gemini-caps");
+                find(decor, "保存").performClick();
+            });
+            settle();
+            runOnMainSync(() -> {
+                View decor = a.getWindow().getDecorView();
+                check(writes.get() == 1 && text(decor).contains("已保存到服务器"), "Gemini caps saved");
                 View gemini = find(decor, "Gemini CLI");
                 ViewGroup source = (ViewGroup) gemini.getParent();
                 source.getChildAt(source.getChildCount() - 1).performClick();
@@ -1381,7 +1405,7 @@ public final class Checks extends Instrumentation {
             settle();
             runOnMainSync(() -> {
                 View decor = a.getWindow().getDecorView();
-                check(writes.get() == 1 && text(decor).contains("已保存到服务器"), "Gemini source saved");
+                check(writes.get() == 2 && text(decor).contains("已保存到服务器"), "Gemini source saved");
                 find(decor, "自动刷新").performClick();
                 readOnlyMode(decor);
                 check(countViews(decor, EditText.class) == 1 && countViews(decor, android.widget.Switch.class) == 0,
@@ -1393,7 +1417,7 @@ public final class Checks extends Instrumentation {
                 for (String invalid : new String[]{"", "0", "1441"}) {
                     age.setText(invalid);
                     find(decor, "保存").performClick();
-                    check(writes.get() == 1 && age.isEnabled(), "invalid age cannot submit");
+                    check(writes.get() == 2 && age.isEnabled(), "invalid age cannot submit");
                 }
                 age.setText("15");
                 find(decor, "概览").performClick();
@@ -1401,7 +1425,7 @@ public final class Checks extends Instrumentation {
                 check(draft != null && draft.isShowing() && text(draft.getWindow().getDecorView()).contains("继续编辑"),
                         "switch must not silently discard input");
                 draft.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
-                check(find(decor, "15") == age && writes.get() == 1, "keep editing after cancel");
+                check(find(decor, "15") == age && writes.get() == 2, "keep editing after cancel");
                 check(find(decor, "保存").isEnabled(), "edited interval save");
                 find(decor, "保存").performClick();
             });
@@ -1409,7 +1433,7 @@ public final class Checks extends Instrumentation {
             runOnMainSync(() -> {
                 View decor = a.getWindow().getDecorView();
                 capture(a.findViewById(R.id.screen), "refresh");
-                check(writes.get() == 2 && text(decor).contains("已保存到服务器")
+                check(writes.get() == 3 && text(decor).contains("已保存到服务器")
                         && text(decor).contains("账号状态超过15分钟时刷新"), "server save");
                 find(decor, "本机显示").performClick();
                 check(find(decor, "本机显示").getMinimumHeight() >= ((MainActivity) a).dp(48), "settings hit area");

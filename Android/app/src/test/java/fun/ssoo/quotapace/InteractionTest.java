@@ -52,5 +52,8 @@ public final class InteractionTest {
         for (String redundant : new String[]{"完成", "本机设置", "服务器设置"})
             assertFalse("redundant settings control: " + redundant, code.contains("\"" + redundant + "\""));
         assertTrue(code.contains("\"保存\"") && code.contains("\"取消\""));
+        for (String control : new String[]{"上限", "Gemini 上限", "5 小时额度（%）", "每周额度（%）"})
+            assertTrue("missing Gemini cap control: " + control, code.contains("\"" + control + "\""));
+        assertFalse(code.contains("账号上限"));
     }
 }

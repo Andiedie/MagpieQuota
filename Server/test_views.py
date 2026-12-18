@@ -50,7 +50,33 @@ class TestViews(unittest.TestCase):
         self.assertEqual(short()["status"], "missing")
         w.update(used=0)
         self.acc["failed"] = True
-        self.assertNotEqual(short()["status"], "unused")
+        self.assertNotEqual(short().get("status"), "unused")
+
+    def test_successfully_empty_provider_is_not_an_error(self):
+        self.data["claude"] = {"accounts": [], "checked": self.now, "empty": True}
+        result = summary(self.data, self.now)["pools"][0]
+        self.assertEqual(result["status"], "missing")
+        self.assertEqual(result["reason"], "没有启用的账号")
+        self.assertEqual(
+            result["issues"],
+            [
+                {
+                    "code": "no_enabled_accounts",
+                    "message": "没有启用的账号",
+                    "affects": ["usage"],
+                    "actionRequired": False,
+                }
+            ],
+        )
+        failed = summary(
+            {**self.data, "claude": {"accounts": [], "empty": True, "error": "unavailable"}},
+            self.now,
+        )["pools"][0]
+        self.assertEqual(failed["reason"], "没有启用的账号")
+        self.assertEqual(failed["issues"][0]["code"], "no_enabled_accounts")
+        del self.data["claude"]["empty"]
+        old = summary(self.data, self.now)["pools"][0]
+        self.assertEqual(old["issues"][0]["code"], "no_readings")
 
     def test_age_alone_is_not_a_failed_refresh(self):
         self.acc["read"] = self.now - 1801

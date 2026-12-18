@@ -298,6 +298,84 @@ def check_refresh(page, store, engine, out):
         assert store.config()["refresh"] == {"staleMinutes": 1440}
 
 
+def check_gemini_caps(page, store, engine, out):
+    status = page.locator("#settings-message")
+    page.get_by_role("button", name="上限", exact=True).click()
+    expect(page.locator("#editor h2")).to_have_text("Gemini 上限")
+    expect(page.get_by_label("账号上限（%）")).to_have_count(0)
+    short = page.get_by_label("5 小时额度（%）")
+    weekly = page.get_by_label("每周额度（%）")
+    expect(short).to_have_value("")
+    expect(weekly).to_have_value("")
+    expect(short).to_have_attribute("placeholder", "100")
+    expect(weekly).to_have_attribute("placeholder", "100")
+    if out:
+        capture(page, out / f"{engine}-gemini-caps.png")
+    before = store.config()
+    for field, other in [(short, weekly), (weekly, short)]:
+        other.fill("")
+        for value in ["0", "101", "1.234", "1e1"]:
+            field.fill(value)
+            page.get_by_role("button", name="保存", exact=True).click()
+            expect(status).to_contain_text("0.01")
+            assert store.config() == before
+            field.fill("")
+    short.fill("60")
+    weekly.fill("")
+    with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
+        page.get_by_role("button", name="保存", exact=True).click()
+    response = reply.value
+    assert response.status == 200
+    assert response.request.post_data_json == {
+        "deviceId": store.devices()[0]["id"],
+        "revision": before["revision"],
+        "action": "geminiCaps",
+        "geminiCaps": {"5h": 60, "7d": None},
+    }
+    expect(status).to_contain_text("已保存")
+    assert store.config()["geminiCaps"] == {"5h": 60, "7d": None}
+    expect(page.locator("#editor h2")).to_have_text("Magpie 来源")
+    page.get_by_role("button", name="上限", exact=True).click()
+    expect(short).to_have_value("60")
+    expect(weekly).to_have_value("")
+    short.fill("")
+    weekly.fill("45.5")
+    revision = store.config()["revision"]
+    with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
+        page.get_by_role("button", name="保存", exact=True).click()
+    assert reply.value.status == 200
+    assert reply.value.request.post_data_json == {
+        "deviceId": store.devices()[0]["id"],
+        "revision": revision,
+        "action": "geminiCaps",
+        "geminiCaps": {"5h": None, "7d": 45.5},
+    }
+    expect(status).to_contain_text("已保存")
+    assert store.config()["geminiCaps"] == {"5h": None, "7d": 45.5}
+    page.get_by_role("button", name="上限", exact=True).click()
+    expect(short).to_have_value("")
+    expect(weekly).to_have_value("45.5")
+    short.fill("")
+    weekly.fill("")
+    revision = store.config()["revision"]
+    with page.expect_response(lambda res: res.url.endswith("/web/settings")) as reply:
+        page.get_by_role("button", name="保存", exact=True).click()
+    assert reply.value.status == 200
+    assert reply.value.request.post_data_json == {
+        "deviceId": store.devices()[0]["id"],
+        "revision": revision,
+        "action": "geminiCaps",
+        "geminiCaps": {"5h": None, "7d": None},
+    }
+    expect(status).to_contain_text("已保存")
+    assert store.config()["geminiCaps"] == {"5h": None, "7d": None}
+    page.get_by_role("button", name="上限", exact=True).click()
+    expect(short).to_have_value("")
+    expect(weekly).to_have_value("")
+    page.get_by_role("button", name="取消", exact=True).click()
+    expect(page.locator("#editor h2")).to_have_text("Magpie 来源")
+
+
 def check_offline(page, store):
     device_id = store.devices()[0]["id"]
     before = page.locator(".pool .quota").all_text_contents()
@@ -333,7 +411,7 @@ def check_about(page, container, out=None):
     button.click()
     dialog = page.get_by_role("dialog", name="关于 QuotaPace")
     expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text("Web 版 1.6.2")
+    expect(dialog).to_contain_text("Web 版 1.6.3")
     assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
     if out:
         capture(page, out / f"{page.context.browser.browser_type.name}-about.png")
@@ -1195,6 +1273,7 @@ def check(engine, url, store, out, cert, secret):
             capture(page, out / f"{engine.name}-settings.png")
         check_sources(page, store, engine.name, out)
         check_refresh(page, store, engine.name, out)
+        check_gemini_caps(page, store, engine.name, out)
         page.locator('[data-tab="device"]').click()
         expect(page.locator('#options [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         if out:
@@ -1239,6 +1318,10 @@ def check(engine, url, store, out, cert, secret):
         assert page.locator("#accounts .logo").evaluate(
             "async img => {await img.decode(); return img.naturalWidth}"
         )
+        cap = page.locator('.entry .window[data-period="7d"] .cap')
+        expect(cap).to_have_count(1)
+        assert cap.get_attribute("data-at") == "80"
+        expect(page.locator('.entry .window[data-period="5h"] .cap')).to_have_count(0)
         if out:
             capture(page, out / f"{engine.name}-dark.png")
         for width in [320, 375, 430, 768, 834, 1024, 1180, 1440]:
@@ -1321,7 +1404,7 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-14"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-16"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )

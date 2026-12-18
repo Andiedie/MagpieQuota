@@ -18,6 +18,8 @@ quotapace --all --json
 
 进度条填充表示已用，`│` 是匀速位置，`┆` 是低于原始额度的上限。单个账号的进度条用原始额度作刻度。上限 80%、原始已用 48% 时，有效额度已用 60%。红色表示消耗偏快，绿色表示有富余。`≈` 表示估算，`—` 表示缺少读数。重置变化按额度池的百分点计算，假设期间没有新增消耗。Fable 独立预测，实际可用量同时受通用周额度限制。全局日历只列通用周额度。
 
+上限来自各来源自己的设置：Claude 和 Codex 读 Magpie 的账号上限；服务器上的 Gemini CLI 在 QuotaPace 的「设置 → 来源 → Gemini CLI → 上限」分别设置 5 小时和每周百分比，两项互相独立，留空按 100% 计算。在 Magpie 手动停用的账号不会出现在查询结果、汇总或预测中；系统自动临时停用仍照常显示。
+
 - `--used` 或 `--remaining` 只改变这次的文字输出。剩余视角下，重置恢复 10 个百分点显示 `+10%`，已用视角下显示 `-10%`。
 - `--hide-email` 将邮箱、代号和账号标识替换成供应商内的编号，也适用于 JSON、重置卡和日历。编号可能随账号排序变化。向别人分享前建议打开此选项。
 - `--no-color` 关闭颜色。重定向、管道和设置了 `NO_COLOR` 的终端默认关闭颜色。
@@ -41,7 +43,7 @@ quotapace calendar --json --hide-email | jq '.events[] | {at, provider, recovery
 | 日历 | `events[]` 按时间排序，`owners` 列出对应账号 |
 | 全部 | `providers[]` 包含全部账号和独立预测，`events[]` 是通用日历 |
 
-`windows` 的键为 `5h`、`7d`、`fable/7d`。`wallet.quantity` 是有效卡数，`expiries` 中每张无日期的有效卡保留一个 `null`。过期卡排除。未授予钱包权限时 `walletAllowed` 为 `false`。请用 `accountKey` 跨次关联账号，不要依赖表格行号。
+`windows` 的键为 `5h`、`7d`、`fable/7d`。每个窗口的 `usedPct`、`remainingPct` 按生效上限折算，`rawUsedPct` 是原始用量，`capPct` 是生效上限。`wallet.quantity` 是有效卡数，`expiries` 中每张无日期的有效卡保留一个 `null`。过期卡排除。未授予钱包权限时 `walletAllowed` 为 `false`。请用 `accountKey` 跨次关联账号，不要依赖表格行号。
 
 读取成功返回 0。供应商状态可为 `ok`、`auth`、`missing`、`stale`、`partial`、`estimated`，单账号还可能是 `failed`。遇到个别供应商异常时，仍保留其他供应商的数据。查询整体失败时标准输出为空，错误写到标准错误。退出码 2 表示参数错误，3 表示应用设置或授权不可用，4 表示快照或网络错误，5 表示供应商或账号无法唯一匹配。
 
@@ -51,7 +53,8 @@ quotapace calendar --json --hide-email | jq '.events[] | {at, provider, recovery
 
 - 成功读取后，5 小时窗口原始用量为零且没有重置时间时，`status` 为 `unused`，用量为 0，配速和重置时间为 `null`。已有时间的零读数照常计算。
 - 有消耗但没有重置时间时，`missing_reset_time` 只影响该窗口的配速和预测。重置后等待新的实测值时显示 `estimated`，并保留估算标记。
-- `stale` 可能仅表示读数已超过自动刷新间隔。查看 `refresh_failed`、`source_unavailable` 和 `login_required` 区分刷新失败、来源不可用和需要登录的情况。不要仅凭 `stale` 触发登录或重试。
+- `stale` 可能仅表示读数已超过自动刷新间隔。查看 `refresh_failed`、`source_unavailable`、`login_required` 和 `no_enabled_accounts` 区分刷新失败、来源不可用、需要登录和没有启用账号的情况。不要仅凭 `stale` 触发登录或重试。
+- 账号都在 Magpie 手动停用时，供应商 `status` 为 `missing`，`issues` 包含 `no_enabled_accounts`（没有启用的账号），`accountCount` 为 0。
 
 ## 数据来源与安装
 

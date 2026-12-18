@@ -156,8 +156,11 @@ export function settings(request, reset, sync, snapshot) {
       const add = link('添加来源', () => editSource({id:'',url:'',name:'',prefix:'',enabled:true,providers:['claude','codex']}));
       add.disabled = rows.length >= 8;
       const enabled = config.geminiEnabled ?? config.refresh.geminiEnabled;
-      const gemini = el('label','line source-row',span('vendor',logo('gemini'),'Gemini CLI'),
-        toggle('Gemini CLI',enabled,enabled => post('gemini',{enabled})));
+      const caps = link('上限', editGeminiCaps);
+      const hasCaps = config.geminiCaps && ('5h' in config.geminiCaps || '7d' in config.geminiCaps);
+      caps.hidden = !hasCaps;
+      const gemini = el('div','line source-row',span('vendor',logo('gemini'),'Gemini CLI'),
+        caps, toggle('Gemini CLI',enabled,enabled => post('gemini',{enabled})));
       editor.replaceChildren(heading('Magpie 来源',add),inset(...rows),
         caption('服务器本机'),inset(gemini));
     }
@@ -218,6 +221,39 @@ export function settings(request, reset, sync, snapshot) {
     }
     editor.replaceChildren(title,fields,caption('供应商'),choices,link('检测连接',() => submit('test')),
       savebar(cancel,() => submit('source')));
+    $('settings-body').scrollTop = 0;
+  }
+  function editGeminiCaps() {
+    message('');
+    const caps = config.geminiCaps;
+    function capInput(name, value) {
+      return input(name, value == null ? '' : String(value), {
+        inputMode:'decimal', placeholder:'100',
+      });
+    }
+    const short = capInput('5 小时额度（%）', caps['5h']);
+    const weekly = capInput('每周额度（%）', caps['7d']);
+    function percent(node, name) {
+      const text = node.value.trim();
+      if (!text) return null;
+      const value = Number(text);
+      if (!/^\d+(?:\.\d{1,2})?$/.test(text) || !(value >= 0.01 && value <= 100)) {
+        node.focus();
+        message(`${name}需为 0.01 到 100 之间的百分比，最多两位小数。`, true);
+        return undefined;
+      }
+      return value;
+    }
+    function save() {
+      const shortCap = percent(short, '5 小时额度');
+      if (shortCap === undefined) return;
+      const weeklyCap = percent(weekly, '每周额度');
+      if (weeklyCap === undefined) return;
+      post('geminiCaps', {geminiCaps:{'5h':shortCap, '7d':weeklyCap}});
+    }
+    editor.replaceChildren(heading('Gemini 上限'),
+      inset(field('5 小时额度（%）', short), field('每周额度（%）', weekly)),
+      savebar(cancel, save));
     $('settings-body').scrollTop = 0;
   }
   function refresh() {

@@ -10,6 +10,7 @@ from typing import Any
 WEEK = 604800
 PERIODS = {"5h": 18000, "7d": WEEK, "fable/7d": WEEK}
 LABELS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
+GEMINI_ACCOUNT = "gemini-primary"
 WEIGHTS = {
     "claude": {"pro": 1, "max": 5, "ultra": 10, "team-premium": 6.25},
     "fable": {"max": 2.5, "ultra": 5, "team-premium": 3.125},
@@ -105,6 +106,15 @@ def plan_name(provider, raw):
 
 def weight(provider, plan, key):
     return WEIGHTS["fable" if key == "fable/7d" else provider].get(plan)
+
+
+def gemini_cap(caps, key):
+    """Resolve Gemini's optional cap for one window; blank means 100."""
+    if isinstance(caps, dict):
+        cap = caps.get(key)
+        if number(cap) and 0 < cap <= 100:
+            return cap
+    return 100
 
 
 def cap_for(w, meta):

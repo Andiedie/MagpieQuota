@@ -18,7 +18,7 @@ from pathlib import Path
 
 import preferences
 from quota import LABELS, digest, iso
-from sources import CONFIG, check_source, forwarded, gemini, magpie
+from sources import CONFIG, apply_gemini_caps, check_source, forwarded, gemini, magpie, metadata
 from views import detail, forecast, mac_snapshot, summary
 
 BASE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "quotapace"
@@ -223,7 +223,12 @@ def collect(store, force=False):
         data = load(store.snapshot)
         config = store.config()
         minutes = config["refresh"]["staleMinutes"]
-        rules = dict(load(RULES), staleMinutes=minutes, deadline=time.monotonic() + 90)
+        rules = dict(
+            load(RULES),
+            staleMinutes=minutes,
+            deadline=time.monotonic() + 90,
+            geminiCaps=config["geminiCaps"],
+        )
         now = int(time.time())
         changed = data.get("settingsRevision") != config["revision"]
         data["settingsRevision"] = config["revision"]
@@ -242,6 +247,7 @@ def collect(store, force=False):
                 if src is None:
                     # Recompute from the actual sample on policy edits. An edit alone is not usage.
                     old = records.get("gemini", {})
+                    apply_gemini_caps(old.get("accounts", []), rules["geminiCaps"])
                     observed = min((a.get("read") or 0 for a in old.get("accounts", [])), default=0)
                     if (
                         not force
@@ -287,11 +293,26 @@ def collect(store, force=False):
                             "accounts": accounts,
                             "next": due,
                         }
+                        if not accounts:
+                            records[p]["empty"] = True
                     else:
                         failures = min(6, previous.get("failures", 0) + 1)
                         delay = min(3600, 300 * (2 ** (failures - 1)))
+                        accounts = previous.get("accounts", [])
+                        if src is not None and tag == "":
+                            try:
+                                known = metadata()
+                            except Exception:  # noqa: BLE001 - keep the prior membership if status is unknown
+                                known = None
+                            if known is not None:
+                                accounts = [
+                                    a
+                                    for a in accounts
+                                    if known.get(a["id"], {}).get("enabled") is not False
+                                ]
                         records[p] = dict(
                             previous,
+                            accounts=accounts,
                             error=error,
                             failures=failures,
                             checked=checked,

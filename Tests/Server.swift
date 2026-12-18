@@ -43,7 +43,8 @@ import Foundation
                "opaque revision, source key flag and threshold")
         let older = #"{"revision":"old","sources":[],"refresh":{"staleMinutes":37,"geminiEnabled":false}}"#
         let legacy = try JSONDecoder().decode(SharedSettings.self, from: Data(older.utf8))
-        expect(!legacy.geminiEnabled && legacy.refresh.staleMinutes == 37, "read legacy Gemini switch")
+        expect(!legacy.geminiEnabled && legacy.refresh.staleMinutes == 37 && legacy.geminiCaps == nil,
+               "read legacy Gemini switch and keep newer caps dormant")
         var source = state.sources[1]
         source.prefix = "new"
         _ = try await api.settings(link, keys: keys, change: state.edit(source, test: true))
@@ -240,6 +241,112 @@ import Foundation
         expect(applied.perspective != prefs.perspective && applied.server == prefs.server && writes.count == count + 1,
                "changing the view keeps the server and does not write shared settings")
     }
+    @MainActor static func manageGeminiCaps(_ prefs: Preferences, _ snapshot: Snapshot) async throws {
+        let shared = #"""
+            {"revision":"c-1","geminiEnabled":true,"refresh":{"staleMinutes":30},
+             "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,
+                         "prefix":"","providers":["claude","codex"],"hasKey":false}],
+             "geminiCaps":{"5h":null,"7d":null}}
+            """#
+        var writes = [JSON](), shortCap: Double?, weeklyCap: Double?
+        let editor = SettingsWindow(prefs: prefs, snapshot: snapshot, apply: { _ in }, discover: {},
+            manage: { link, data in
+                expect(link == prefs.server, "Gemini caps use the active server")
+                if let data {
+                    let change = try JSONSerialization.jsonObject(with: data) as! JSON
+                    writes.append(change)
+                    if change["action"] as? String == "geminiCaps" {
+                        let caps = dictionary(change["geminiCaps"])
+                        shortCap = caps["5h"] is NSNull ? nil : (caps["5h"] as? NSNumber)?.doubleValue
+                        weeklyCap = caps["7d"] is NSNull ? nil : (caps["7d"] as? NSNumber)?.doubleValue
+                    }
+                }
+                var reply = try JSONSerialization.jsonObject(with: Data(shared.utf8)) as! JSON
+                reply["revision"] = "c-\(writes.count + 1)"
+                let shortValue: Any = shortCap.map { $0 as Any } ?? NSNull()
+                let weeklyValue: Any = weeklyCap.map { $0 as Any } ?? NSNull()
+                reply["geminiCaps"] = ["5h": shortValue, "7d": weeklyValue] as JSON
+                return try JSONDecoder().decode(SharedSettings.self, from: JSONSerialization.data(withJSONObject: reply))
+            })
+        defer { editor.cancelPairing(); editor.close() }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func controls<T>(_ type: T.Type) -> [T] {
+            descendants(editor.window!.contentView!).compactMap { $0 as? T }
+        }
+        func labels() -> [String] { controls(NSTextField.self).map(\.stringValue) }
+        func input(_ label: String) -> NSTextField {
+            let field = controls(NSTextField.self).first { $0.isEditable && $0.accessibilityLabel() == label }
+            expect(field != nil, "editable " + label)
+            return field!
+        }
+        func tap(_ label: String) {
+            let action = controls(NSButton.self).first { $0.title == label && $0.isEnabled }
+            expect(action != nil, "available action " + label)
+            action!.performClick(nil)
+        }
+        func waitFor(_ text: String) async throws {
+            let end = Date() + 2
+            while Date() < end && !labels().contains(where: { $0.contains(text) }) {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            expect(labels().contains { $0.contains(text) }, "Gemini caps show " + text)
+        }
+        try await waitFor("Gemini CLI")
+        tap("上限")
+        expect(!labels().contains { $0.contains("账号上限") }, "Gemini caps have no account default")
+        let short = input("5 小时额度（%）"), weekly = input("每周额度（%）")
+        expect(short.stringValue == "" && weekly.stringValue == ""
+               && short.placeholderString == "100" && weekly.placeholderString == "100"
+               && labels().contains("Gemini 上限"),
+               "Gemini caps show independent optional window caps")
+        for (field, other) in [(short, weekly), (weekly, short)] {
+            other.stringValue = ""
+            for value in ["0", "101", "1.234", "1e1"] {
+                field.stringValue = value
+                tap("保存")
+                expect(writes.isEmpty && labels().contains { $0.contains("0.01") },
+                       "invalid window cap is not sent")
+                field.stringValue = ""
+            }
+        }
+        short.stringValue = "60"
+        weekly.stringValue = ""
+        tap("保存")
+        try await waitFor("已保存")
+        let first = writes.last!
+        let firstCaps = dictionary(first["geminiCaps"])
+        expect(writes.count == 1 && first["action"] as? String == "geminiCaps"
+               && first["revision"] as? String == "c-1"
+               && firstCaps.count == 2
+               && (firstCaps["5h"] as? NSNumber)?.doubleValue == 60 && firstCaps["7d"] is NSNull,
+               "Gemini cap save sends independent window values with null for blank")
+        expect(labels().contains("Gemini CLI") && controls(NSButton.self).contains { $0.title == "上限" },
+               "saving returns to sources without losing Gemini controls")
+        tap("上限")
+        expect(input("5 小时额度（%）").stringValue == "60" && input("每周额度（%）").stringValue == "",
+               "Gemini caps show the acknowledged values")
+        input("5 小时额度（%）").stringValue = ""
+        input("每周额度（%）").stringValue = "45.5"
+        tap("保存")
+        try await waitFor("已保存")
+        let second = writes.last!
+        let secondCaps = dictionary(second["geminiCaps"])
+        expect(writes.count == 2 && second["revision"] as? String == "c-2"
+               && secondCaps["5h"] is NSNull && (secondCaps["7d"] as? NSNumber)?.doubleValue == 45.5,
+               "clearing a window restores its default independently")
+        tap("上限")
+        expect(input("5 小时额度（%）").stringValue == "" && input("每周额度（%）").stringValue == "45.5"
+               && input("5 小时额度（%）").placeholderString == "100",
+               "cleared window shows the default placeholder")
+        input("5 小时额度（%）").stringValue = ""
+        input("每周额度（%）").stringValue = ""
+        tap("保存")
+        try await waitFor("已保存")
+        let thirdCaps = dictionary(writes.last!["geminiCaps"])
+        expect(writes.count == 3 && writes.last!["revision"] as? String == "c-3"
+               && thirdCaps["5h"] is NSNull && thirdCaps["7d"] is NSNull,
+               "clearing both window caps is allowed")
+    }
     @MainActor static func main() async throws {
         var calls = [URLRequest]()
         var status = 200
@@ -362,6 +469,7 @@ import Foundation
         expect(actions.contains { $0.title == "同步读数" } && !actions.contains { $0.toolTip?.hasPrefix("刷新 ") == true },
                "one read-only sync action without account or provider refreshes")
         try await manageSettings(current, remote)
+        try await manageGeminiCaps(current, remote)
         settings.server = nil
         expect(try JSONDecoder().decode(Preferences.self, from: legacy) == settings, "local preferences preserved")
         var store = [String: String]()

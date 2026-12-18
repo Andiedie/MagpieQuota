@@ -9,14 +9,34 @@ struct ServerSettings: Decodable {
         let hasKey: Bool
     }
 
+    struct GeminiCaps: Decodable, Equatable {
+        let short: Double?
+        let weekly: Double?
+        private enum CodingKeys: String, CodingKey { case short = "5h", weekly = "7d" }
+        init(short: Double? = nil, weekly: Double? = nil) {
+            self.short = short
+            self.weekly = weekly
+        }
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            short = try box.decodeIfPresent(Double.self, forKey: .short)
+            weekly = try box.decodeIfPresent(Double.self, forKey: .weekly)
+        }
+    }
+
+    struct CapInputError: Error, LocalizedError {
+        var errorDescription: String? { "额度上限需为 0.01 到 100 之间的百分比，最多两位小数。" }
+    }
+
     let revision: String
     let sources: [Source]
     let geminiEnabled: Bool
+    let geminiCaps: GeminiCaps?
     let staleMinutes: Int
     private static let minuteRange = 1...1440
 
     private enum CodingKeys: String, CodingKey {
-        case revision, sources, refresh, staleMinutes, geminiEnabled
+        case revision, sources, refresh, staleMinutes, geminiEnabled, geminiCaps
     }
 
     init(from decoder: Decoder) throws {
@@ -28,12 +48,32 @@ struct ServerSettings: Decodable {
         guard Self.minuteRange.contains(staleMinutes) else { throw ServiceError.incompatible }
         geminiEnabled = try values.decodeIfPresent(Bool.self, forKey: .geminiEnabled)
             ?? refresh.decode(Bool.self, forKey: .geminiEnabled)
+        geminiCaps = try values.decodeIfPresent(GeminiCaps.self, forKey: .geminiCaps)
     }
 
     static func parseMinutes(_ text: String) -> Int? {
         guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text),
               minuteRange.contains(value) else { return nil }
         return value
+    }
+
+    static func parseCap(_ text: String) throws -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return nil }
+        guard trimmed.range(of: #"^\d+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil,
+              let value = Double(trimmed), value.isFinite, (0.01...100).contains(value)
+        else { throw CapInputError() }
+        return value
+    }
+
+    static func capText(_ value: Double?) -> String {
+        guard let value else { return "" }
+        return String(format: "%.2f", value).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression)
+    }
+
+    private static func validCap(_ value: Double?) -> Bool {
+        guard let value else { return true }
+        return value.isFinite && (0.01...100).contains(value)
     }
 }
 
@@ -43,6 +83,7 @@ extension ServerSettings {
         case remove(String)
         case refresh(Int)
         case gemini(Bool)
+        case geminiCaps(Double?, Double?)
     }
 
     // Bind an edit to its original revision, including the original gateway address.
@@ -80,6 +121,15 @@ extension ServerSettings {
             case .gemini(let enabled):
                 fields["action"] = "gemini"
                 fields["enabled"] = enabled
+            case .geminiCaps(let short, let weekly):
+                guard ServerSettings.validCap(short), ServerSettings.validCap(weekly) else {
+                    throw ServiceError.invalidSettings
+                }
+                fields["action"] = "geminiCaps"
+                fields["geminiCaps"] = [
+                    "5h": short.map { $0 as Any } ?? NSNull(),
+                    "7d": weekly.map { $0 as Any } ?? NSNull(),
+                ]
             case .remove(let id):
                 guard id != "local", original.sources.contains(where: { $0.id == id }) else {
                     throw ServiceError.invalidSettings

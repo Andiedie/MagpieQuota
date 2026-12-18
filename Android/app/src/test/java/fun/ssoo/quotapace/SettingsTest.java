@@ -12,7 +12,7 @@ public class SettingsTest {
             {"revision":"opaque/1","unknown":{},"sources":[
             {"id":"local","name":"本机","url":"http://127.0.0.1:3425","prefix":"","enabled":true,"providers":["claude"],"hasKey":false},
             {"id":"external","name":"团队","url":"https://gw.example.org","prefix":"team","enabled":true,"providers":["codex"],"hasKey":true,"key":"must-not-roundtrip"}],
-            "geminiEnabled":true,"refresh":{"staleMinutes":30}}
+            "geminiEnabled":true,"geminiCaps":{"5h":80,"7d":null},"refresh":{"staleMinutes":30}}
             """;
     private final Api.Session session = Quota.JSON.fromJson("""
             {"base":"https://example.org/root","token":"device-test","scopes":["summary"]}
@@ -111,6 +111,35 @@ public class SettingsTest {
         assertEquals(JsonParser.parseString("""
                 {"action":"gemini","enabled":false,"revision":"opaque/2"}
                 """), posts.get(1));
+    }
+
+    @Test public void geminiCapsSaveTwoIndependentWindowsAndAllowBlankDefaults() throws Exception {
+        Settings page = api.settings(session, null);
+        assertNotNull(page.geminiCaps);
+        assertEquals(80.0, page.geminiCaps.fiveHour, 0);
+        assertNull(page.geminiCaps.weekly);
+        Settings.exchange(api, session, page.geminiCaps("60", ""));
+        assertEquals(JsonParser.parseString("""
+                {"action":"geminiCaps","revision":"opaque/1","geminiCaps":{"5h":60,"7d":null}}
+                """), posts.get(0));
+        Settings.exchange(api, session, page.geminiCaps("", "45.5"));
+        assertEquals(JsonParser.parseString("""
+                {"action":"geminiCaps","revision":"opaque/1","geminiCaps":{"5h":null,"7d":45.5}}
+                """), posts.get(1));
+        Settings.exchange(api, session, page.geminiCaps("", ""));
+        assertEquals(JsonParser.parseString("""
+                {"action":"geminiCaps","revision":"opaque/1","geminiCaps":{"5h":null,"7d":null}}
+                """), posts.get(2));
+        for (String invalid : new String[]{"0", "101", "-1", "0.001", "1.234", "1e1", "abc", "30 分钟"})
+            assertThrows(IllegalArgumentException.class, () -> page.geminiCaps(invalid, ""));
+        assertThrows(IllegalArgumentException.class, () -> page.geminiCaps("", "101"));
+        assertEquals("60", Settings.capText(60.0));
+        assertEquals("45.5", Settings.capText(45.5));
+        assertEquals("0.01", Settings.capText(0.01));
+        assertEquals("", Settings.capText(null));
+        for (String malformed : new String[]{"0.001", "101", "-1"})
+            assertNull(Settings.exchange(new Api((url, auth, body) -> new Api.Reply(200,
+                    DATA.replace("\"5h\":80", "\"5h\":" + malformed))), session, null).page);
     }
 
     @Test public void conflictReloadsOnceWithoutReplayingOrEchoingInput() throws Exception {

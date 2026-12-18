@@ -13,7 +13,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from quota import account_id, agy_windows, cards, display_email, weight
+from quota import GEMINI_ACCOUNT, account_id, agy_windows, cards, display_email, gemini_cap, weight
 
 HOME = Path.home()
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
@@ -27,8 +27,14 @@ class LocalOnly(urllib.request.HTTPRedirectHandler):
 
 
 def gateway(endpoint, query, method="GET", *, key=None):
+    return _local_get("/v1/magpie/quotas/" + endpoint, query, method, key=key)
+
+
+def _local_get(path, query, method="GET", *, key=None):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly())
-    url = "http://127.0.0.1:3425/v1/magpie/quotas/" + endpoint + "?" + urllib.parse.urlencode(query)
+    url = "http://127.0.0.1:3425" + path
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
     headers = {"Authorization": "Bearer " + key} if key else {}
     with opener.open(
         urllib.request.Request(url, method=method, headers=headers),
@@ -41,6 +47,10 @@ def gateway(endpoint, query, method="GET", *, key=None):
 
 
 def remote_gateway(source, endpoint, query, method):
+    return _remote_get(source, "/v1/magpie/quotas/" + endpoint, query, method)
+
+
+def _remote_get(source, path, query, method):
     """Connect directly to the public HTTPS host, preserving hostname verification."""
     url = urllib.parse.urlsplit(source["url"])
     if url.scheme != "https" or not url.hostname:
@@ -58,7 +68,9 @@ def remote_gateway(source, endpoint, query, method):
     headers = {"Accept": "application/json", "Connection": "close"}
     if source.get("key"):
         headers["Authorization"] = "Bearer " + source["key"]
-    path = url.path + "/v1/magpie/quotas/" + endpoint + "?" + urllib.parse.urlencode(query)
+    path = url.path + path
+    if query:
+        path += "?" + urllib.parse.urlencode(query)
     with socket.create_connection((str(addresses[0]), port), timeout=timeout) as stream:
         client.sock = context.wrap_socket(stream, server_hostname=url.hostname)
         try:
@@ -82,6 +94,30 @@ def source_request(source, endpoint, query, method="GET"):
     return remote_gateway(source, endpoint, query, method)
 
 
+def account_list(source):
+    """Return routing-eligible accounts from Magpie; None if it cannot be read."""
+    try:
+        if source.get("id") == "local":
+            rows = _local_get("/v1/magpie/accounts", {}, key=source.get("key"))
+        else:
+            rows = _remote_get(source, "/v1/magpie/accounts", {}, "GET")
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    states = {}
+    for a in rows:
+        if not isinstance(a, dict) or a.get("kind") != "account":
+            continue
+        provider, user = a.get("provider"), a.get("user")
+        if provider not in PROVIDERS or not isinstance(user, str) or not user.strip():
+            continue
+        uid = account_id(provider, user)
+        state = states.setdefault(uid, {"enabled": False, "user": user})
+        state["enabled"] = state["enabled"] or a.get("on") is True
+    return states
+
+
 def check_source(source):
     rows = source_request(source, "cards", {"kept": 1})
     if not isinstance(rows, list):
@@ -91,18 +127,10 @@ def check_source(source):
 
 def metadata():
     entries = json.loads((CONFIG / "magpie/providers.json").read_text())["providers"]
-    active = json.loads(
-        subprocess.check_output(
-            [BIN / "magpie", "accounts", "--json"],
-            stdin=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=16,
-        )
-    )
-    limits = {}
-    for a in active:
-        if a.get("agent") in PROVIDERS and a.get("user") and isinstance(a.get("on"), bool):
-            limits[account_id(a["agent"], a["user"])] = {"enabled": a["on"], "user": a["user"]}
+    states = account_list({"id": "local"})
+    if states is None:
+        raise OSError("Magpie account eligibility unavailable")
+    limits = {uid: dict(state) for uid, state in states.items()}
     for entry in entries:
         p = entry.get("id")
         if p not in PROVIDERS:
@@ -206,11 +234,12 @@ def gemini(rules):
     ws = agy_windows(json.loads(output.stdout))
     config = rules.get("gemini", {})
     plan = config.get("plan", "unknown")
+    caps = rules.get("geminiCaps")
     for k, w in ws.items():
-        w.update(weight=weight("gemini", plan, k), cap=100)
+        w.update(weight=weight("gemini", plan, k), cap=gemini_cap(caps, k))
     return [
         {
-            "id": "gemini-primary",
+            "id": GEMINI_ACCOUNT,
             "email": display_email(status.stdout.decode("utf-8", "replace")),
             "read": int(time.time()),
             "plan": plan,
@@ -222,18 +251,33 @@ def gemini(rules):
     ]
 
 
+def apply_gemini_caps(accounts, caps):
+    """Recompute Gemini caps from stored raw percentages; keep measurement times."""
+    for account in accounts:
+        for key, window in account.get("windows", {}).items():
+            if key in ("5h", "7d"):
+                window["cap"] = gemini_cap(caps, key)
+    return accounts
+
+
 def forwarded_cards(source):
     """Resolve the selected paths without mixing in accounts from the local gateway."""
     paths = {"/".join(filter(None, [source["prefix"], p])): p for p in source["providers"]}
+    states = account_list(source)
+    if states is None:
+        raise OSError("Magpie account eligibility unavailable")
     rows = []
     limits = {}
     for row in check_source(source):
         if not isinstance(row, dict) or not isinstance(row.get("user"), str) or not row["user"].strip():
             continue
         p = paths.get(row.get("provider"))
-        if not p or row.get("enabled") is False or row.get("on") is False:
+        if not p:
             continue
         uid = account_id(p, row["user"])
+        state = states.get(uid, {})
+        if state.get("enabled") is not True:
+            continue
         limits[uid] = {"enabled": True, "user": row["user"]}
         rows.append(dict(row, provider=p))
     groups = provider_cards(rows, limits, {})

@@ -150,8 +150,8 @@ class SurfaceTests(unittest.TestCase):
 
     def test_matching_version_across_targets(self):
         project = source("QuotaPace.xcodeproj/project.pbxproj")
-        self.assertEqual(project.count("MARKETING_VERSION = 1.0.4;"), 6)
-        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 5;"), 6)
+        self.assertEqual(project.count("MARKETING_VERSION = 1.0.5;"), 6)
+        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 6;"), 6)
 
     def test_offline_about_uses_installed_version(self):
         settings = source("App/SettingsView.swift")
@@ -303,6 +303,20 @@ class SurfaceTests(unittest.TestCase):
         code = settings + source("App/QuotaPaceApp.swift") + source("Shared/Settings.swift")
         for obsolete in ["同步间隔", "syncMinutes", "magpieMinutes", "geminiMinutes", "refreshStale"]:
             self.assertFalse(obsolete in code, obsolete)
+
+    def test_gemini_caps_editor_has_two_independent_windows(self):
+        settings = source("App/SettingsView.swift")
+        sources = settings.split("struct SourceSettings:")[1].split("struct SourceEditor:")[0]
+        self.assertEqual(sources.count('Button("上限")'), 1)
+        self.assertIn("if settings.geminiCaps != nil", sources)
+        self.assertIn('Text("Gemini 上限")', sources)
+        for label in ["5 小时额度（%）", "每周额度（%）"]:
+            self.assertIn(label, sources)
+        self.assertEqual(sources.count('TextField("100"'), 2)
+        self.assertNotIn("账号上限", sources)
+        self.assertNotIn("沿用账号上限", sources)
+        self.assertIn(".geminiCaps(", sources)
+        self.assertIn(".accessibilityLabel(\"Gemini CLI\")", sources)
 
     def test_connect_only_when_disconnected(self):
         app = source("App/QuotaPaceApp.swift")

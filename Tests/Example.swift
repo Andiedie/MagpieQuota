@@ -196,6 +196,7 @@ import AppKit
         try save(single.view, "long-email")
         let shared = #"""
             {"revision":"demo","geminiEnabled":true,"refresh":{"staleMinutes":30},
+             "geminiCaps":{"5h":null,"7d":60},
              "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,
                          "prefix":"","providers":["claude","codex"],"hasKey":false}]}
             """#
@@ -213,6 +214,22 @@ import AppKit
             let surface = settings.window!.contentView!
             settings.window!.contentView = nil
             try save(surface, "server-settings-\(tab)")
+        }
+        settings.render(0)
+        func buttons(in view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
+        }
+        let capDeadline = Date() + 3
+        while !buttons(in: settings.window!.contentView!).contains(where: { $0.title == "上限" }),
+            Date() < capDeadline
+        {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        if let caps = buttons(in: settings.window!.contentView!).first(where: { $0.title == "上限" }) {
+            caps.performClick(nil)
+            let pane = settings.window!.contentView!
+            settings.window!.contentView = nil
+            try save(pane, "server-gemini-caps")
         }
         for dark in [false, true] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

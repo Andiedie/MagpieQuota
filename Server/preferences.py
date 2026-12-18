@@ -1,12 +1,60 @@
 """Server-side collector preferences. Only the public projection goes to managers."""
 
+import math
 import re
 import secrets
 from urllib.parse import urlsplit
 
-from quota import digest
+from quota import GEMINI_ACCOUNT, digest
 
 LOCAL_URL = "http://127.0.0.1:3425"
+CAP_POOLS = ("5h", "7d")
+
+
+def cap_value(value, *, optional=False):
+    if value is None and optional:
+        return None
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError
+    if not 0.01 <= value <= 100 or round(value, 2) != value:
+        raise ValueError
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
+def default_gemini_caps():
+    return {key: None for key in CAP_POOLS}
+
+
+def normalize_gemini_caps(saved):
+    caps = default_gemini_caps()
+    if not isinstance(saved, dict):
+        return caps
+    accounts = saved.get("accounts")
+    if isinstance(accounts, dict):
+        # Migrate the former account default plus optional pool overrides to
+        # effective, independent 5h/7d caps.
+        item = accounts.get(GEMINI_ACCOUNT)
+        if isinstance(item, dict):
+            try:
+                account = cap_value(item.get("account", 100))
+            except (TypeError, ValueError, OverflowError):
+                account = None
+            pools = item.get("pools") if isinstance(item.get("pools"), dict) else {}
+            for key in CAP_POOLS:
+                raw = pools.get(key)
+                if raw is None:
+                    raw = account
+                try:
+                    caps[key] = cap_value(raw, optional=True)
+                except (TypeError, ValueError, OverflowError):
+                    caps[key] = None
+        return caps
+    for key in CAP_POOLS:
+        try:
+            caps[key] = cap_value(saved.get(key), optional=True)
+        except (TypeError, ValueError, OverflowError):
+            caps[key] = None
+    return caps
 
 
 def defaults():
@@ -23,6 +71,7 @@ def defaults():
             }
         ],
         "geminiEnabled": True,
+        "geminiCaps": default_gemini_caps(),
         "refresh": {"staleMinutes": 30},
     }
 
@@ -34,6 +83,7 @@ def normalize(saved):
         "revision": saved["revision"],
         "sources": saved["sources"],
         "geminiEnabled": saved.get("geminiEnabled", refresh.get("geminiEnabled", True)),
+        "geminiCaps": normalize_gemini_caps(saved.get("geminiCaps")),
         "refresh": {"staleMinutes": refresh["staleMinutes"]},
     }
 
@@ -67,6 +117,8 @@ def combined(config, raw):
                 row["checked"] = min(row.get("checked", checked), checked)
             if record.get("error") or not record:
                 row["error"] = record.get("error", "pending")
+            if record.get("empty"):
+                row["empty"] = True
             row["accounts"].extend(record.get("accounts", []))
     return result
 
@@ -83,6 +135,7 @@ def public(config):
         "revision": config["revision"],
         "sources": sources,
         "geminiEnabled": config["geminiEnabled"],
+        "geminiCaps": config["geminiCaps"],
         "refresh": config["refresh"],
     }
 
@@ -205,6 +258,11 @@ def change(config, payload):
         if not isinstance(payload.get("enabled"), bool):
             raise ValueError
         config["geminiEnabled"] = payload["enabled"]
+    elif action == "geminiCaps":
+        value = payload.get("geminiCaps")
+        if not isinstance(value, dict) or set(value) != set(CAP_POOLS):
+            raise ValueError
+        config["geminiCaps"] = {key: cap_value(value[key], optional=True) for key in CAP_POOLS}
     elif action == "refresh":
         refresh = payload.get("refresh")
         if not isinstance(refresh, dict) or set(refresh) != {"staleMinutes"}:

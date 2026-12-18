@@ -23,7 +23,7 @@
 
 <p align="center"><em>macOS 截图使用示例账号和额度。</em></p>
 
-**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源和自动刷新时间。账号及额度上限在 Magpie 管理。
+**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源和自动刷新时间。Claude、Codex 的账号及额度上限在 Magpie 管理；Gemini CLI 的 5 小时和每周百分比上限可在 QuotaPace 的共享设置中调整。在 Magpie 手动停用的账号不会出现在 QuotaPace。
 
 **Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。明天第一个账号重置时，剩余额度会增加 **47 个百分点**。
 
@@ -31,7 +31,7 @@
 
 Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2)** · 下载 `QuotaPace-1.6.2-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.2-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
+- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3)** · 下载 `QuotaPace-1.6.3-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.3-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
 - **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
 
 ```sh
@@ -102,7 +102,7 @@ open build/QuotaPace.app
 
 ## 最近更新
 
-[v1.6.2 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) 在四端增加了「关于」。在 Mac 的「本机」或「菜单栏」设置页、Android、iPad 和 Web 的「设置 → 本机显示」查看当前版本。命令行可运行 `quotapace --version`。详见[更新记录](CHANGELOG.md)。
+[v1.6.3 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) 在四端的「设置 → 来源 → Gemini CLI → 上限」中，分别设置 5 小时额度和每周额度的百分比上限；两项互相独立，留空按 100% 计算。紫色上限线只在账号额度条显示，整体条按生效上限折算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。详见[更新记录](CHANGELOG.md)。
 
 | 主分支版本 | 使用上的变化 |
 | --- | --- |

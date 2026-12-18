@@ -428,7 +428,7 @@ struct Checks {
         let hidden = try await claude.detail(.claude, session: walletOnly)
         precondition(hidden.fable == nil && hidden.usableFablePct == nil && hidden.accounts.isEmpty)
         print("PASS independent Fable metrics, scope and account weight")
-        let configuration = Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"geminiEnabled":true,"refresh":{"staleMinutes":30},"extra":0}"#.utf8)
+        let configuration = Data(#"{"revision":"rev:x","sources":[{"id":"gateway","name":"Demo","url":"https://gateway.invalid","prefix":"team","enabled":true,"providers":["claude","codex"],"hasKey":true}],"geminiEnabled":true,"geminiCaps":{"5h":80,"7d":null},"refresh":{"staleMinutes":30},"extra":0}"#.utf8)
         let manager = Repository(store: store, client: Client { request in
             precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "GET")
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer existing")
@@ -438,8 +438,10 @@ struct Checks {
         let settings = try await manager.settings(session: replacement)
         precondition(settings.revision == "rev:x" && settings.sources[0].hasKey)
         precondition(settings.geminiEnabled && settings.staleMinutes == 30)
+        precondition(settings.geminiCaps?.short == 80 && settings.geminiCaps?.weekly == nil)
         let legacyConfig = try Wire.decode(ServerSettings.self, Data(#"{"revision":"old","sources":[],"refresh":{"geminiEnabled":false,"staleMinutes":45}}"#.utf8))
         precondition(!legacyConfig.geminiEnabled && legacyConfig.staleMinutes == 45)
+        precondition(legacyConfig.geminiCaps == nil)
         let defaults = try Wire.decode(ServerSettings.self, Data(#"{"revision":"new","sources":[],"geminiEnabled":false,"refresh":{"geminiEnabled":true}}"#.utf8))
         precondition(!defaults.geminiEnabled && defaults.staleMinutes == 30)
         for (status, expected) in [(403, ServiceError.readOnly), (404, .unsupported), (409, .conflict),
@@ -498,6 +500,34 @@ struct Checks {
             precondition(ServerSettings.parseMinutes(invalid) == nil)
         }
         for minutes in [-1, 0, 1441] { precondition((try? payload(.refresh(minutes))) == nil) }
+        let capsPayload = try payload(.geminiCaps(60, nil))
+        let capsBody = capsPayload["geminiCaps"] as? [String: Any]
+        precondition(Set(capsPayload.keys) == ["action", "revision", "geminiCaps"]
+                     && capsPayload["action"] as? String == "geminiCaps"
+                     && capsPayload["revision"] as? String == "rev:x"
+                     && (capsBody?["5h"] as? NSNumber)?.doubleValue == 60 && capsBody?["7d"] is NSNull)
+        let clearedCaps = try payload(.geminiCaps(nil, 45.5))
+        let clearedBody = clearedCaps["geminiCaps"] as? [String: Any]
+        precondition(clearedBody?["5h"] is NSNull
+                     && (clearedBody?["7d"] as? NSNumber)?.doubleValue == 45.5)
+        let emptyCaps = try payload(.geminiCaps(nil, nil))
+        let emptyBody = emptyCaps["geminiCaps"] as? [String: Any]
+        precondition(emptyBody?["5h"] is NSNull && emptyBody?["7d"] is NSNull)
+        for invalid in [(0.0, Optional<Double>.none), (101.0, nil), (0.001, nil), (1.234, 101.0)] {
+            precondition((try? payload(.geminiCaps(invalid.0, invalid.1))) == nil)
+        }
+        let cap60 = try ServerSettings.parseCap("60"), cap455 = try ServerSettings.parseCap("45.5")
+        precondition(cap60 == 60 && cap455 == 45.5)
+        let capBlank = try ServerSettings.parseCap("  "), cap001 = try ServerSettings.parseCap("0.01")
+        let cap100 = try ServerSettings.parseCap("100")
+        precondition(capBlank == nil && cap001 == 0.01 && cap100 == 100)
+        for invalid in ["0", "-1", "101", "0.001", "1.234", "1e1", "abc", "30 分钟"] {
+            var threw = false
+            do { _ = try ServerSettings.parseCap(invalid) } catch { threw = true }
+            precondition(threw, invalid)
+        }
+        precondition(ServerSettings.capText(60.0) == "60" && ServerSettings.capText(45.5) == "45.5"
+                     && ServerSettings.capText(0.01) == "0.01" && ServerSettings.capText(nil) == "")
         let writes = Repository(store: store, client: Client { request in
             precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "POST")
             let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
@@ -514,6 +544,16 @@ struct Checks {
         precondition(threshold.staleMinutes == 17 && threshold.geminiEnabled)
         let disabled = try await writes.settings(session: replacement, change: threshold.change(.gemini(false)))
         precondition(disabled.revision == "rev:z" && !disabled.geminiEnabled && disabled.staleMinutes == 17)
+        let capsWriter = Repository(store: store, client: Client { request in
+            precondition(request.url?.path == "/prefix/v1/settings" && request.httpMethod == "POST")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(json["action"] as? String == "geminiCaps" && json["revision"] as? String == "rev:z")
+            let body = json["geminiCaps"] as! [String: Any]
+            precondition((body["5h"] as? NSNumber)?.doubleValue == 60 && body["7d"] is NSNull)
+            return (Data(#"{"revision":"rev:w","sources":[],"geminiEnabled":false,"geminiCaps":{"5h":60,"7d":null},"refresh":{"staleMinutes":17}}"#.utf8), 200)
+        })
+        let capsSaved = try await capsWriter.settings(session: replacement, change: disabled.change(.geminiCaps(60, nil)))
+        precondition(capsSaved.revision == "rev:w" && capsSaved.geminiCaps?.short == 60 && capsSaved.geminiCaps?.weekly == nil)
         print("PASS independent refresh and Gemini writes, revision, integer bounds and legacy reads")
         let revoked = Repository(store: store, client: Client { _ in (configuration, 401) })
         do { _ = try await revoked.settings(session: replacement, change: change); preconditionFailure() }

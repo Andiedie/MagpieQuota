@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import service
-from quota import iso, parse_wallet
+from quota import account_id, iso, parse_wallet
 from service import Store, collect, merge, server
 
 
@@ -205,6 +205,200 @@ class ServiceTest(unittest.TestCase):
             self.assertNotIn("sensitive", str(result))
         self.assertFalse(self.store.settings.exists())
 
+    def test_gemini_caps_are_shared_validated_and_round_trip(self):
+        token = self.manager()
+        initial = self.req("/v1/settings", token)
+        self.assertEqual(initial["geminiCaps"], {"5h": None, "7d": None})
+        caps = {"5h": 60, "7d": None}
+        body = {
+            "action": "geminiCaps",
+            "revision": initial["revision"],
+            "geminiCaps": caps,
+        }
+        for bad in [
+            {"5h": 0, "7d": None},
+            {"5h": -1, "7d": None},
+            {"5h": 101, "7d": None},
+            {"5h": 0.001, "7d": None},
+            {"5h": 1.234, "7d": None},
+            {"5h": True, "7d": None},
+            {"5h": "80", "7d": None},
+            {"5h": None, "7d": 101},
+            {"5h": None, "7d": 0},
+            {"5h": 60},
+            {"5h": None, "7d": None, "extra": 1},
+            {"5h": None, "7d": None, "account": 80},
+            {"account": 80, "pools": caps},
+        ]:
+            self.req("/v1/settings", token, dict(body, geminiCaps=bad), 400)
+        self.assertEqual(self.store.config()["geminiCaps"], initial["geminiCaps"])
+        saved = self.req("/v1/settings", token, body)
+        self.assertEqual(saved["geminiCaps"], caps)
+        self.assertNotEqual(saved["revision"], initial["revision"])
+        self.assertEqual(self.store.config()["geminiCaps"], saved["geminiCaps"])
+        self.assertEqual(Store(self.store.path).config()["geminiCaps"], saved["geminiCaps"])
+        cleared = self.req(
+            "/v1/settings",
+            token,
+            {
+                "action": "geminiCaps",
+                "revision": saved["revision"],
+                "geminiCaps": {"5h": None, "7d": 45.5},
+            },
+        )
+        self.assertEqual(cleared["geminiCaps"], {"5h": None, "7d": 45.5})
+        self.req("/v1/settings", token, body, 409)
+
+    def test_legacy_gemini_account_caps_migrate_to_effective_window_caps(self):
+        legacy = {"accounts": {"gemini-primary": {"account": 80, "pools": {"5h": 60, "7d": None}}}}
+        self.assertEqual(service.preferences.normalize_gemini_caps(legacy), {"5h": 60, "7d": 80})
+        self.assertEqual(
+            service.preferences.normalize_gemini_caps({"5h": None, "7d": 45.5}),
+            {"5h": None, "7d": 45.5},
+        )
+
+    def test_gemini_cap_edit_reinterprets_last_measurement_without_querying_agy(self):
+        token = self.manager()
+        now = 1800000000
+        read = now - 60
+        account = {
+            "id": "gemini-primary",
+            "email": "gemini+qa@example.org",
+            "plan": "ultra",
+            "read": read,
+            "cached": False,
+            "failed": False,
+            "windows": {
+                "7d": {"used": 30, "cap": 100, "weight": 20, "reset": now + 7000},
+                "5h": {"used": 24, "cap": 100, "weight": 20, "reset": now + 900},
+            },
+            "excluded": [],
+        }
+        service.save(
+            self.store.snapshot,
+            {"gemini": {"checked": now, "accounts": [account]}},
+        )
+        config = self.req("/v1/settings", token)
+        self.req(
+            "/v1/settings",
+            token,
+            {
+                "action": "geminiCaps",
+                "revision": config["revision"],
+                "geminiCaps": {"5h": 60, "7d": None},
+            },
+        )
+        with (
+            patch("service.time.time", return_value=now),
+            patch("service.magpie", return_value={"claude": [], "codex": []}),
+            patch("service.gemini", side_effect=AssertionError("caps edit queried agy")),
+        ):
+            collect(self.store)
+        detail = self.req("/v1/pools/gemini", token)
+        windows = {w["period"]: w for w in detail["accounts"][0]["windows"]}
+        self.assertEqual(windows["7d"]["capPct"], 100)
+        self.assertEqual(windows["7d"]["usedPct"], 30)
+        self.assertEqual(windows["5h"]["capPct"], 60)
+        self.assertEqual(windows["5h"]["usedPct"], 40)
+        self.assertEqual(detail["accounts"][0]["observedAt"], iso(read))
+        saved = service.load(self.store.snapshot)["gemini"]["accounts"][0]
+        self.assertEqual(saved["read"], read)
+        self.assertEqual(saved["windows"]["7d"]["used"], 30)
+        self.assertEqual(saved["windows"]["5h"]["used"], 24)
+
+    def test_successful_empty_provider_keeps_a_neutral_state(self):
+        token = self.manager()
+        config = self.store.config()
+        config["geminiEnabled"] = False
+        service.save(self.store.settings, config)
+        with (
+            patch("service.time.time", return_value=1800000000),
+            patch("service.magpie", return_value={"claude": [], "codex": []}),
+        ):
+            collect(self.store)
+        self.assertTrue(service.load(self.store.snapshot)["claude"]["empty"])
+        pool = self.req(token=token)["pools"][0]
+        self.assertEqual(pool["status"], "missing")
+        self.assertEqual(pool["reason"], "没有启用的账号")
+        self.assertFalse(pool["issues"][0]["actionRequired"])
+
+    def test_failed_account_eligibility_keeps_previous_membership(self):
+        token = self.manager()
+        config = self.store.config()
+        config["geminiEnabled"] = False
+        service.save(self.store.settings, config)
+        now = 1800000000
+        ids = ["claude-on", "claude-off"]
+        old = {
+            "checked": now,
+            "accounts": [
+                {
+                    "id": uid,
+                    "read": now,
+                    "plan": "pro",
+                    "windows": {"7d": {"used": 10, "cap": 100, "weight": 1, "reset": now + 1000}},
+                }
+                for uid in ids
+            ],
+        }
+        service.save(self.store.snapshot, {"claude": old})
+        with (
+            patch("service.time.time", return_value=now),
+            patch("service.magpie", side_effect=OSError("gateway down")),
+            patch("service.metadata", side_effect=OSError("account list down")),
+        ):
+            collect(self.store)
+        result = service.load(self.store.snapshot)["claude"]
+        self.assertEqual([a["id"] for a in result["accounts"]], ids)
+        pools = self.req(token=token)["pools"]
+        self.assertEqual(pools[0]["status"], "stale")
+        self.assertEqual(len(self.req("/v1/pools/claude", token)["accounts"]), 2)
+
+    def test_manual_stop_prunes_old_account_even_when_quota_refresh_fails(self):
+        token = self.manager()
+        config = self.store.config()
+        config["geminiEnabled"] = False
+        service.save(self.store.settings, config)
+        now = 1800000000
+        on_id, off_id = "claude-on", "claude-off"
+        old = {
+            "checked": now,
+            "accounts": [
+                {
+                    "id": on_id,
+                    "read": now,
+                    "plan": "pro",
+                    "windows": {"7d": {"used": 10, "cap": 100, "weight": 1, "reset": now + 1000}},
+                },
+                {
+                    "id": off_id,
+                    "read": now,
+                    "plan": "pro",
+                    "windows": {"7d": {"used": 20, "cap": 100, "weight": 1, "reset": now + 1000}},
+                },
+            ],
+        }
+        service.save(self.store.snapshot, {"claude": old})
+        limits = {
+            on_id: {"enabled": True},
+            off_id: {"enabled": False},
+        }
+        with (
+            patch("service.time.time", return_value=now),
+            patch("service.magpie", side_effect=OSError("gateway down")),
+            patch("service.metadata", return_value=limits),
+        ):
+            collect(self.store)
+        result = service.load(self.store.snapshot)["claude"]
+        self.assertEqual([a["id"] for a in result["accounts"]], [on_id])
+        self.assertEqual(result["error"], "unavailable")
+        pools = self.req(token=token)["pools"]
+        self.assertEqual(
+            [a["label"] for a in self.req("/v1/pools/claude", token)["accounts"]],
+            ["账号 " + on_id[-4:].upper()],
+        )
+        self.assertEqual(pools[0]["status"], "stale")
+
     def test_magpie_owns_account_rules_even_for_legacy_settings(self):
         token = self.manager()
         now = int(time.time())
@@ -301,6 +495,15 @@ class ServiceTest(unittest.TestCase):
             patch("service.time.time", return_value=now),
             patch("service.magpie", return_value={"claude": [sample], "codex": []}),
             patch("service.gemini", return_value=[]) as agy,
+            patch(
+                "sources.account_list",
+                return_value={
+                    account_id("claude", "sample@example.org"): {
+                        "enabled": True,
+                        "user": "sample@example.org",
+                    }
+                },
+            ),
             patch("sources.remote_gateway", return_value=[row, dict(row, provider="claude")]) as remote,
         ):
             collect(self.store)

@@ -126,7 +126,10 @@ def state(record, now):
     metrics = pool(accounts, now)
     failures = sum(bool(a.get("failed")) for a in accounts)
     problems = []
-    if record.get("error") == "auth":
+    if not accounts and record.get("empty"):
+        problems.append(issue("no_enabled_accounts", "没有启用的账号", ["usage"]))
+        status = "missing"
+    elif record.get("error") == "auth":
         problems.append(
             issue(
                 "login_required",

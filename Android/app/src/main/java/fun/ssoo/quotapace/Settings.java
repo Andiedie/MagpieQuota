@@ -1,6 +1,8 @@
 package fun.ssoo.quotapace;
 
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.annotations.SerializedName;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -11,7 +13,13 @@ final class Settings {
     String revision;
     List<Source> sources;
     Boolean geminiEnabled;
+    GeminiCaps geminiCaps;
     Refresh refresh;
+
+    static final class GeminiCaps {
+        @SerializedName("5h") Double fiveHour;
+        @SerializedName("7d") Double weekly;
+    }
 
     static final class Source {
         String id, name, url, prefix;
@@ -43,6 +51,10 @@ final class Settings {
             if (s.geminiEnabled == null) s.geminiEnabled = s.refresh.geminiEnabled;
             if (s.geminiEnabled == null) throw new IllegalArgumentException();
             validateMinutes(s.refresh.staleMinutes);
+            if (s.geminiCaps != null) {
+                if (!validCap(s.geminiCaps.fiveHour) || !validCap(s.geminiCaps.weekly))
+                    throw new IllegalArgumentException();
+            }
             for (Source source : s.sources) {
                 if (source.id == null || source.name == null || source.url == null || source.prefix == null
                         || source.providers == null || source.enabled == null || source.hasKey == null)
@@ -93,6 +105,41 @@ final class Settings {
     JsonObject gemini(boolean enabled) {
         JsonObject cmd = command("gemini");
         cmd.addProperty("enabled", enabled);
+        return cmd;
+    }
+
+    private static boolean validCap(Double value) {
+        return value == null || (Double.isFinite(value) && value >= 0.01 && value <= 100);
+    }
+
+    static Double parseCap(String text) {
+        String trimmed = text == null ? "" : text.trim();
+        if (trimmed.isEmpty()) return null;
+        if (!trimmed.matches("\\d+(?:\\.\\d{1,2})?")) throw new IllegalArgumentException();
+        double value = Double.parseDouble(trimmed);
+        if (!(value >= 0.01 && value <= 100) || !Double.isFinite(value))
+            throw new IllegalArgumentException();
+        return value;
+    }
+
+    static String capText(Double value) {
+        return value == null ? "" : java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    }
+
+    private static void addCap(JsonObject target, String name, Double value) {
+        if (value == null) target.add(name, JsonNull.INSTANCE);
+        else if (value == Math.rint(value)) target.addProperty(name, value.longValue());
+        else target.addProperty(name, value);
+    }
+
+    JsonObject geminiCaps(String fiveHour, String weekly) {
+        Double shortCap = parseCap(fiveHour), weekCap = parseCap(weekly);
+        if (!validCap(shortCap) || !validCap(weekCap)) throw new IllegalArgumentException();
+        JsonObject caps = new JsonObject();
+        addCap(caps, "5h", shortCap);
+        addCap(caps, "7d", weekCap);
+        JsonObject cmd = command("geminiCaps");
+        cmd.add("geminiCaps", caps);
         return cmd;
     }
 

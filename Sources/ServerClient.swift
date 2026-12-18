@@ -164,18 +164,34 @@ struct SharedSettings: Decodable {
         let staleMinutes: Int
         fileprivate let geminiEnabled: Bool? // Older servers nested this flag in refresh.
     }
+    struct GeminiCaps: Decodable, Equatable {
+        let short: Double?
+        let weekly: Double?
+        enum CodingKeys: String, CodingKey { case short = "5h", weekly = "7d" }
+        init(short: Double? = nil, weekly: Double? = nil) {
+            self.short = short
+            self.weekly = weekly
+        }
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            short = try box.decodeIfPresent(Double.self, forKey: .short)
+            weekly = try box.decodeIfPresent(Double.self, forKey: .weekly)
+        }
+    }
     let revision: String
     let sources: [Gateway]
     let refresh: Refresh
     let geminiEnabled: Bool
+    let geminiCaps: GeminiCaps?
 
-    private enum CodingKeys: CodingKey { case revision, sources, refresh, geminiEnabled }
+    private enum CodingKeys: CodingKey { case revision, sources, refresh, geminiEnabled, geminiCaps }
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         revision = try box.decode(String.self, forKey: .revision)
         sources = try box.decode([Gateway].self, forKey: .sources)
         refresh = try box.decode(Refresh.self, forKey: .refresh)
         geminiEnabled = try box.decodeIfPresent(Bool.self, forKey: .geminiEnabled) ?? refresh.geminiEnabled ?? true
+        geminiCaps = box.contains(.geminiCaps) ? try? box.decode(GeminiCaps.self, forKey: .geminiCaps) : nil
     }
 
     func edit(_ source: Gateway, key: String = "", clearKey: Bool = false, test: Bool = false) throws -> Data {
@@ -204,6 +220,25 @@ struct SharedSettings: Decodable {
         if clearKey { value["clearKey"] = true }
         return try JSONSerialization.data(withJSONObject: ["revision": revision, "action": test ? "test" : "source",
                                                            "source": value] as JSON)
+    }
+
+    func geminiCapsChange(short: String, weekly: String) throws -> Data {
+        func percent(_ raw: String, _ label: String) throws -> Double? {
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { return nil }
+            guard text.range(of: #"^\d+(?:\.\d{1,2})?$"#, options: .regularExpression) != nil,
+                let value = Double(text), value.isFinite, (0.01...100).contains(value)
+            else {
+                throw ReadError("\(label)需为 0.01 到 100 之间的百分比，最多两位小数。")
+            }
+            return value
+        }
+        func encoded(_ value: Double?) -> Any { value.map { $0 as Any } ?? NSNull() }
+        let shortCap = try percent(short, "5 小时额度")
+        let weeklyCap = try percent(weekly, "每周额度")
+        let caps: JSON = ["5h": encoded(shortCap), "7d": encoded(weeklyCap)]
+        return try JSONSerialization.data(withJSONObject: ["revision": revision, "action": "geminiCaps",
+                                                           "geminiCaps": caps] as JSON)
     }
 }
 

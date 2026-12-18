@@ -23,7 +23,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 <p align="center"><em>The macOS screenshots use sample accounts and quota readings.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage individual accounts and limits in Magpie. Existing read-only connections retain their permissions.
+**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage Claude and Codex accounts and limits in Magpie; set Gemini CLI 5-hour and weekly percentage caps in QuotaPace settings. Accounts disabled manually in Magpie are hidden from QuotaPace. Existing read-only connections retain their permissions.
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. The next reset restores **47 percentage points** of the combined quota.
 
@@ -31,7 +31,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
 
-- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2)** · Download `QuotaPace-1.6.2-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.2-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
+- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3)** · Download `QuotaPace-1.6.3-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.3-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
 - **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
 
 ```sh
@@ -102,7 +102,7 @@ Sync reads the latest stored measurements. Set one age threshold for automatic r
 
 ## Recent changes
 
-The [v1.6.2 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) adds About on all four clients. Look under Device or Menu Bar in Mac settings, or under Settings → Device Display on Android, iPad and Web. In Terminal, use `quotapace --version`. See the [changelog](CHANGELOG.md).
+The [v1.6.3 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) adds separate 5-hour and weekly Gemini CLI cap settings. Open Settings → Sources → Gemini CLI → 上限 (Caps) on Mac, Android, iPad or Web. It also hides accounts manually disabled in Magpie while keeping temporarily paused accounts. The caps marker remains on account tracks, and the overall bar is normalized to the effective cap. See the [changelog](CHANGELOG.md).
 
 | Version on `main` | What changed |
 | --- | --- |

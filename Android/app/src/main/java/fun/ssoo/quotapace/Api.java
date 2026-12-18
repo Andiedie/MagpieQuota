@@ -1,5 +1,6 @@
 package fun.ssoo.quotapace;
 
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -76,8 +77,10 @@ final class Api {
         return request(base(session.base), path, "Bearer " + session.token, null);
     }
 
+    private static final com.google.gson.Gson SETTINGS_JSON = new GsonBuilder().serializeNulls().create();
+
     Settings settings(Session session, JsonObject change) throws IOException {
-        String body = change == null ? null : Quota.JSON.toJson(change);
+        String body = change == null ? null : SETTINGS_JSON.toJson(change);
         String raw = request(base(session.base), "settings", "Bearer " + session.token, body);
         return Quota.JSON.fromJson(raw, Settings.class);
     }
