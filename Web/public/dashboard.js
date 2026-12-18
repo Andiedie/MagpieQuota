@@ -205,8 +205,17 @@ function pool(p, d, select, view, counts, funds) {
   return block;
 }
 function windowTrack(w) {
-  const tick = known(w?.capPct) && known(w.expectedUsedPct) ? w.capPct * w.expectedUsedPct / 100 : null;
-  return track(w?.rawUsedPct, tick, w?.capPct);
+  return track(w?.displayUsed, w?.displayExpected, w?.capPct);
+}
+function fullWindowUsed(w, unused) {
+  if (unused) return 0;
+  if (known(w?.rawUsedPct)) return Math.min(100, Math.max(0, w.rawUsedPct));
+  return known(w?.usedPct) ? Math.min(100, Math.max(0, w.usedPct)) : null;
+}
+function fullWindowExpected(w, resetAt, used) {
+  if (!known(used) || !resetAt || !known(w?.capPct) || w.capPct <= 0 || !known(w?.expectedUsedPct))
+    return null;
+  return Math.min(100, w.capPct) * Math.min(100, Math.max(0, w.expectedUsedPct)) / 100;
 }
 const owner = a => a.email?.trim() || a.label;
 // The server key survives renames and duplicate labels. Older snapshots lack it.
@@ -301,13 +310,17 @@ function displayWindow(w, account) {
   if (estimated) note ||= '重置后估算';
   else if (!known(w.usedPct) && !unused) note ||= known(w.rawUsedPct) ? '无法计算额度比例' : '未返回用量';
   else if (!resetAt && w.rawUsedPct > 0) note = '未返回重置时间，暂时无法计算配速';
+  const displayUsed = fullWindowUsed(w, unused);
+  const displayExpected = fullWindowExpected(w, resetAt, displayUsed);
+  const displayPace = known(displayUsed) && known(displayExpected) ? displayUsed - displayExpected : null;
   return {...w,estimated,unused,note,resetAt,usedPct:unused ? 0 : w.usedPct,
-    expectedUsedPct:resetAt && known(w.usedPct) ? w.expectedUsedPct : null};
+    expectedUsedPct:resetAt && known(w.usedPct) ? w.expectedUsedPct : null,
+    displayUsed,displayExpected,displayPace};
 }
 function accountWindow(w) {
-  const delta = known(w.expectedUsedPct) ? w.usedPct - w.expectedUsedPct : null;
+  const delta = known(w.displayPace) ? w.displayPace : null;
   const node = span('window',span('line',span('period',periods[w.period] || w.period),
-    el('strong','amount',pct(w.usedPct,w.estimated))),windowTrack(w),
+    el('strong','amount',pct(w.displayUsed,w.estimated))),windowTrack(w),
     w.resetAt ? span('line when',shortReset(w.resetAt),known(delta) ? pace(delta) : null) : null,
     w.unused ? span('when','尚未使用') : w.note ? span('warning',w.note) : null);
   node.dataset.period = w.period;
@@ -337,7 +350,7 @@ function account(a, number, funds) {
       if (w.capPct < 100) hints.push(`原始已用 ${value(w.rawUsedPct)}`);
       hints.push(`上限 ${value(w.capPct)}`);
     }
-    if (known(w.expectedUsedPct)) hints.push(`匀速${perspective()} ${pct(w.expectedUsedPct)}`);
+    if (known(w.displayExpected)) hints.push(`匀速${perspective()} ${pct(w.displayExpected)}`);
     more.append(el('div','breakdown',span('period',periods[w.period] || w.period),
       span('hint',hints.join(' · ')),w.resetAt ? span('when',moment(w.resetAt),' 重置') : null));
   }

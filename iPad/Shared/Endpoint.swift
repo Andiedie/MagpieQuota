@@ -115,17 +115,25 @@ struct Details: Decodable {
         let period: String
         let weight: Double?
         let usedPct, rawUsedPct, capPct, expectedUsedPct: Double?
-        var rawExpected: Double? {
-            guard resetAt != nil, usedPct != nil, let capPct, let expectedUsedPct else { return nil }
-            return capPct * expectedUsedPct / 100
-        }
         let resetAt: Date?
         let estimated: Bool
         var status: String?
         var issues: [ReadingIssue]?
-
+        var rawExpected: Double? {
+            guard resetAt != nil, let capPct, capPct > 0, let expectedUsedPct else { return nil }
+            return min(100, capPct) * min(100, max(0, expectedUsedPct)) / 100
+        }
+        var displayUsed: Double? {
+            let value = rawUsedPct ?? usedPct
+            guard let value, value.isFinite else { return nil }
+            return min(100, max(0, value))
+        }
         var pace: Double? {
-            guard resetAt != nil, let usedPct, let expectedUsedPct else { return nil }
+            guard resetAt != nil, let expectedUsedPct else { return nil }
+            if let rawUsedPct, rawUsedPct.isFinite, let expected = rawExpected {
+                return min(100, max(0, rawUsedPct)) - expected
+            }
+            guard let usedPct else { return nil }
             return usedPct - expectedUsedPct
         }
 

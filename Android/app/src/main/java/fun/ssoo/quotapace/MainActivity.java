@@ -770,7 +770,8 @@ public final class MainActivity extends Screen {
             java.util.List<String> info = new ArrayList<>();
             if (window.weight != null && Double.isFinite(window.weight)) info.add("倍率 " + rate(window.weight));
             if (window.capPct != null) info.add("上限 " + Quota.percent(window.capPct, false));
-            if (window.rawUsedPct != null) info.add("原始已用 " + Quota.percent(window.rawUsedPct, false));
+            Double expected = window.rawExpected();
+            if (expected != null) info.add((left ? "匀速应剩 " : "匀速应使用 ") + Quota.percent(expected, left));
             if (!info.isEmpty()) text(windows, String.join(" · ", info), 12, MUTED);
         }
         if (a.wallet != null) {
@@ -787,9 +788,10 @@ public final class MainActivity extends Screen {
     }
     private void windowReading(LinearLayout row, Store.Window w, int size) {
         gap(row, 7);
-        if (w != null && w.usedPct != null) text(row, Prefs.mode(left), 12, MUTED);
-        String prefix = w != null && w.isEstimate() && w.usedPct != null ? "≈" : "";
-        pad(strong(row, w == null ? "—" : prefix + Quota.percent(w.usedPct, left), size, TEXT), 5, 0);
+        Double shown = w == null ? null : w.displayUsed();
+        if (shown != null) text(row, Prefs.mode(left), 12, MUTED);
+        String prefix = w != null && w.isEstimate() && shown != null ? "≈" : "";
+        pad(strong(row, w == null ? "—" : prefix + Quota.percent(shown, left), size, TEXT), 5, 0);
     }
     private TextView accountName(LinearLayout parent, Store.Account a, boolean title) {
         String label = accountDisplay.name(a);

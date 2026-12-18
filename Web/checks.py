@@ -411,7 +411,7 @@ def check_about(page, container, out=None):
     button.click()
     dialog = page.get_by_role("dialog", name="关于 QuotaPace")
     expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text("Web 版 1.6.3")
+    expect(dialog).to_contain_text("Web 版 1.6.4")
     assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
     if out:
         capture(page, out / f"{page.context.browser.browser_type.name}-about.png")
@@ -1193,8 +1193,18 @@ def check(engine, url, store, out, cert, secret):
         check_readings(page.locator(".entry .read"), source["details"]["claude"]["accounts"])
         expect(page.locator(".entry button, #accounts input, #accounts select")).to_have_count(0)
         expect(page.locator(".entry .tier").nth(1)).to_have_text("Team Premium · 6.25×")
+        week = next(
+            w for w in source["details"]["claude"]["accounts"][0]["windows"] if w["period"] == "7d"
+        )
         expect(page.locator(".entry").first.locator('[data-period="7d"] .amount').first).to_have_text(
-            "90%"
+            f'{int(week["rawUsedPct"] + 0.5)}%'
+        )
+        raw_expected = min(100, week["capPct"]) * min(100, max(0, week["expectedUsedPct"])) / 100
+        raw_delta = min(100, max(0, week["rawUsedPct"])) - raw_expected
+        amount = int(abs(raw_delta) + 0.5)
+        raw_pace = "±0%" if amount == 0 else ("+" if raw_delta > 0 else "-") + f"{amount}%"
+        expect(page.locator(".entry").first.locator('[data-period="7d"] .pace').first).to_have_text(
+            raw_pace
         )
         expect(page.locator("#accounts svg, #accounts canvas, #trend, .axis")).to_have_count(0)
         page.locator(".entry summary").first.click()
@@ -1404,7 +1414,7 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-16"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-17"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )

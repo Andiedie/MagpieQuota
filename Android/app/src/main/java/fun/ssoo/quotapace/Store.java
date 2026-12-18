@@ -93,7 +93,12 @@ final class Store {
         Double usedPct, rawUsedPct, capPct, expectedUsedPct, weight;
         Double rawExpected() {
             if (capPct == null || expectedUsedPct == null || rawUsedPct == null || Quota.time(resetAt) == 0) return null;
-            return capPct * expectedUsedPct / 100;
+            return Math.min(100, capPct) * Math.min(100, Math.max(0, expectedUsedPct)) / 100;
+        }
+        Double displayUsed() {
+            Double value = rawUsedPct != null && Double.isFinite(rawUsedPct) ? rawUsedPct : usedPct;
+            if (value == null || !Double.isFinite(value)) return null;
+            return Math.min(100, Math.max(0, value));
         }
         boolean estimated;
         boolean isEstimate() { return estimated || "estimated".equals(status); }

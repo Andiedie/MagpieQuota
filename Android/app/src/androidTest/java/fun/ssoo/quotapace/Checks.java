@@ -494,7 +494,7 @@ public final class Checks extends Instrumentation {
         runOnMainSync(() -> {
             String all = text(a.body);
             String problem = "未返回重置时间，暂时无法计算配速";
-            check(all.contains("5 小时已用15%" + problem) && all.indexOf(problem) == all.lastIndexOf(problem)
+            check(all.contains("5 小时已用12%" + problem) && all.indexOf(problem) == all.lastIndexOf(problem)
                     && all.contains("−13%") && !all.contains("部分缺失"), "only explain the affected window");
         });
         systemScreenshot(a, "missing-reset");
@@ -1279,7 +1279,8 @@ public final class Checks extends Instrumentation {
                 ((View) email.getParent()).performClick();
                 check(text(decor).contains("上限 80%") && text(decor).contains("5 小时"), "account windows");
                 check(!text(decor).contains("实测") && text(decor).contains("分钟前"), "account observation");
-                check(text(decor).contains("已用33%") && text(decor).contains("已用45%"), "window labels");
+                check(text(decor).contains("已用26%") && text(decor).contains("已用36%"), "window labels");
+                check(text(decor).contains("上限 80%") && text(decor).contains("5 小时"), "account windows");
                 toolbarAction(a, "隐藏邮箱").performClick();
                 check(find(decor, "账号 1") != null && find(decor, "账号 2") != null
                         && find(decor, PLAN + " · 5×") != null && find(decor, "5 小时") != null, "hidden account state");
@@ -1291,8 +1292,8 @@ public final class Checks extends Instrumentation {
                 selectMode((MainActivity) a, true);
                 checkHidden(decor);
                 toolbarAction(a, "显示邮箱").performClick();
-                check(text(decor).contains(EMAIL) && text(decor).contains("剩余67%")
-                        && text(decor).contains("剩余55%"), "settings preserve expanded detail");
+                check(text(decor).contains(EMAIL) && text(decor).contains("剩余74%")
+                        && text(decor).contains("剩余64%"), "settings preserve expanded detail");
                 selectMode((MainActivity) a, false);
                 detailHeader(a, "Codex 详情", "返回概览").performClick();
             });

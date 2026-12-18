@@ -150,8 +150,8 @@ class SurfaceTests(unittest.TestCase):
 
     def test_matching_version_across_targets(self):
         project = source("QuotaPace.xcodeproj/project.pbxproj")
-        self.assertEqual(project.count("MARKETING_VERSION = 1.0.5;"), 6)
-        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 6;"), 6)
+        self.assertEqual(project.count("MARKETING_VERSION = 1.0.6;"), 6)
+        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 7;"), 6)
 
     def test_offline_about_uses_installed_version(self):
         settings = source("App/SettingsView.swift")
@@ -217,7 +217,7 @@ class SurfaceTests(unittest.TestCase):
     def test_account_readings_include_perspective(self):
         detail = source("App/DetailView.swift")
         reading = detail.split("private func reading(")[1].split("private func accountName(")[0]
-        self.assertIn("QuotaValue(mode: mode, used: window.usedPct", reading)
+        self.assertIn("QuotaValue(mode: mode, used: window.displayUsed", reading)
         self.assertIn("window.estimated", reading)
         self.assertNotIn('Text("周额度\\(mode.rawValue)', detail)
 

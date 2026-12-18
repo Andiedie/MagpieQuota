@@ -339,7 +339,17 @@ public class StoreTest {
             """, Store.Detail.class);
         assertEquals(40d, detail.usableFablePct, 0d);
         assertEquals(40d, detail.accounts.get(0).week().rawExpected(), 0d);
+        assertEquals(30d, detail.accounts.get(0).week().displayUsed(), 0d);
         assertNull(detail.accounts.get(0).windows.get(1).rawExpected());
+        var capped = Quota.JSON.fromJson("""
+            {"period":"7d","capPct":60,"rawUsedPct":30,"usedPct":50,
+             "expectedUsedPct":50,"resetAt":"2026-12-12T12:00:00Z"}
+            """, Store.Window.class);
+        assertEquals(30d, capped.displayUsed(), 0d);
+        assertTrue(Quota.percent(capped.displayUsed(), false).equals("30%"));
+        assertTrue(Quota.percent(capped.displayUsed(), true).equals("70%"));
+        capped.rawUsedPct = null;
+        assertEquals(50d, capped.displayUsed(), 0d);
     }
 
     @Test public void ordersForecastWithoutInventingNumbers() throws Exception {

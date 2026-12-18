@@ -31,7 +31,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
 
-- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3)** · Download `QuotaPace-1.6.3-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.3-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
+- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4)** · Download `QuotaPace-1.6.4-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.4-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
 - **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
 
 ```sh

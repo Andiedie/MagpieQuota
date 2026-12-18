@@ -76,9 +76,11 @@ struct Checks {
         let account = try Wire.decode(Details.Account.self, Data(body.utf8))
         let short = account.windows[0], week = account.windows[1]
         precondition(short.rawExpected == nil, "Never show a pace marker without a reset time")
-        precondition(week.rawExpected == 32 && Mode.left.percent(short.usedPct) == "100%")
+        precondition(week.rawExpected == 32 && week.displayUsed == 40)
+        precondition(Mode.left.percent(short.displayUsed) == "100%"
+          && Mode.left.percent(week.displayUsed) == "60%")
         precondition(short.notice(in: account) == "尚未使用" && short.pace == nil)
-        precondition(week.notice(in: account) == nil && week.pace == 10 && account.notice(at: now) == nil)
+        precondition(week.notice(in: account) == nil && week.pace == 8 && account.notice(at: now) == nil)
         func variant(_ flags: String, _ slot: String) throws -> Details.Account {
             let json = #"{"label":"Example","plan":"Pro",\#(flags)"windows":[{"period":"5h",\#(slot)}]}"#
             return try Wire.decode(Details.Account.self, Data(json.utf8))
@@ -87,8 +89,8 @@ struct Checks {
         let old = try variant("", zero)
         precondition(old.windows[0].notice(in: old) == "尚未使用")
         let timed = try variant("", zero + #", "resetAt":"2026-01-01T12:00:00Z","expectedUsedPct":60,"capPct":80"#)
-        precondition(timed.windows[0].notice(in: timed) == nil && timed.windows[0].pace == -60)
-        precondition(timed.windows[0].rawExpected == 48)
+        precondition(timed.windows[0].notice(in: timed) == nil && timed.windows[0].pace == -48)
+        precondition(timed.windows[0].rawExpected == 48 && timed.windows[0].displayUsed == 0)
         let used = try variant("", #""rawUsedPct":2,"usedPct":2,"estimated":false,"issues":[{"code":"missing_reset_time","message":"未返回重置时间，暂时无法计算配速","actionRequired":false,"affects":["pace","reset_forecast"],"window":"5h"}]"#)
         precondition(used.windows[0].notice(in: used) == "未返回重置时间，暂时无法计算配速" && used.windows[0].pace == nil)
         let estimated = try variant("", #""rawUsedPct":0,"usedPct":0,"estimated":true"#)
@@ -367,9 +369,10 @@ struct Checks {
         })
         let limited = try await granted.detail(.codex, session: replacement)
         let window = limited.accounts[0].windows[0]
-        precondition(limited.wallet == nil && window.title == "Fable 7d" && Mode.left.percent(window.usedPct, estimated: window.estimated) == "≈50%")
+        precondition(limited.wallet == nil && window.title == "Fable 7d" && Mode.left.percent(window.displayUsed, estimated: window.estimated) == "≈60%")
         let sample = try Wire.decode(Details.self, Data(#"{"id":"claude","label":"Claude","usableFablePct":40,"accounts":[{"label":"A","plan":"Max","windows":[{"period":"7d","capPct":80,"rawUsedPct":30,"usedPct":37.5,"expectedUsedPct":50,"resetAt":"2026-01-03T10:00:00Z","estimated":false}]}]}"#.utf8))
         precondition(sample.usableFablePct == 40 && sample.accounts[0].windows[0].rawExpected == 40)
+        precondition(sample.accounts[0].windows[0].displayUsed == 30 && sample.accounts[0].windows[0].pace == -10)
         precondition(window.rawExpected == nil)
         let address = String(repeating: "long", count: 15) + "+qa@example.org"
         let names = Data(#"""

@@ -31,7 +31,7 @@
 
 Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3)** · 下载 `QuotaPace-1.6.3-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.3-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
+- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4)** · 下载 `QuotaPace-1.6.4-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.4-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
 - **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
 
 ```sh

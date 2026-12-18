@@ -163,7 +163,8 @@ struct DetailContent: View {
                     }
                     if account.windows.isEmpty { Text("暂无适用窗口").foregroundStyle(.secondary) }
                     ForEach(Array(account.windows.enumerated()), id: \.offset) { _, window in
-                        Text("\(window.title) · 上限 \(Mode.used.percent(window.capPct)) · 原始已用 \(Mode.used.percent(window.rawUsedPct))")
+                        let expected = window.rawExpected.map { " · 匀速应使用 \(Mode.used.percent($0))" } ?? ""
+                        Text(verbatim: "\(window.title) · 上限 \(Mode.used.percent(window.capPct))" + expected)
                     }
                     if let wallet = account.wallet {
                         ForEach(Array(wallet.dated(at: now).enumerated()), id: \.offset) { index, date in
@@ -180,7 +181,7 @@ struct DetailContent: View {
     private func reading(_ window: Details.Window, in account: Details.Account) -> some View {
         let title = Text(window.title).fontWeight(.semibold)
         let rate = Text(window.weight.map { "\($0.formatted())×" } ?? "—").font(.caption).foregroundStyle(.secondary)
-        let value = QuotaValue(mode: mode, used: window.usedPct, estimated: window.estimated, font: .subheadline.bold())
+        let value = QuotaValue(mode: mode, used: window.displayUsed, estimated: window.estimated, font: .subheadline.bold())
         let reset = window.resetAt.map { date in
             Text(date > now ? "\(Stamp.time(date, now: now)) 重置" : "重置待读").foregroundStyle(.secondary)
         }
@@ -193,7 +194,7 @@ struct DetailContent: View {
                 HStack(spacing: 4) { title.fixedSize(); rate.fixedSize(); Spacer(minLength: 0); value.fixedSize() }
                 VStack(alignment: .leading, spacing: 4) { HStack { title; rate }; value }
             }
-            UsageBar(used: window.rawUsedPct, expected: window.rawExpected, cap: window.capPct, thickness: 5)
+            UsageBar(used: window.displayUsed, expected: window.rawExpected, cap: window.capPct, thickness: 5)
                 .alignmentGuide(.quotaTrack) { $0[VerticalAlignment.center] }
             if let reset {
                 ViewThatFits(in: .horizontal) {
