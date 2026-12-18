@@ -6,15 +6,15 @@
 </h1>
 
 <p align="center"><strong>还剩多少额度，什么时候重置？</strong><br>
-在浏览器、Mac 菜单栏、iPad 和 Android 桌面查看 Claude、Codex 和 Gemini 的额度与消耗配速。</p>
+在浏览器、Mac 菜单栏、iPad 和 Android 桌面查看 Claude、Codex 和 Gemini 的额度与消耗配速；一个共享服务端让各端保持同步。</p>
 
 <p align="center">
   <a href="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/Andiedie/QuotaPace/commits/main/"><img alt="主分支最近提交" src="https://img.shields.io/github/last-commit/Andiedie/QuotaPace/main?label=updated&amp;color=276e78"></a>
-  <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="最新可下载版本" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=zip&amp;color=286895"></a>
+  <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="最新可下载版本" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=release&amp;color=286895"></a>
 </p>
 
-<p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
+<p align="center"><a href="#多端支持"><strong>多端支持</strong></a> · <a href="#安装">安装</a> · <a href="#首次使用">首次使用</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
 
 <p align="center">
   <img width="398" src="docs/images/overview.png" alt="Codex、Claude、Fable 和 Gemini 的剩余额度、配速和下次重置时间">
@@ -23,16 +23,35 @@
 
 <p align="center"><em>macOS 截图使用示例账号和额度。</em></p>
 
-**多设备使用**　先部署 [QuotaPace Server](Server/README.md)，配置一个共享 Token。所有设备都用同一地址和 Token 连接。[Web 版](Web/)、[iPad](iPad/) 和 [Android](Android/) 客户端与桌面小组件从同一服务读取快照。网页版可添加到主屏幕。升级后仍可使用原来的 Mac 本地来源。服务端启用 `QUOTAPACE_MANAGE=1` 后，用共享 Token 重新连接即可在任一端管理来源和自动刷新时间。Claude、Codex 的账号及额度上限在 Magpie 管理；Gemini CLI 的 5 小时和每周百分比上限可在 QuotaPace 的共享设置中调整。在 Magpie 手动停用的账号不会出现在 QuotaPace。
+## 多端支持
+
+QuotaPace 由 Web、macOS、iPad、Android 四个客户端和一个共享服务端组成。四端读取同一份服务器快照，桌面小组件也保持同步；Mac 还可以直接读取本机 Magpie 来源。
+
+| 客户端 | 功能 | 系统要求 | 获取方式 |
+| --- | --- | --- | --- |
+| [Web](Web/) | 可安装的 PWA，电脑、平板和手机浏览器都能用 | 现代浏览器和 HTTPS 服务端 | 自行部署 `QuotaPace-Web-1.6.4.zip` 或 [`Web/`](Web/) |
+| macOS | 菜单栏应用、完整窗口、设置和命令行 | macOS 13 及以上，Apple 芯片 | 下载 `QuotaPace-1.6.4-arm64.zip`，或从源码构建 |
+| iPad | 原生应用和桌面小组件 | iPadOS 17 及以上；SideStore 或个人签名 | 下载 `QuotaPace-iPad-SideStore-1.0.6.ipa`；见 [iPad/README.md](iPad/README.md) |
+| Android | 原生应用和桌面小组件 | Android 8.0 及以上 | 下载 `QuotaPace-Android-1.0.8-debug.apk`；见 [Android/README.md](Android/README.md) |
+| [服务端](Server/README.md) | 为所有客户端和小组件提供共享快照 | 带 Python 3.9+ 和 Magpie 网关的 Linux 主机 | 按 [`Server/`](Server/README.md) 部署 |
+
+先部署一次 [QuotaPace Server](Server/README.md)，启动时配置一个共享 Token。Web、Mac、iPad 和 Android 都填同一服务器地址与 Token，四端和桌面小组件就会读取同一份快照；网页版可添加到主屏幕。Mac 原有的本机来源继续可用。服务端启用 `QUOTAPACE_MANAGE=1` 后，新的共享 Token 连接可以在四端管理来源和自动刷新时间。Claude、Codex 的账号及额度上限在 Magpie 管理；Gemini CLI 的 5 小时和每周百分比上限在 QuotaPace 的设置中调整。在 Magpie 手动停用的账号不会出现在 QuotaPace。已有只读连接保持原权限。
 
 **Claude 还剩 28%**。红色的 `-14%` 表示比匀速预期多用了 14 个百分点。点开 Claude，能看到两个账号的周额度分别还剩 6% 和 50%。明天第一个账号重置时，剩余额度会增加 **47 个百分点**。
 
 ## 安装
 
-Mac 版支持 **macOS 13 及以上**。可连接已有的 [Magpie](https://github.com/yetone/magpie) 网关，或连接自己的 QuotaPace 服务。
+各端安装包都在 [v1.6.4 发布页](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4) 的附件里，每个包都有对应的 `.sha256` 文件。下载后在目录中运行 `shasum -a 256 -c <文件名>.sha256`，看到 `OK` 再继续。
 
-- **[下载 Apple 芯片版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4)** · 下载 `QuotaPace-1.6.4-arm64.zip` 和配套的 `.sha256` 文件。在下载目录运行 `shasum -a 256 -c QuotaPace-1.6.4-arm64.zip.sha256`，确认显示 `OK` 后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证。
-- **从源码构建 Mac 客户端** · 安装 Xcode 或 Xcode 命令行工具后执行下面的命令。
+### Web
+
+自行部署网页版：下载 `QuotaPace-Web-1.6.4.zip`，把文件解压到 `/srv/quotapace/`，并按 [Web/README.md](Web/README.md) 配置服务端。部署完成后用自己的服务器地址在浏览器打开，再用服务器 Token 连接；iPad 或 Android 可在浏览器菜单里选「添加到主屏幕」安装为 PWA。
+
+### macOS
+
+Apple 芯片版下载 `QuotaPace-1.6.4-arm64.zip`（macOS 13 及以上），校验后解压并移入 `~/Applications`。应用使用本地临时签名，未经 Apple 公证；如果 macOS 阻止打开，请阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
+
+从源码构建时，安装 Xcode 或 Xcode 命令行工具后执行：
 
 ```sh
 git clone https://github.com/Andiedie/QuotaPace.git
@@ -41,9 +60,17 @@ sh build.sh
 open build/QuotaPace.app
 ```
 
-下载包使用本地签名，未经 Apple 公证。如果 macOS 阻止打开，请先阅读 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)。
+### Android
 
-- **Web、iPad 和 Android** · [Web 版](Web/)可作为 PWA 添加到主屏幕；[iPad](iPad/) 和 [Android](Android/) 客户端从各自目录的工程构建，说明中列出依赖、签名和桌面组件测试。
+下载 `QuotaPace-Android-1.0.8-debug.apk`（Android 8.0 及以上）。这是调试签名包，安装时允许浏览器或文件管理器安装应用。打开应用连接服务器后，再从系统桌面添加小组件。构建和验证步骤见 [Android/README.md](Android/README.md)。
+
+### iPad
+
+下载 `QuotaPace-iPad-SideStore-1.0.6.ipa`（iPadOS 17 及以上）。这是使用临时签名的 SideStore 导入包，不是 App Store 或 TestFlight 版本；用 SideStore 以个人团队重新签名，或按 [iPad/README.md](iPad/README.md) 在 Xcode 中构建。打开应用连接服务器后，再从系统桌面添加小组件。
+
+### 服务端
+
+在 Linux 主机按 [QuotaPace Server](Server/README.md) 部署，配置共享 Token，并让所有客户端连接它的 HTTPS 地址。
 
 ## 首次使用
 
@@ -68,7 +95,7 @@ open build/QuotaPace.app
 
 </details>
 
-## 看懂菜单栏
+## 看懂菜单栏（macOS）
 
 <p align="center">
   <picture>
@@ -106,6 +133,6 @@ open build/QuotaPace.app
 
 账号明细直接显示邮箱。分享屏幕前，点工具栏的眼睛可以把邮箱地址和账号标签临时换成编号；同一个账号在完整列表和 Fable 中使用同一个编号。点带斜线的眼睛可以恢复。选择只在当前浏览器标签或应用会话内生效，额度、套餐和余额仍会显示。服务器私有快照包含邮箱、用量、余额和到期时间。Mac 本地快照不保存邮箱和卡片 ID。网关密钥保存在服务器或 Mac 本地模式的钥匙串里。
 
-欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明 macOS 和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
+欢迎用中文或英文[反馈问题](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md)或[提出建议](https://github.com/Andiedie/QuotaPace/issues/new)。请写明平台、设备和应用版本、操作步骤及预期结果。举例时请用虚构数据，别上传密钥、网关地址、配置文件或快照。
 
 [Mac 命令行与 JSON](docs/cli.md) · [使用与排查指南](docs/usage.md) · [参与开发](CONTRIBUTING.md) · [MIT 许可](LICENSE) · [LobeHub 图标许可](Logos/LICENSE.txt)

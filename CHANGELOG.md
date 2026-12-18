@@ -3,6 +3,7 @@
 ## QuotaPace 1.6.4
 
 - macOS 1.6.4、Android 1.0.8、iPad 1.0.6 和 Web 1.6.4：账号行按完整额度的真实进度显示百分比、填充、匀速线和配速，紫色上限线仍标在上限位置。菜单栏和供应商汇总保持原有的有效上限口径，命令行 JSON 保持原有字段。
+- Release 附件包含 macOS、Android、iPad 和 Web 四端安装包及对应 SHA-256 文件；README 增加多端支持表和分平台安装说明。
 
 ## QuotaPace 1.6.3
 

@@ -4,6 +4,8 @@
 
 ## 安装与签名
 
+也可以从 [v1.6.4 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4) 下载 `QuotaPace-iPad-SideStore-1.0.6.ipa`（SideStore 导入包，临时签名），由 SideStore 使用个人团队重新签名。下面的步骤说明从源码在 Xcode 中构建和签名。
+
 1. 在 Xcode 中为 `QuotaPace` 和 `QuotaPaceWidget` 选择同一开发团队。工程没有写入团队标识。应用标识为 `fun.ssoo.quotapace`，扩展标识为 `fun.ssoo.quotapace.widget`。
 2. 在两个目标的 Signing & Capabilities 中核对 App Groups 和 Keychain Sharing。两者使用相同的 `Shared/QuotaPace.entitlements`，共享容器为 `group.fun.ssoo.quotapace`，钥匙串访问组为 `$(AppIdentifierPrefix)fun.ssoo.quotapace.shared`。描述文件需要覆盖对应权限。如自行更换标识，请同时修改两个 Info.plist 的 `SharedKeychainGroup`、共享权限文件和 `Shared/Storage.swift` 的容器标识。
 

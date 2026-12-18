@@ -6,15 +6,15 @@
 </h1>
 
 <p align="center"><strong>Check your quota and next reset.</strong><br>
-Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on your iPad and Android home screens.</p>
+Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar, or on iPad and Android home screens. One shared server keeps every client in sync.</p>
 
 <p align="center">
   <a href="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml"><img alt="macOS CI" src="https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/Andiedie/QuotaPace/commits/main/"><img alt="Last commit on main" src="https://img.shields.io/github/last-commit/Andiedie/QuotaPace/main?label=updated&amp;color=276e78"></a>
-  <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="Latest downloadable release" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=zip&amp;color=286895"></a>
+  <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="Latest downloadable release" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=release&amp;color=286895"></a>
 </p>
 
-<p align="center"><a href="#install"><strong>Get the app</strong></a> · <a href="#first-run">First run</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">Issues</a></p>
+<p align="center"><a href="#multi-device-support"><strong>Multi-device support</strong></a> · <a href="#install">Install</a> · <a href="#first-run">First run</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">Issues</a></p>
 
 <p align="center">
   <img width="398" src="docs/images/overview.png" alt="Weekly quota remaining for Codex, Claude, Fable and Gemini, with the next reset for each">
@@ -23,16 +23,35 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
 
 <p align="center"><em>The macOS screenshots use sample accounts and quota readings.</em></p>
 
-**Multiple devices** · Deploy [QuotaPace Server](Server/README.md) and configure a shared token at startup. Enter the server URL and the same token on each device. The installable [web app](Web/), [iPad](iPad/) and [Android](Android/) clients and widgets use the same snapshots. Local sources are still available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage Claude and Codex accounts and limits in Magpie; set Gemini CLI 5-hour and weekly percentage caps in QuotaPace settings. Accounts disabled manually in Magpie are hidden from QuotaPace. Existing read-only connections retain their permissions.
+## Multi-device support
+
+QuotaPace has four clients and one shared server. The [web app](Web/), macOS app, iPad app and Android app read the same server snapshots, and their home screen widgets stay in step. The Mac can also read Magpie sources locally.
+
+| Client | What you get | Requirements | Get it |
+| --- | --- | --- | --- |
+| [Web](Web/) | Installable PWA for desktop and mobile browsers | A current browser and an HTTPS server | Self-host `QuotaPace-Web-1.6.4.zip` or deploy from [`Web/`](Web/) |
+| macOS | Menu bar app, full window, Settings and CLI | macOS 13+ on Apple silicon | Download `QuotaPace-1.6.4-arm64.zip`, or build from source |
+| iPad | Native app and home screen widgets | iPadOS 17+; SideStore or personal signing | Download `QuotaPace-iPad-SideStore-1.0.6.ipa`; see [iPad/README.md](iPad/README.md) |
+| Android | Native app and home screen widgets | Android 8.0+ | Download `QuotaPace-Android-1.0.8-debug.apk`; see [Android/README.md](Android/README.md) |
+| [Server](Server/README.md) | Shared snapshots for every client and widget | Linux host with Python 3.9+ and the Magpie gateway | Deploy from [`Server/`](Server/README.md) |
+
+Deploy [QuotaPace Server](Server/README.md) once and configure a shared token at startup. Enter the server URL and the same token on the web app, Mac, iPad and Android. The installable web app, native apps and widgets then use the same snapshots. Local sources remain available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage Claude and Codex accounts and limits in Magpie; set Gemini CLI 5-hour and weekly percentage caps in QuotaPace settings. Accounts disabled manually in Magpie are hidden from QuotaPace. Existing read-only connections retain their permissions.
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. The next reset restores **47 percentage points** of the combined quota.
 
 ## Install
 
-The **macOS 13+** app works with your [Magpie](https://github.com/yetone/magpie) gateway or your QuotaPace server.
+Download the package for your platform from the [v1.6.4 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4). Every package has a matching `.sha256` file; run `shasum -a 256 -c <file>.sha256` in the download folder and continue after `OK`.
 
-- **[Download for Apple silicon](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4)** · Download `QuotaPace-1.6.4-arm64.zip` and its `.sha256` file. Run `shasum -a 256 -c QuotaPace-1.6.4-arm64.zip.sha256` in the download folder. After `OK`, unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization.
-- **Build the Mac client from source** · Install Xcode or its Command Line Tools and run the following commands.
+### Web
+
+Self-host the static web app: download `QuotaPace-Web-1.6.4.zip`, extract its files into `/srv/quotapace/` and configure the server as described in [Web/README.md](Web/README.md). Then open your own server URL in a browser and connect with the server token. On iPad or Android, use **Add to Home Screen** to install it as a PWA.
+
+### macOS
+
+Download `QuotaPace-1.6.4-arm64.zip` for Apple silicon (macOS 13+), unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple's guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
+
+To build from source, install Xcode or its Command Line Tools and run:
 
 ```sh
 git clone https://github.com/Andiedie/QuotaPace.git
@@ -41,9 +60,17 @@ sh build.sh
 open build/QuotaPace.app
 ```
 
-The download uses an ad hoc signature and hasn’t been notarized by Apple. If macOS blocks it, review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
+### Android
 
-- **Web, iPad and Android** · The [web app](Web/) is installable as a PWA. Build the [iPad](iPad/) and [Android](Android/) clients from their directories; each README lists requirements, signing and widget checks.
+Download `QuotaPace-Android-1.0.8-debug.apk` for Android 8.0+. It uses a debug signature, so allow installation from your browser or file manager. Open the app, connect to the server, then add a home screen widget. Build and verification steps are in [Android/README.md](Android/README.md).
+
+### iPad
+
+Download `QuotaPace-iPad-SideStore-1.0.6.ipa` for iPadOS 17+. It is a SideStore import package with a temporary signature, not an App Store or TestFlight build. Import it into SideStore to sign it with your personal team, or build the Xcode project in [iPad/README.md](iPad/README.md). Open the app and connect to the server before adding a home screen widget.
+
+### Server
+
+Deploy [QuotaPace Server](Server/README.md) on Linux, configure the shared token, and point all clients at its HTTPS URL.
 
 ## First run
 
@@ -68,7 +95,7 @@ For local account status and custom limits, you need Magpie Desktop or the Magpi
 
 </details>
 
-## Read the menu bar
+## Read the menu bar (macOS)
 
 <p align="center">
   <picture>
@@ -108,6 +135,6 @@ Account details show email addresses by default. Before sharing your screen, sel
 
 Private server snapshots include email addresses, usage, balances and expiry dates. Local Mac snapshots omit emails and card IDs. The server stores gateway keys for managed sources. Local mode uses macOS Keychain.
 
-[Report a problem](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md) or [suggest a feature](https://github.com/Andiedie/QuotaPace/issues/new) in English or Chinese. Include your macOS and app versions, what you did and what you expected to see. Please use fictional numbers and leave out keys, gateway addresses, configuration files and snapshots.
+[Report a problem](https://github.com/Andiedie/QuotaPace/issues/new?template=bug_report.md) or [suggest a feature](https://github.com/Andiedie/QuotaPace/issues/new) in English or Chinese. Include your platform, device and app versions, what you did and what you expected to see. Please use fictional numbers and leave out keys, gateway addresses, configuration files and snapshots.
 
 [macOS CLI and JSON (Chinese)](docs/cli.md) · [User guide in Chinese](docs/usage.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [LobeHub icon license](Logos/LICENSE.txt)

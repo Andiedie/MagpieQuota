@@ -4,7 +4,7 @@
 
 ## 连接和删除服务器
 
-1. 安装调试包 `app/build/outputs/apk/debug/app-debug.apk`，打开 QuotaPace。
+1. 安装 release 下载的 `QuotaPace-Android-1.0.8-debug.apk`（或从源码构建的 `app/build/outputs/apk/debug/app-debug.apk`），打开 QuotaPace。
 2. 未连接时，填写完整的 HTTPS 服务器地址，保留部署所需的端口和路径前缀。地址不含账号、查询参数、片段或 `/v1` 接口后缀。客户端不预置服务器。
 3. 核对地址可信后，在密码框中输入服务器 Token，点「连接服务器」。连接成功后自动同步。同一 Token 可在多台设备上重复使用。客户端会去除两端空白，保留大小写、连字符和其他符号。去除空白后须为 1 至 256 个可见 ASCII 字符，中间不能有空格。设备名自动填为 `Android`。
 4. 在「设置 → 本机显示」查看服务器地址和最近同步时间。升级后原有连接继续有效。
