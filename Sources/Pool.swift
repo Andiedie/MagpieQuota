@@ -35,6 +35,31 @@ struct Window: Codable, Equatable {
     return w
   }
 }
+/// Full-window quota display for one account row. Unlike a provider Pool, this ignores a cap
+/// adjustment so the percentage matches the full-allowance fill and marker.
+struct RawProgress {
+  let used, remaining, expectedUsed, expectedRemaining: Double?
+  var surplus: Int? { paceDifference(remaining, expectedRemaining) }
+  func value(_ mode: Perspective) -> Double? { mode == .used ? used : remaining }
+  func expected(_ mode: Perspective) -> Double? { mode == .used ? expectedUsed : expectedRemaining }
+  func pace(_ mode: Perspective) -> String {
+    mode == .used ? paceText(expectedRemaining, remaining) : paceText(remaining, expectedRemaining)
+  }
+}
+extension Pool {
+  var rawProgress: RawProgress? {
+    guard rows.count == 1, let row = rows.first, let cap = row.cap, cap > 0 else { return nil }
+    let scale = min(100, cap)
+    let used = row.used.flatMap { $0.isFinite && $0 >= 0 ? min(100, $0) : nil }
+    let remaining = used.map { max(0, 100 - $0) }
+    let expectedUsed = tick.flatMap {
+      $0.isFinite ? min(100, max(0, $0)) * scale / 100 : nil
+    }
+    return RawProgress(
+      used: used, remaining: remaining, expectedUsed: expectedUsed,
+      expectedRemaining: expectedUsed.map { max(0, 100 - $0) })
+  }
+}
 struct Recovery {
   let at: Date, ids: [String], gain: Double?
 }

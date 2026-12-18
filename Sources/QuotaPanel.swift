@@ -518,10 +518,11 @@ final class QuotaPanel: NSViewController {
     for (i, column) in columns.enumerated() {
       let (id, title, pool) = column
       let w = pool.rows[0]
+      let progress = pool.rawProgress
       let left = 35 + CGFloat(i) * span
       let right = left + span - gap
-      let value = (pool.estimated ? "≈" : "") + percent(mode.value(pool.remaining), precise: true)
-      let pace = mode.pace(pool)
+      let value = (pool.estimated ? "≈" : "") + percent(progress?.value(mode), precise: true)
+      let pace = progress?.pace(mode) ?? "—"
       let info = a.reading(id, w, offline: g.sourceUnavailable || snap.errors[g.source] != nil)
       let time =
         w.reset.map { relativeTime($0, now: now) } ?? (info.status == "unused" ? "尚未使用" : "")
@@ -531,9 +532,9 @@ final class QuotaPanel: NSViewController {
         pool, body + 43, 5, left, trailing: width - right, mode: mode, accountWindow: id)
       content.text(time, left, body + 58, 65, 11.5, .regular, detailInk, .left, true)
       hint += "\n\(title) · \(mode.label) \(value)"
-      if pool.tick != nil && pool.used != nil {
+      if progress?.value(mode) != nil && progress?.expected(mode) != nil {
         content.text(
-          pace, right - 46, body + 58, 46, 11.5, .medium, paceInk(pool.surplus), .right, true)
+          pace, right - 46, body + 58, 46, 11.5, .medium, paceInk(progress?.surplus), .right, true)
         hint += " · 配速 " + pace
       } else if !time.isEmpty {
         hint += " · " + time
@@ -572,10 +573,10 @@ final class QuotaPanel: NSViewController {
         let w = pool.rows[0]
         let prefix = columns.count > 1 ? title + " · " : ""
         field(prefix + "账号上限", percent(w.cap, precise: true))
-        if pool.expected != nil {
+        if let expected = pool.rawProgress?.expected(mode) {
           field(
             prefix + (mode == .used ? "匀速应使用" : "匀速应剩"),
-            percent(mode.value(pool.expected), precise: true))
+            percent(expected, precise: true))
         }
         if let date = w.reset { field(prefix + "重置", shortDate(date, now: now)) }
       }

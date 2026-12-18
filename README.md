@@ -14,7 +14,7 @@ Check Claude, Codex and Gemini usage in a browser, in the Mac menu bar or on you
   <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="Latest downloadable release" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=zip&amp;color=286895"></a>
 </p>
 
-<p align="center"><a href="#install"><strong>Get the app</strong></a> · <a href="#first-run">First run</a> · <a href="#recent-changes">What’s new</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">Issues</a></p>
+<p align="center"><a href="#install"><strong>Get the app</strong></a> · <a href="#first-run">First run</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">Issues</a></p>
 
 <p align="center">
   <img width="398" src="docs/images/overview.png" alt="Weekly quota remaining for Codex, Claude, Fable and Gemini, with the next reset for each">
@@ -80,7 +80,7 @@ For local account status and custom limits, you need Magpie Desktop or the Magpi
 The left column shows **剩余** (remaining) and the right shows **已用** (used). Switching views flips the sign. **Green** means you have room to spare. **Red** means you’re using quota faster than an even pace. Larger gaps get stronger colors.
 
 - **The fill** always shows usage. The thin gray line shows where you’d be if you used the same amount each hour.
-- **The purple line** marks an account cap: one set in Magpie for Claude or Codex, or the 5-hour or weekly Gemini CLI cap set in QuotaPace. Your percentage is relative to that cap. Each account shows the windows Magpie reports, such as `5h`, `7d` and `Fable 7d`.
+- **The purple line** marks an account cap: one set in Magpie for Claude or Codex, or the 5-hour or weekly Gemini CLI cap set in QuotaPace. Account percentages and the fill use the full allowance; the violet line marks where that cap falls. Each account shows the windows Magpie reports, such as `5h`, `7d` and `Fable 7d`.
 - **The countdown** tells you when each window resets. Hover for the exact time. Expand a provider to see how resets over the next seven days affect its total, weighted by plan size and account limits.
 
 <details>
@@ -101,22 +101,6 @@ Open Codex anywhere on its card to see each account’s credits, available reset
 Sync reads the latest stored measurements. Set one age threshold for automatic refresh, 30 minutes by default. The collector requests a fresh reading when an account’s measurement is older than that threshold or missing. Syncing does not change the measurement time.
 
 </details>
-
-## Recent changes
-
-The [v1.6.3 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) adds separate 5-hour and weekly Gemini CLI cap settings. After connecting to a server with shared management enabled, open Settings → Sources → Gemini CLI → 上限 (Caps) on Mac, Android, iPad or Web. It also hides accounts manually disabled in Magpie while keeping temporarily paused accounts. The purple cap marker stays on account tracks, and the overall bar is normalized to the effective cap. See the [changelog](CHANGELOG.md).
-
-<p align="center">
-  <img width="420" src="docs/images/gemini-caps.png" alt="Gemini CLI caps editor with separate 5-hour and weekly percentage fields and a 100% default placeholder">
-</p>
-
-| Recent release | What changed |
-| --- | --- |
-| [1.6.3](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) | Set separate Gemini CLI 5-hour and weekly caps; hide accounts manually disabled in Magpie. |
-| [1.6.2](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) | Show the installed version and build under 关于 across all clients; center iPad loading states. |
-| [1.6.1](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) | Explain sync, missing readings and reset estimates consistently, and add `issues` to JSON. |
-
-[Release downloads](https://github.com/Andiedie/QuotaPace/releases) · [Full changelog in Chinese](CHANGELOG.md) · [macOS build and test history](https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml)
 
 ## Privacy and support
 

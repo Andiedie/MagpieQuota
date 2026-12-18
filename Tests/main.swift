@@ -40,6 +40,17 @@ check(Pool([missing], now: now).pace == "—", "missing time does not invent mar
 missing.weight = nil
 check(percent(Pool([missing], now: now).remaining) == "40%", "single account ratio is sufficient")
 check(Pool([missing, b], now: now).remaining == nil, "incomparable plans")
+var capped = Window(id: "capped", weight: 1, cap: 60, used: 30, reset: now + week / 2)
+let cappedPool = Pool([capped], now: now)
+check(percent(cappedPool.remaining) == "50%", "provider pool keeps effective cap")
+let fullProgress = cappedPool.rawProgress
+check(
+  percent(fullProgress?.value(.used)) == "30%"
+    && percent(fullProgress?.value(.remaining)) == "70%"
+    && percent(fullProgress?.expected(.used)) == "30%"
+    && percent(fullProgress?.expected(.remaining)) == "70%"
+    && fullProgress?.pace(.used) == "+0%" && fullProgress?.surplus == 0,
+  "account row displays full-window progress")
 check(percent(0.1) == "<1%" && percent(0) == "0%", "avoid false exhaustion")
 let example: JSON = [
   "provider": "demo/codex", "plan": "pro", "user": "A@example.org", "balance": "8.32 credits",
@@ -803,17 +814,24 @@ func testAccountMeters(_ settings: Preferences) {
     check(
       bars.count == 1, "each collapsed account has its own progress bar after expanding provider")
     let pool = Pool([a.windows["7d"]!], now: now)
+    let progress = pool.rawProgress
     check(
       bars[0].used == a.windows["7d"]!.used
-        && bars[0].tick == pool.tick.map({ $0 * a.windows["7d"]!.cap! / 100 })
+        && bars[0].tick == progress?.expectedUsed
         && bars[0].cap == (a.id == individual.id ? 80 : nil),
       "account cap and reset determine its bar and marker")
     check(
-      rowText(button).contains(settings.perspective.pace(pool)),
+      rowText(button).contains(progress?.pace(settings.perspective) ?? ""),
       "signed account pace immediately visible in selected mode")
     check(
-      rowText(button).contains(percent(settings.perspective.value(pool.remaining), precise: true)),
+      rowText(button).contains(percent(progress?.value(settings.perspective), precise: true)),
       "account percentage uses current perspective")
+    if a.id == individual.id {
+      check(
+        rowText(button).contains(settings.perspective == .used ? "48%" : "52%")
+          && rowText(button).contains(settings.perspective == .used ? "+8%" : "-8%"),
+        "capped account displays full progress and raw pace")
+    }
     check(
       !button.excluded!.frame.intersects(bars[0].frame), "account refresh does not overlap meter")
     check(
@@ -1212,8 +1230,13 @@ do {
     bars.map(\.cap) == [60, 80, 80] && bars.map(\.used) == [24, 40, 30] && bars.first?.tick == 24,
     "purple cap and individual budget position per window")
   check(
-    ["5h", "7d", "Fable 7d", "60%", "50%", "62.5%"].allSatisfy(rowText(row).contains),
-    "every bar has a label and precise percentage")
+    ["5h", "7d", "Fable 7d", "76%", "60%", "70%"].allSatisfy(rowText(row).contains),
+    "every bar has a label and full-window percentage")
+  check(
+    row.toolTip?.contains("5h · 剩余 76%") == true
+      && row.toolTip?.contains("7d · 剩余 60%") == true
+      && row.toolTip?.contains("Fable 7d · 剩余 70%") == true,
+    "tooltips also use the full-window scale")
   check(rowText(row).contains("Max · 5×"), "general plan label stays stable in the combined list")
   check(
     row.toolTip?.contains("Fable 7d · 倍率 2.5×") == true,

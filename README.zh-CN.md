@@ -14,7 +14,7 @@
   <a href="https://github.com/Andiedie/QuotaPace/releases/latest"><img alt="最新可下载版本" src="https://img.shields.io/github/v/release/Andiedie/QuotaPace?label=zip&amp;color=286895"></a>
 </p>
 
-<p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="#最近更新">最近更新</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
+<p align="center"><a href="#安装"><strong>安装</strong></a> · <a href="#首次使用">首次使用</a> · <a href="https://github.com/Andiedie/QuotaPace/issues">问题反馈</a></p>
 
 <p align="center">
   <img width="398" src="docs/images/overview.png" alt="Codex、Claude、Fable 和 Gemini 的剩余额度、配速和下次重置时间">
@@ -80,7 +80,7 @@ open build/QuotaPace.app
 左列看「剩余」，右列看「已用」。切换视角时，配速的正负号会变。**绿色表示有富余，红色表示用得偏快**，偏离匀速越多，颜色越明显。
 
 - **填充部分**始终表示已用额度。灰色细线表示如果每小时用量相同，现在应该用到哪里。
-- **紫线**标出账号上限：可以是 Magpie 中为 Claude 或 Codex 设置的自设上限，也可以是 QuotaPace 中为 Gemini CLI 设置的 5 小时或每周上限。百分比按上限内的额度计算。展开供应商后，各账号会按实际情况并排显示 `5h`、`7d` 和 `Fable 7d`。
+- **紫线**标出账号上限：可以是 Magpie 中为 Claude 或 Codex 设置的自设上限，也可以是 QuotaPace 中为 Gemini CLI 设置的 5 小时或每周上限。账号百分比和填充按完整额度显示，紫线标出上限在整条上的位置。展开供应商后，各账号会按实际情况并排显示 `5h`、`7d` 和 `Fable 7d`。
 - **倒计时**显示离重置还有多久，悬停可看准确时间。展开供应商，还能看到未来 7 天每次重置能恢复多少额度。合计时会考虑各账号的套餐倍率和上限。
 
 <details>
@@ -101,22 +101,6 @@ open build/QuotaPace.app
 同步读取已有状态。自动刷新只设置一个时间，默认 30 分钟。某个账号的实测读数超过这个时间，或没有可用读数时，才向来源请求新数据。刚完成同步的读数也可能来自更早的测量。
 
 </details>
-
-## 最近更新
-
-[v1.6.3 版](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) 在连接启用了共享管理的服务器后，可在四端的「设置 → 来源 → Gemini CLI → 上限」中分别设置 5 小时额度和每周额度的百分比上限；两项互相独立，留空按 100% 计算。紫色上限线只在账号额度条显示，整体条按生效上限折算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。详见[更新记录](CHANGELOG.md)。
-
-<p align="center">
-  <img width="420" src="docs/images/gemini-caps.png" alt="Gemini 上限页，分别设置 5 小时额度和每周额度的百分比上限，留空时显示 100% 占位">
-</p>
-
-| 最近版本 | 使用上的变化 |
-| --- | --- |
-| [1.6.3](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.3) | 分别设置 Gemini CLI 的 5 小时和每周上限；隐藏 Magpie 中手动停用的账号。 |
-| [1.6.2](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.2) | 四端新增「关于」显示已安装版本和构建号；iPad 等待提示居中。 |
-| [1.6.1](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.1) | 统一同步、缺失读数和重置估算的说明，JSON 增加 `issues`。 |
-
-[已发布版本](https://github.com/Andiedie/QuotaPace/releases) · [完整更新记录](CHANGELOG.md) · [macOS 构建与测试记录](https://github.com/Andiedie/QuotaPace/actions/workflows/ci.yml)
 
 ## 隐私与反馈
 

@@ -339,18 +339,21 @@ extension NSView {
         bar.used = pool.used
         bar.tick = pool.tick
         bar.windowKey = accountWindow
-        // Account tracks span the original allowance. The percentage and pace remain relative to the cap.
-        if accountWindow != nil, let row = pool.rows.first, let cap = row.cap, cap > 0, cap < 100 {
-            bar.cap = cap
-            bar.used = row.used.flatMap { $0 >= 0 ? min(100, $0) : nil }
-            bar.tick = pool.tick.map { $0 * cap / 100 }
+        // Account tracks span the original allowance; the percentage and pace use the same scale.
+        let progress = accountWindow == nil ? nil : pool.rawProgress
+        if let progress {
+            if let row = pool.rows.first, let cap = row.cap, cap > 0, cap < 100 { bar.cap = cap }
+            bar.used = progress.used
+            bar.tick = progress.expectedUsed
         }
         bar.setAccessibilityElement(true)
         bar.setAccessibilityRole(.image)
         let limit = bar.cap.map { "，上限 " + percent($0, precise: true) } ?? ""
+        let shown = progress?.value(mode) ?? mode.value(pool.remaining)
+        let pace = progress?.pace(mode) ?? mode.pace(pool)
         bar.setAccessibilityLabel(
             (accountWindow.map { $0 + " " } ?? "")
-                + "\(mode.label) \(percent(mode.value(pool.remaining)))，配速 \(mode.pace(pool))" + limit)
+                + "\(mode.label) \(percent(shown))，配速 \(pace)" + limit)
         addSubview(bar)
     }
     func pillBack(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
