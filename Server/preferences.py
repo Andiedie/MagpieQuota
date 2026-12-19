@@ -3,9 +3,10 @@
 import math
 import re
 import secrets
+from copy import deepcopy
 from urllib.parse import urlsplit
 
-from quota import GEMINI_ACCOUNT, digest
+from quota import GEMINI_ACCOUNT, digest, gemini_cap, weight
 
 LOCAL_URL = "http://127.0.0.1:3425"
 CAP_POOLS = ("5h", "7d")
@@ -72,6 +73,7 @@ def defaults():
         ],
         "geminiEnabled": True,
         "geminiCaps": default_gemini_caps(),
+        "geminiProfiles": {},
         "refresh": {"staleMinutes": 30},
     }
 
@@ -84,6 +86,7 @@ def normalize(saved):
         "sources": saved["sources"],
         "geminiEnabled": saved.get("geminiEnabled", refresh.get("geminiEnabled", True)),
         "geminiCaps": normalize_gemini_caps(saved.get("geminiCaps")),
+        "geminiProfiles": saved.get("geminiProfiles", {}),
         "refresh": {"staleMinutes": refresh["staleMinutes"]},
     }
 
@@ -100,6 +103,30 @@ def origins(config):
         yield tag, source, tuple(source["providers"])
     if config["geminiEnabled"]:
         yield "", None, ("gemini",)
+
+
+def apply_policy(account, row):
+    account["plan"] = row["plan"]
+    for period, value in account["windows"].items():
+        value.update(cap=gemini_cap(row["caps"], period), weight=weight("gemini", row["plan"], period))
+    return account
+
+
+def visible(config, record):
+    # A policy change takes effect even between two timer ticks. Never update a reading's age.
+    policies = config.get("geminiProfiles", {})
+    rows = []
+    for account in record.get("accounts", []):
+        uid = account.get("route", "native")
+        policy = policies.get(uid, {})
+        if not policy.get("enabled", uid == "native"):
+            continue
+        caps = config["geminiCaps"] if uid == "native" else policy["caps"]
+        account = apply_policy(
+            deepcopy(account), {"plan": policy.get("plan", account["plan"]), "caps": caps}
+        )
+        rows.append(account)
+    return rows
 
 
 def combined(config, raw):
@@ -119,7 +146,15 @@ def combined(config, raw):
                 row["error"] = record.get("error", "pending")
             if record.get("empty"):
                 row["empty"] = True
-            row["accounts"].extend(record.get("accounts", []))
+            if provider == "gemini" and ("routes" in record or config.get("geminiProfiles")):
+                active = visible(config, record)
+                row["accounts"].extend(active)
+                if record.get("incomplete"):
+                    row["incomplete"] = True
+                if not active and record.get("accounts"):
+                    row["empty"] = True
+            else:
+                row["accounts"].extend(record.get("accounts", []))
     return result
 
 

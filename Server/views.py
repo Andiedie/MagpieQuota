@@ -152,6 +152,15 @@ def state(record, now):
         )
         status = "missing"
     else:
+        if record.get("incomplete"):
+            problems.append(
+                issue(
+                    "gemini_partial",
+                    "部分账号未能采集，请检查 Gemini 来源",
+                    ["usage", "freshness"],
+                    action=True,
+                )
+            )
         if failures:
             reason = (
                 f"{failures} 个账号刷新失败，合计包含上次读数"

@@ -15,6 +15,10 @@ from service import Store, collect, merge, server
 
 class ServiceTest(unittest.TestCase):
     def setUp(self):
+        # Never discover a developer’s live profiles during offline tests.
+        inventory = patch("service.discover", return_value=None)
+        inventory.start()
+        self.addCleanup(inventory.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.store = Store(Path(self.directory.name))
@@ -38,6 +42,117 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(res.status, status, body[:120])
         self.assertIn("no-store", res.getheader("Cache-Control"))
         return json.loads(body)
+
+    def test_profile_settings_and_collection(self):
+        token = self.manager()
+        now = 1800000000
+        route = "agys:work"
+        files = {route: "saved", "agys:zcopy": "saved", "agys:test": "unsafe"}
+        users = {
+            "native": "primary@example.org",
+            route: "work@example.org",
+            "agys:zcopy": "WORK@example.org",
+        }
+        measured = []
+
+        def fetch(uid, deadline):
+            measured.append(uid)
+            return {k: {"used": 30, "reset": now + 5000} for k in ("5h", "7d")}
+
+        def config():
+            cfg = self.req("/v1/settings", token)
+            self.assertNotIn("@", json.dumps(cfg))
+            return {row["id"]: row for row in cfg["geminiAccounts"]}
+
+        def change(uid, flag=True, limit=None, status=200, **edits):
+            body = {
+                "action": "geminiAccount",
+                "id": uid,
+                "enabled": flag,
+                "plan": "pro",
+                "caps": {"5h": limit, "7d": None},
+                "revision": self.req("/v1/settings", token)["revision"],
+            }
+            self.req("/v1/settings", token, dict(body, **edits), status)
+
+        def rows():
+            return self.req("/v1/mac", token)["groups"]["local|agy-cli"]["accounts"]
+
+        with (
+            patch("service.time.time", side_effect=lambda: now),
+            patch("service.discover", return_value=files) as discovery,
+            patch("service.magpie", return_value={"claude": [], "codex": []}),
+            patch("gemini_profiles.identity", side_effect=lambda uid, _: users[uid]),
+            patch("gemini_profiles.usage", side_effect=fetch) as usage,
+        ):
+            collect(self.store)
+            self.assertEqual(measured, ["native"])
+            self.assertFalse(config()[route]["enabled"])
+            self.assertEqual(config()["agys:test"]["state"], "unsafe")
+            for data in (
+                {"id": "agys:../x"},
+                {"id": "agys:other"},
+                {"caps": {"7d": None}},
+                {"plan": "abc"},
+                {"caps": {"7d": False, "5h": None}},
+                {"enabled": 1},
+            ):
+                change(route, status=400, **data)
+            change(route, revision="stale", status=409)
+            change(route, limit=60)
+            change("agys:zcopy")
+            collect(self.store)
+            self.assertEqual(measured, ["native", route])
+            self.assertEqual(len(rows()), 2)
+            self.assertEqual(len({r["id"] for r in rows()}), 2)
+            self.assertEqual(config()["agys:zcopy"]["state"], "duplicate")
+            self.assertEqual(config()[route]["caps"], {"5h": 60, "7d": None})
+            self.assertEqual(rows()[1]["windows"]["5h"]["cap"], 60)
+            self.assertNotIn("agys:", json.dumps(self.req(token=token)))
+            self.assertNotIn("@", json.dumps(service.load(self.store.settings)))
+            change("agys:zcopy", False)
+            change(route, limit=80, plan="ultra-5x")
+            before = rows()[1]["read"]
+            collect(self.store)
+            self.assertEqual(rows()[1]["windows"]["5h"]["weight"], 5)
+            self.assertEqual(rows()[1]["read"], before)
+            self.assertEqual(len(measured), 2)
+            now += 1801
+            usage.side_effect = lambda uid, deadline: (
+                fetch(uid, deadline) if uid == "native" else (_ for _ in ()).throw(OSError())
+            )
+            collect(self.store)
+            self.assertEqual([r["failed"] for r in rows()], [False, True])
+            self.assertEqual(rows()[1]["read"], before)
+            self.assertEqual(rows()[0]["read"], before + 1801)
+            usage.reset_mock()
+            now += 60
+            collect(self.store)
+            usage.assert_not_called()
+            usage.side_effect = fetch
+            discovery.return_value = None
+            collect(self.store, True)
+            self.assertEqual(config()[route]["state"], "unavailable")
+            self.assertTrue(rows()[1]["failed"])
+            discovery.return_value = files
+            stale = self.req("/v1/settings", token)["revision"]
+            users[route] = "new@example.org"
+            collect(self.store, True)
+            self.assertEqual(len(rows()), 1)
+            self.assertEqual(config()[route]["state"], "changed")
+            self.assertFalse(config()[route]["enabled"])
+            self.assertEqual(config()[route]["caps"]["5h"], None)
+            change(route, revision=stale, status=409)
+            change(route)
+            collect(self.store)
+            self.assertEqual(rows()[1]["email"], users[route])
+            self.assertEqual(rows()[1]["windows"]["5h"]["cap"], 100)
+            del files[route]
+            collect(self.store)
+            self.assertEqual(len(rows()), 1)
+            change("native", False)
+            self.assertEqual(rows(), [])
+            self.assertFalse(config()["native"]["enabled"])
 
     def test_token_connections(self):
         value = "aB-+_=" + secrets.token_urlsafe(32)

@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import preferences
+from gemini_profiles import choices, collect_profiles, discover, edit
 from quota import LABELS, digest, iso
 from sources import CONFIG, apply_gemini_caps, check_source, forwarded, gemini, magpie, metadata
 from views import detail, forecast, mac_snapshot, summary
@@ -233,11 +234,21 @@ def collect(store, force=False):
         changed = data.get("settingsRevision") != config["revision"]
         data["settingsRevision"] = config["revision"]
         active = list(preferences.origins(config))
+        inventory = discover() if config["geminiEnabled"] else None
+        managed = (
+            inventory is not None or config.get("geminiProfiles") or "routes" in data.get("gemini", {})
+        )
         data["extra"] = {tag: data.get("extra", {}).get(tag, {}) for tag, _, _ in active if tag}
         with ThreadPoolExecutor(max_workers=4) as jobs:
             work = []
             for tag, src, names in active:
                 records = data["extra"][tag] if tag else data
+                if src is None and managed:
+                    task = jobs.submit(
+                        collect_profiles, config, records.get("gemini", {}), inventory, rules, force
+                    )
+                    work.append((records, names, task))
+                    continue
                 if (
                     not force
                     and not changed
@@ -267,6 +278,9 @@ def collect(store, force=False):
                 error = "unavailable"
                 try:
                     result = future.result()
+                    if names == ("gemini",) and managed:
+                        records["gemini"] = result
+                        continue
                     if names == ("gemini",):
                         result = {"gemini": result}
                 except Exception as exc:  # noqa: BLE001 - isolate each provider at its worker boundary
@@ -433,12 +447,20 @@ class Handler(BaseHTTPRequestHandler):
         probe = None
         with store.lock("settings"):
             config = store.config()
+            record = load(store.snapshot).get("gemini", {})
+            epoch = record.get("consentEpoch")
+
+            def revision():
+                return digest(config["revision"] + ":" + epoch)[:24] if epoch else config["revision"]
+
             if payload is not None:
-                if payload.get("revision") != config["revision"]:
+                if payload.get("revision") != revision():
                     return self.send_json(409, {"error": "settings_changed"})
                 try:
                     if payload.get("action") == "test":
                         probe = preferences.source_input(config["sources"], payload.get("source"))
+                    elif payload.get("action") == "geminiAccount":
+                        edit(config, payload, record)
                     else:
                         preferences.change(config, payload)
                 except (ValueError, TypeError, OverflowError):
@@ -452,7 +474,13 @@ class Handler(BaseHTTPRequestHandler):
                 check_source(probe)
             except Exception:  # noqa: BLE001 - never include gateway messages or credentials
                 return self.send_json(422, {"error": "gateway_unavailable"})
-        self.send_json(200, preferences.public(config))
+        result = preferences.public(config)
+        result["revision"] = revision()
+        if "routes" in record or config.get("geminiProfiles"):
+            result["geminiAccounts"] = choices(
+                config, record, load(RULES).get("gemini", {}).get("plan", "unknown")
+            )
+        self.send_json(200, result)
 
     def do_GET(self):
         if self.path in ("/v1/settings", "/web/settings"):

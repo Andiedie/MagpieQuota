@@ -281,6 +281,7 @@ class TestViews(unittest.TestCase):
             s = Store(Path(folder))
             with (
                 patch("service.magpie", return_value={"claude": [], "codex": [self.acc]}) as mp,
+                patch("service.discover", return_value=None),
                 patch("service.gemini", return_value=[self.acc]) as gg,
             ):
                 collect(s)

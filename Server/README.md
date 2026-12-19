@@ -50,11 +50,21 @@ HTTP 服务每次启动时先读取环境变量 `QUOTAPACE_TOKEN`。未设置时
 - 自动刷新只设置一个时长。以 30 分钟为例，刚同步到 20 分钟前的读数时，还会继续使用这条读数。等到实测时间距现在超过 30 分钟，采集端才会向对应来源请求刷新。缺少读数时主动补取。此设置不会改变上游账号或消耗重置卡。
 - 原生端用 `GET /v1/settings`，浏览器用 `GET /web/settings`。返回 `revision`、`sources`、`geminiEnabled`、`geminiCaps` 和 `refresh`。向同一路径提交 JSON 时带上当前 `revision` 和 `action`，浏览器还须带 `deviceId`。`source` 和 `test` 带 `source` 对象，`remove` 带 `id`，`gemini` 带布尔值 `enabled`，`geminiCaps` 带同时包含 `5h`、`7d` 的对象（数值为 0.01 至 100，或 `null` 表示 100），`refresh` 带 `"refresh":{"staleMinutes":30}`，分钟数是 1 至 1440 的整数。旧版的账号管理请求会被拒绝。收到 `409` 时重新加载，`422` 表示来源检测失败。
 
+<a id="gemini-profiles"></a>
+## Gemini 多账号（可选）
+
+1. 由运行采集服务的同一 Linux 用户安装 [agys 0.2.0 或更新版本](https://github.com/Andiedie/agys/releases/latest) 和该版本支持的官方 `agy`，路径分别为 `~/.local/bin/agys`、`~/.local/bin/agy`。原生 `agy` 不改名。没有 agys 时仍按原方式采集。
+2. 在该用户的终端执行 `agys doctor`，再用 `agys add work --no-browser` 登录额外账号。用 `agys ls --json` 检查本地状态。`saved` 只表示存在非空凭据文件。凭据由官方客户端保存在服务器本地，排除 `~/.agys` 的同步和备份。不要把登录文件上传到 QuotaPace。
+3. 保持 Gemini CLI 总开关开启。定时采集约每分钟离线发现一次 Profile。重新打开有管理权限的「设置 → 来源 → Gemini CLI」，选择 Profile，启用并按实际订阅选择套餐。Profile 名称对管理者可见，不要使用敏感名称。未启用的 Profile 不发起登录状态或用量查询。停用不退出 Google 账号。
+4. 各入口独立计时、重试和保存上次读数。依据 `login --status` 返回的邮箱去重（不区分大小写），先用原生入口，再按 Profile 名称排序。只有首个入口贡献额度；同一邮箱下的组织空间不能区分。身份不明时不新增计数。更换账号后旧数据退出汇总，需重新确认套餐和上限并启用。套餐无法由用量推断，未知时可能无法计算合计。删除 Profile 后下次成功发现会移除其读数；工具暂时不可用时保留旧读数并标记异常。
+
+启用多账号的服务端在管理接口额外返回 `geminiAccounts`。用 `action: "geminiAccount"` 提交单个入口，附带当前 `revision`、返回的 `id`、布尔值 `enabled`、`plan`（`unknown`、`pro`、`ultra`、`ultra-5x` 或 `ultra-20x`）和 `caps`（`5h`、`7d` 两个键都必需，值可为 `null`）。浏览器还需 `deviceId`。`geminiCaps` 继续对应原生账号。设置响应不包含账号邮箱和凭据。
+
 ## 采集与读数
 
 - 定时器约每分钟检查 Magpie 缓存。只有实测读数已超过设定时间或数据缺失的启用账号才会触发额度查询。按来源从最旧的读数开始，每个来源最多同时刷新两个账号。外部网关需支持相应的刷新请求，账号状态和额度上限以网关实际提供的数据为准。Gemini 由 `agy` 使用同一时长独立查询。
 - 客户端同步读取服务器快照。`observedAt` 是最早实测时间，`checkedAt` 是采集端上次检查时间，`generatedAt` 是计算时间。来源失败时保留最近成功的读数。经过重置时间尚无新实测值时标记估算。七天重置列表按时间显示每次恢复幅度，已用减少，剩余增加。
-- 默认时长 30 分钟。旧设置中的 `staleMinutes` 与来源保留，旧账号开关、账号上限和倍率覆盖不再生效；旧 Gemini 账号默认加池覆盖会迁移为当前 5 小时和每周两项的有效值。旧版 Magpie 只标识 `team` 时，沿用已核实的席位类型。`agy` 的用量报告无法区分套餐，保留服务器原有的 Gemini 套餐识别信息。
+- 默认时长 30 分钟。旧设置中的 `staleMinutes` 与来源保留，旧账号开关、账号上限和倍率覆盖不再生效；旧 Gemini 账号默认加池覆盖会迁移为当前 5 小时和每周两项的有效值。旧版 Magpie 只标识 `team` 时，沿用已核实的席位类型。`agy` 的用量报告无法区分套餐，迁移时原生入口保留服务器原有的 Gemini 套餐信息与上限。
 - 权限和含有邮箱的私有快照默认位于 `~/.local/state/quotapace/`，只允许部署用户读写。禁止公开、提交或打入客户端包。概览、预测和设置响应不包含账号邮箱。
 
 ## HTTP 接口

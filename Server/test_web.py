@@ -74,6 +74,35 @@ class WebTest(unittest.TestCase):
         self.cookie = cookie.split(";", 1)[0]
         return result["deviceId"]
 
+    def test_profile_settings_with_discovery_and_device_binding(self):
+        token = secrets.token_urlsafe(32)
+        self.store.server_token_hash = digest(token)
+        self.store.manage = True
+        info, cookie = self.request("/web/pair", {"token": token})
+        self.cookie = cookie.split(";", 1)[0]
+        uid = "agys:work"
+        save(self.store.snapshot, {"gemini": {"routes": {uid: {"state": "disabled"}}}})
+        initial = self.request("/web/settings")[0]
+        self.assertEqual(initial["geminiAccounts"][1]["id"], uid)
+        body = {
+            "action": "geminiAccount",
+            "deviceId": info["deviceId"],
+            "revision": initial["revision"],
+            "id": uid,
+            "enabled": True,
+            "plan": "ultra-5x",
+            "caps": {"5h": 60, "7d": None},
+        }
+        self.request("/web/settings", dict(body, deviceId="other"), 409)
+        self.request("/web/settings", body, 403, "https://elsewhere.example")
+        result = self.request("/web/settings", body)[0]
+        self.assertEqual(result["geminiAccounts"][1]["caps"], body["caps"])
+        self.assertTrue(result["geminiAccounts"][1]["enabled"])
+        self.request("/web/settings", body, 409)
+        self.assertEqual(self.request("/web/settings")[0], result)
+        self.assertNotIn("binding", json.dumps(result))
+        self.assertNotIn("approved", json.dumps(result))
+
     def test_shared_refresh_settings(self):
         token = secrets.token_urlsafe(32)
         self.store.server_token_hash = digest(token)

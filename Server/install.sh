@@ -17,7 +17,7 @@ fi
 python3 -B -m unittest -q
 systemd-analyze --user verify ./quotapace.service ./quotapace-collect.timer ./quotapace-collect.service
 mkdir -p "$app" "$bin" "$units" "$conf"
-for f in service.py sources.py quota.py views.py preferences.py; do install -m 600 "$f" "$app/$f"; done
+for f in service.py sources.py quota.py views.py preferences.py gemini_profiles.py; do install -m 600 "$f" "$app/$f"; done
 chmod 700 "$app/service.py"
 if test ! -e "$bin/quotapace"; then ln -s "$app/service.py" "$bin/quotapace"; fi
 if test -f rules.json && test ! -e "$conf/rules.json"; then install -m 600 rules.json "$conf/rules.json"; fi
