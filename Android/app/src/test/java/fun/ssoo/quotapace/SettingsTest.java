@@ -14,6 +14,17 @@ public class SettingsTest {
             {"id":"external","name":"团队","url":"https://gw.example.org","prefix":"team","enabled":true,"providers":["codex"],"hasKey":true,"key":"must-not-roundtrip"}],
             "geminiEnabled":true,"geminiCaps":{"5h":80,"7d":null},"refresh":{"staleMinutes":30}}
             """;
+    private static final String ACCOUNTS = """
+            [{"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":60,"7d":null},"state":"ready"},
+             {"id":"agys:Work","name":"agys / Work","enabled":false,"plan":"unknown","caps":{"5h":null,"7d":42.5},"state":"changed"}]
+            """;
+    private static String withAccounts(String accounts) {
+        return DATA.replace("\"geminiEnabled\"", "\"geminiAccounts\":" + accounts + ",\"geminiEnabled\"");
+    }
+    private Settings readAccounts(String accounts) {
+        return Settings.exchange(new Api((u, a, b) -> new Api.Reply(200, withAccounts(accounts))), session, null).page;
+    }
+
     private final Api.Session session = Quota.JSON.fromJson("""
             {"base":"https://example.org/root","token":"device-test","scopes":["summary"]}
             """, Api.Session.class);
@@ -111,6 +122,83 @@ public class SettingsTest {
         assertEquals(JsonParser.parseString("""
                 {"action":"gemini","enabled":false,"revision":"opaque/2"}
                 """), posts.get(1));
+    }
+
+    @Test public void geminiAccountsAreOptionalAndKeepBothSourcesSeparate() {
+        JsonObject page = Quota.JSON.toJsonTree(readAccounts(ACCOUNTS)).getAsJsonObject();
+        assertTrue(page.has("geminiAccounts"));
+        assertEquals(Quota.JSON.toJsonTree(JsonParser.parseString(ACCOUNTS)), page.get("geminiAccounts"));
+        assertTrue(Quota.JSON.toJsonTree(readAccounts("[]")).getAsJsonObject().getAsJsonArray("geminiAccounts").isEmpty());
+        assertFalse(Quota.JSON.toJsonTree(Settings.exchange(api, session, null).page).getAsJsonObject().has("geminiAccounts"));
+    }
+
+    @Test public void invalidAccountCannotBeEditedAsADifferentOrDefaultAccount() {
+        for (String invalid : new String[]{"[null]", "[{}]", ACCOUNTS.replace("agys:Work", "native"),
+                ACCOUNTS.replace("agys:Work", "agys:"), ACCOUNTS.replace("agys:Work", "other"),
+                ACCOUNTS.replace("\"enabled\":false", "\"enabled\":\"false\""),
+                ACCOUNTS.replace("\"plan\":\"pro\",", ""), ACCOUNTS.replace("\"pro\"", "\"unrecognized\""),
+                ACCOUNTS.replace("\"state\":\"ready\"", "\"state\":null"),
+                ACCOUNTS.replace("\"name\":\"原生 agy\"", "\"name\":null"),
+                ACCOUNTS.replace("\"caps\"", "\"limits\""), ACCOUNTS.replace("\"5h\":null,", ""),
+                ACCOUNTS.replace("42.5", "\"42.5\""), ACCOUNTS.replace("42.5", "0"), ACCOUNTS.replace("60", "101")})
+            assertNull(invalid, readAccounts(invalid));
+    }
+
+    @Test public void accountListReplacesEvenPresentLegacyCapsButNotTheMasterSwitch() {
+        for (String accounts : new String[]{ACCOUNTS, "[]"}) {
+            Settings page = readAccounts(accounts);
+            assertThrows(IllegalArgumentException.class, () -> page.geminiCaps("50", ""));
+            Settings.exchange(api, session, page.gemini(false));
+            assertEquals(JsonParser.parseString("""
+                    {"action":"gemini","revision":"opaque/1","enabled":false}
+                    """), posts.get(posts.size() - 1));
+        }
+    }
+
+    @Test public void geminiAccountWritesOnlyTheChosenRowAndReadsBackTheNewRevision() {
+        Api accountsApi = new Api((url, auth, body) -> {
+            assertEquals("/root/v1/settings", url.getPath());
+            posts.add(JsonParser.parseString(body).getAsJsonObject());
+            return new Api.Reply(200, withAccounts(ACCOUNTS).replace("opaque/1", "opaque/2")
+                    .replace("changed", "pending").replace("\"plan\":\"unknown\"", "\"plan\":\"ultra-5x\"")
+                    .replace("\"enabled\":false", "\"enabled\":true"));
+        });
+        Settings page = readAccounts(ACCOUNTS);
+        Settings.GeminiAccount work = page.geminiAccounts.get(1);
+        Settings saved = Settings.exchange(accountsApi, session,
+                page.geminiAccount(work, true, Settings.GeminiPlan.ULTRA_5X, "", "42.5")).page;
+        assertEquals(JsonParser.parseString("""
+                {"action":"geminiAccount","revision":"opaque/1","id":"agys:Work","enabled":true,
+                 "plan":"ultra-5x","caps":{"5h":null,"7d":42.5}}
+                """), posts.get(0));
+        assertEquals("pending", saved.geminiAccounts.get(1).state);
+        assertTrue(saved.geminiAccounts.get(1).enabled);
+        assertFalse(work.enabled);
+        Settings.exchange(accountsApi, session, saved.geminiAccount(saved.geminiAccounts.get(0), false,
+                Settings.GeminiPlan.PRO, "", ""));
+        assertEquals(JsonParser.parseString("""
+                {"action":"geminiAccount","revision":"opaque/2","id":"native","enabled":false,
+                 "plan":"pro","caps":{"5h":null,"7d":null}}
+                """), posts.get(1));
+        assertThrows(IllegalArgumentException.class, () -> saved.geminiAccount(work, true, work.plan, "", ""));
+        assertThrows(IllegalArgumentException.class, () -> page.geminiAccount(work, true, work.plan, "0", ""));
+        assertThrows(IllegalArgumentException.class, () -> page.geminiAccount(work, true, work.plan, "", "101"));
+        assertThrows(IllegalArgumentException.class, () -> page.geminiAccount(work, true, null, "", ""));
+    }
+
+    @Test public void geminiPlanPickerCoversAllWireValues() {
+        String[] values = {"unknown", "pro", "ultra", "ultra-5x", "ultra-20x"};
+        String[] labels = {"未知", "Pro", "Ultra", "Ultra 5×", "Ultra 20×"};
+        Settings page = readAccounts(ACCOUNTS);
+        Settings.GeminiPlan[] plans = Settings.GeminiPlan.values();
+        assertEquals(values.length, plans.length);
+        for (int i = 0; i < values.length; i++) {
+            Settings.GeminiAccount row = readAccounts(ACCOUNTS.replace("\"pro\"", "\"" + values[i] + "\"")).geminiAccounts.get(0);
+            assertEquals(plans[i], row.plan);
+            assertEquals(labels[i], row.plan.toString());
+            assertEquals(values[i], page.geminiAccount(page.geminiAccounts.get(0), true, row.plan, "", "")
+                    .get("plan").getAsString());
+        }
     }
 
     @Test public void geminiCapsSaveTwoIndependentWindowsAndAllowBlankDefaults() throws Exception {

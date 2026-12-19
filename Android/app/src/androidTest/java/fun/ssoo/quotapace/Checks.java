@@ -22,11 +22,12 @@ import com.google.gson.JsonParser;
 
 /** Runs only on a disposable emulator using synthetic responses. */
 public final class Checks extends Instrumentation {
-    private boolean preview, walletOnly, loadingOnly;
+    private boolean preview, walletOnly, loadingOnly, geminiOnly;
     @Override public void onCreate(Bundle args) {
         preview = "true".equals(args.getString("preview"));
         walletOnly = "true".equals(args.getString("wallet"));
         loadingOnly = "true".equals(args.getString("loading"));
+        geminiOnly = "true".equals(args.getString("gemini"));
         start();
     }
 
@@ -235,7 +236,7 @@ public final class Checks extends Instrumentation {
 
     private View clickable(View parent, String label) {
         View v = find(parent, label);
-        check(v != null, "missing wallet field");
+        check(v != null, "missing clickable field: " + label);
         while (!v.isClickable()) v = (View) v.getParent();
         return v;
     }
@@ -931,6 +932,157 @@ public final class Checks extends Instrumentation {
             "geminiEnabled":true,"geminiCaps":{"5h":80,"7d":null},"refresh":{"staleMinutes":30}}
             """;
 
+    private <T extends View> T control(View parent, String description, Class<T> type) {
+        var matches = new java.util.ArrayList<View>();
+        parent.findViewsWithText(matches, description, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        for (View match : matches) if (type.isInstance(match) && description.equals(match.getContentDescription()))
+            return type.cast(match);
+        throw new AssertionError("missing control: " + description);
+    }
+
+    private void geminiAccounts(Context c, Store seed, String summary) throws Exception {
+        JsonObject settings = JsonParser.parseString(SETTINGS).getAsJsonObject();
+        var accounts = new com.google.gson.JsonArray();
+        settings.add("geminiAccounts", accounts);
+        accounts.add(JsonParser.parseString("""
+                {"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":60,"7d":null},"state":"ready"}
+                """));
+        String[] states = {"pending", "missing", "empty", "unsafe", "auth", "unavailable", "duplicate", "future", "disabled"};
+        for (int i = 0; i < 32; i++) {
+            JsonObject row = JsonParser.parseString("""
+                    {"enabled":false,"plan":"unknown","caps":{"5h":null,"7d":null}}
+                    """).getAsJsonObject();
+            row.addProperty("id", "agys:Team" + i);
+            row.addProperty("name", "agys / Team" + i);
+            row.addProperty("state", i < states.length ? states[i] : "disabled");
+            accounts.add(row);
+        }
+        var writes = new java.util.concurrent.atomic.AtomicInteger();
+        String last = "agys / Work";
+        accounts.add(JsonParser.parseString("""
+                {"id":"agys:Work","name":"agys / Work","enabled":false,"plan":"unknown","caps":{"5h":null,"7d":42.5},"state":"changed"}
+                """));
+        Sync.state = Quota.JSON.fromJson(Quota.JSON.toJson(seed), Store.class);
+        Sync.api = new Api((url, auth, body) -> new Api.Reply(200, switch (url.getPath()) {
+            case "/v1/summary" -> summary;
+            case "/v1/forecast" -> "{\"events\":[]}";
+            case "/v1/pools/gemini" -> """
+                    {"id":"gemini","accounts":[{"label":"示例甲","accountKey":"a","windows":[
+                    {"period":"7d","usedPct":50,"rawUsedPct":30,"capPct":60}]},
+                    {"label":"示例乙","accountKey":"b","windows":[{"period":"7d","usedPct":0,"rawUsedPct":0}]}]}
+                    """;
+            case "/v1/settings" -> {
+                if (body != null) {
+                    JsonObject request = JsonParser.parseString(body).getAsJsonObject();
+                    if (writes.incrementAndGet() == 1) {
+                        check(request.equals(JsonParser.parseString("""
+                                {"action":"geminiAccount","revision":"ui-1","id":"agys:Work","enabled":true,
+                                 "plan":"ultra-20x","caps":{"5h":62.5,"7d":null}}
+                                """)), "post only the edited account, both caps explicit");
+                        JsonObject work = accounts.get(accounts.size() - 1).getAsJsonObject();
+                        for (String key : new String[]{"enabled", "plan", "caps"}) work.add(key, request.get(key));
+                        work.addProperty("state", "pending");
+                        settings.addProperty("revision", "ui-2");
+                    } else {
+                        check(request.equals(JsonParser.parseString("""
+                                {"action":"gemini","revision":"ui-2","enabled":false}
+                                """)), "master switch remains independent");
+                        settings.addProperty("geminiEnabled", false);
+                        settings.add("geminiAccounts", new com.google.gson.JsonArray());
+                    }
+                }
+                yield settings.toString();
+            }
+            default -> throw new AssertionError(url.getPath());
+        }));
+        MainActivity a = (MainActivity) startActivitySync(new Intent(c, MainActivity.class)
+                .putExtra("pool", "gemini").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        settle();
+        runOnMainSync(() -> {
+            check(text(clickable(a.body, "示例甲")).contains("已用30%") && text(clickable(a.body, "示例乙")).contains("已用0%"),
+                    "Gemini uses existing multi-account raw quota rows");
+            toolbarAction(a, "设置").performClick();
+            find(a.root, "来源").performClick();
+        });
+        settle();
+        runOnMainSync(() -> {
+            check(find(a.body, "管理账号") != null && find(a.body, "上限") == null
+                    && countViews(a.body, android.widget.Switch.class) == 2, "account management replaces only legacy caps");
+            find(a.body, "管理账号").performClick();
+            String list = text(a.body);
+            check(list.contains("原生 agy") && list.contains("Pro") && list.contains("60%") && !list.contains("agys:"),
+                    "Gemini names, plan and caps, no internal IDs");
+            for (String label : new String[]{"就绪", "等待采集", "未找到账号", "账号为空", "配置不安全", "登录失效",
+                    "暂不可用", "账号重复", "状态未知", "已关闭", "账号已变化，请确认后重新开启"})
+                check(list.contains(label), "missing Gemini state " + label);
+        });
+        settle();
+        systemScreenshot(a, "gemini-accounts");
+        runOnMainSync(() -> a.scroll.scrollTo(0, a.body.getHeight()));
+        waitForIdleSync();
+        runOnMainSync(() -> {
+            android.graphics.Rect visible = new android.graphics.Rect();
+            View row = clickable(a.body, last);
+            check(a.scroll.getScrollY() > 0 && row.getGlobalVisibleRect(visible) && visible.height() == row.getHeight(),
+                    "last Gemini account fully reachable");
+        });
+        android.os.SystemClock.sleep(230);
+        pressField(a.body, last);
+        settle();
+        systemScreenshot(a, "gemini-editor");
+        runOnMainSync(() -> {
+            check(text(a.body).contains(last) && text(a.body).contains("重新开启") && text(a.body).contains("留空"),
+                    "confirm the changed account and explain blank limits");
+            var enabled = control(a.body, "启用账号", android.widget.Switch.class);
+            var plan = control(a.body, "套餐", android.widget.Spinner.class);
+            EditText shortCap = control(a.body, "5 小时额度（%）", EditText.class);
+            EditText weekCap = control(a.body, "每周额度（%）", EditText.class);
+            check(!enabled.isChecked() && plan.getSelectedItemPosition() == 0 && shortCap.length() == 0
+                    && "42.5".contentEquals(weekCap.getText()), "own values without legacy or native caps");
+            check((shortCap.getInputType() & android.text.InputType.TYPE_MASK_CLASS) == android.text.InputType.TYPE_CLASS_NUMBER,
+                    "decimal number keyboard");
+            String[] labels = {"未知", "Pro", "Ultra", "Ultra 5×", "Ultra 20×"};
+            for (int i = 0; i < labels.length; i++) check(labels[i].equals(plan.getItemAtPosition(i).toString()), "plan " + i);
+            enabled.performClick();
+            plan.setSelection(4);
+            a.back();
+            check(a.panel.discard != null && a.panel.discard.isShowing(), "account edits prompt on back");
+            a.panel.discard.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+            shortCap.setText("101");
+            find(a.body, "保存").performClick();
+            check(shortCap.getError() != null && writes.get() == 0, "invalid account cap blocked locally");
+            shortCap.setText("62.5");
+            weekCap.setText("");
+            find(a.body, "保存").performClick();
+        });
+        settle();
+        runOnMainSync(() -> {
+            View row = clickable(a.body, last);
+            check(writes.get() == 1 && text(row).contains("等待采集") && text(row).contains("Ultra 20×")
+                    && text(row).contains("62.5%") && !text(row).contains("42.5%"), "saved row from server");
+            check(row.getGlobalVisibleRect(new android.graphics.Rect()), "return to edited row");
+            row.performClick();
+            check(control(a.body, "启用账号", android.widget.Switch.class).isChecked()
+                    && control(a.body, "每周额度（%）", EditText.class).length() == 0, "reopen saved row");
+            find(a.body, "取消").performClick();
+            check(find(a.body, "原生 agy") != null && a.panel.discard == null, "cancel returns to account list");
+            a.back();
+            check(find(a.body, "管理账号") != null, "native back returns to sources");
+            control(a.body, "Gemini CLI", android.widget.Switch.class).performClick();
+        });
+        settle();
+        runOnMainSync(() -> {
+            check(writes.get() == 2 && !control(a.body, "Gemini CLI", android.widget.Switch.class).isChecked()
+                    && find(a.body, "上限") == null, "empty list still supersedes legacy caps");
+            find(a.body, "管理账号").performClick();
+            check(text(a.body).contains("暂未发现") && countViews(a.body, EditText.class) == 0, "empty account list");
+            a.finish();
+        });
+        waitForIdleSync();
+        Sync.state = null;
+        Vault.write(c, seed);
+    }
+
     private void checkLoading(MainActivity a, String label, String name) {
         android.os.SystemClock.sleep(350);
         waitForIdleSync();
@@ -1156,6 +1308,12 @@ public final class Checks extends Instrumentation {
             Store s = firstLaunch(c, data);
             if (loadingOnly) {
                 result.putString("checks", "About, loading, first sync passed");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
+            if (!walletOnly) geminiAccounts(c, s, data);
+            if (geminiOnly) {
+                result.putString("checks", "Gemini accounts passed");
                 finish(Activity.RESULT_OK, result);
                 return;
             }
@@ -1462,7 +1620,7 @@ public final class Checks extends Instrumentation {
             });
             settle();
             removeServer(reopened, c);
-            result.putString("checks", "window notices/zero/retained values, empty calendar, 401/403, screenshot permissions, sync, offline retry, tabs, unsaved edits, connection, validation, Keystore, 14 widget presets + 5 drag sizes, size picker, Android back key, detail toolbar, pinned header and direct return, deep link, temporary email visibility, wallet swap/expiry/reorder/privacy/scopes, merged Fable forecasts/weights/single action, saved perspective, reset list, sources, refresh, cancel and confirm local removal passed");
+            result.putString("checks", "window notices/zero/retained values, empty calendar, 401/403, screenshot permissions, sync, offline retry, tabs, unsaved edits, connection, validation, Keystore, 14 widget presets + 5 drag sizes, size picker, Android back key, detail toolbar, pinned header and direct return, deep link, temporary email visibility, wallet swap/expiry/reorder/privacy/scopes, merged Fable forecasts/weights/single action, saved perspective, reset list, sources, Gemini accounts, refresh, cancel and confirm local removal passed");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable ex) {
             result.putString("error", android.util.Log.getStackTraceString(ex));

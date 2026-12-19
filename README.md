@@ -29,27 +29,33 @@ QuotaPace has four clients and one shared server. The [web app](Web/), macOS app
 
 | Client | What you get | Requirements | Get it |
 | --- | --- | --- | --- |
-| [Web](Web/) | Installable PWA for desktop and mobile browsers | A current browser and an HTTPS server | Self-host `QuotaPace-Web-1.6.4.zip` or deploy from [`Web/`](Web/) |
-| macOS | Menu bar app, full window, Settings and CLI | macOS 13+ on Apple silicon | Download `QuotaPace-1.6.4-arm64.zip`, or build from source |
-| iPad | Native app and home screen widgets | iPadOS 17+; SideStore or personal signing | Download `QuotaPace-iPad-SideStore-1.0.6.ipa`; see [iPad/README.md](iPad/README.md) |
-| Android | Native app and home screen widgets | Android 8.0+ | Download `QuotaPace-Android-1.0.8-debug.apk`; see [Android/README.md](Android/README.md) |
+| [Web](Web/) | Installable PWA for desktop and mobile browsers | A current browser and an HTTPS server | Self-host `QuotaPace-Web-1.7.0.zip` or deploy from [`Web/`](Web/) |
+| macOS | Menu bar app, full window, Settings and CLI | macOS 13+ on Apple silicon | Download `QuotaPace-1.7.0-arm64.zip`, or build from source |
+| iPad | Native app and home screen widgets | iPadOS 17+; SideStore or personal signing | Download `QuotaPace-iPad-SideStore-1.1.0.ipa`; see [iPad/README.md](iPad/README.md) |
+| Android | Native app and home screen widgets | Android 8.0+ | Download `QuotaPace-Android-1.1.0-debug.apk`; see [Android/README.md](Android/README.md) |
 | [Server](Server/README.md) | Shared snapshots for every client and widget | Linux host with Python 3.9+ and the Magpie gateway | Deploy from [`Server/`](Server/README.md) |
 
 Deploy [QuotaPace Server](Server/README.md) once and configure a shared token at startup. Enter the server URL and the same token on the web app, Mac, iPad and Android. The installable web app, native apps and widgets then use the same snapshots. Local sources remain available on the Mac. When the server owner enables `QUOTAPACE_MANAGE=1`, new shared-token connections can manage sources and one refresh threshold on all four platforms. Manage Claude and Codex accounts and limits in Magpie; set Gemini CLI 5-hour and weekly percentage caps in QuotaPace settings. Accounts disabled manually in Magpie are hidden from QuotaPace. Existing read-only connections retain their permissions.
+
+**Multiple Gemini accounts.** Install [agys 0.2.0 or later](https://github.com/Andiedie/agys/releases/latest) next to `agy` on the collection server. Run `agys add work --no-browser` there, finish sign-in and enable the new profile under **Sources → Gemini CLI** after the next collection. Choose its plan and set separate 5-hour and weekly limits. New profiles are off by default. The native account still works without agys. [Setup and privacy](Server/README.md#gemini-profiles)
+
+<p align="center">
+  <img width="482" src="docs/images/gemini-accounts.png" alt="Gemini CLI on Mac with the native account, selected agys profiles, and per-account plans and limits">
+</p>
 
 **Claude has 28% left.** The red `-14%` means you’ve used 14 percentage points more than an even pace would suggest. Click Claude to see which account is running low. One has 6% left for the week and the other has 50%. The next reset restores **47 percentage points** of the combined quota.
 
 ## Install
 
-Download the package for your platform from the [v1.6.4 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4). Every package has a matching `.sha256` file; run `shasum -a 256 -c <file>.sha256` in the download folder and continue after `OK`.
+Download the package for your platform from the [v1.7.0 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.7.0). Every package has a matching `.sha256` file; run `shasum -a 256 -c <file>.sha256` in the download folder and continue after `OK`.
 
 ### Web
 
-Self-host the static web app: download `QuotaPace-Web-1.6.4.zip`, extract its files into `/srv/quotapace/` and configure the server as described in [Web/README.md](Web/README.md). Then open your own server URL in a browser and connect with the server token. On iPad or Android, use **Add to Home Screen** to install it as a PWA.
+Self-host the static web app: download `QuotaPace-Web-1.7.0.zip`, extract its files into `/srv/quotapace/` and configure the server as described in [Web/README.md](Web/README.md). Then open your own server URL in a browser and connect with the server token. On iPad or Android, use **Add to Home Screen** to install it as a PWA.
 
 ### macOS
 
-Download `QuotaPace-1.6.4-arm64.zip` for Apple silicon (macOS 13+), unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple's guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
+Download `QuotaPace-1.7.0-arm64.zip` for Apple silicon (macOS 13+), unzip the app and move it to `~/Applications`. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, review [Apple's guidance on opening downloaded apps](https://support.apple.com/en-us/102445).
 
 To build from source, install Xcode or its Command Line Tools and run:
 
@@ -62,11 +68,11 @@ open build/QuotaPace.app
 
 ### Android
 
-Download `QuotaPace-Android-1.0.8-debug.apk` for Android 8.0+. It uses a debug signature, so allow installation from your browser or file manager. Open the app, connect to the server, then add a home screen widget. Build and verification steps are in [Android/README.md](Android/README.md).
+Download `QuotaPace-Android-1.1.0-debug.apk` for Android 8.0+. It uses a debug signature, so allow installation from your browser or file manager. Open the app, connect to the server, then add a home screen widget. Build and verification steps are in [Android/README.md](Android/README.md).
 
 ### iPad
 
-Download `QuotaPace-iPad-SideStore-1.0.6.ipa` for iPadOS 17+. It is a SideStore import package with a temporary signature, not an App Store or TestFlight build. Import it into SideStore to sign it with your personal team, or build the Xcode project in [iPad/README.md](iPad/README.md). Open the app and connect to the server before adding a home screen widget.
+Download `QuotaPace-iPad-SideStore-1.1.0.ipa` for iPadOS 17+. It is a SideStore import package with a temporary signature, not an App Store or TestFlight build. Import it into SideStore to sign it with your personal team, or build the Xcode project in [iPad/README.md](iPad/README.md). Open the app and connect to the server before adding a home screen widget.
 
 ### Server
 

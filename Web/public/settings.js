@@ -2,6 +2,16 @@ import { el, span, button, logo, updateNavigation } from './dashboard.js';
 
 const $ = id => document.getElementById(id);
 const providers = {claude:'Claude',codex:'Codex',gemini:'Gemini'};
+const geminiPlans = {unknown:'套餐未知',pro:'Pro',ultra:'Ultra','ultra-5x':'Ultra 5×','ultra-20x':'Ultra 20×'};
+const geminiStates = {
+  ready:'就绪',pending:'等待采集',missing:'未找到配置',empty:'配置为空',unsafe:'配置不安全',
+  auth:'需要登录',unavailable:'暂不可用',duplicate:'账号重复',changed:'账号已变化，请重新开启',disabled:'已关闭',
+};
+const accountEnabled = account => account.enabled && account.state !== 'changed';
+function geminiState(state) {
+  const label = Object.hasOwn(geminiStates,state) ? geminiStates[state] : '状态未知';
+  return el('div',['ready','pending','disabled'].includes(state) ? 'muted' : 'warning',label);
+}
 const heading = (name,...actions) => el('div','line form-title',el('h2','',name),...actions);
 const inset = (...rows) => el('div','inset',...rows);
 const caption = text => el('h3','',text);
@@ -114,7 +124,7 @@ export function settings(request, reset, sync, snapshot) {
       }
     }
   }
-  async function post(action, fields) {
+  async function post(action, fields, restoreAccount) {
     if (pending || !config) return;
     const controller = new AbortController();
     pending = controller;
@@ -126,7 +136,7 @@ export function settings(request, reset, sync, snapshot) {
       if (pending !== controller) return;
       if (action === 'test') return message('连接正常，未保存。');
       config = result;
-      render();
+      render(restoreAccount);
       message('已保存到服务器');
       sync();
     } catch (error) {
@@ -146,21 +156,22 @@ export function settings(request, reset, sync, snapshot) {
       if (pending === controller) {pending = null; busy(false);}
     }
   }
-  function render() {
+  function render(restoreAccount) {
     if (tab === 'device') return;
     editor.disabled = false;
     $('settings-body').scrollTop = 0;
     if (tab === 'refresh') return refresh();
     if (tab === 'sources') {
+      if (restoreAccount && Array.isArray(config.geminiAccounts)) return geminiAccounts(restoreAccount);
       const rows = config.sources.map(s => sourceRow(s));
       const add = link('添加来源', () => editSource({id:'',url:'',name:'',prefix:'',enabled:true,providers:['claude','codex']}));
       add.disabled = rows.length >= 8;
       const enabled = config.geminiEnabled ?? config.refresh.geminiEnabled;
-      const caps = link('上限', editGeminiCaps);
       const hasCaps = config.geminiCaps && ('5h' in config.geminiCaps || '7d' in config.geminiCaps);
-      caps.hidden = !hasCaps;
+      const manage = Array.isArray(config.geminiAccounts) ? link('账号管理',() => geminiAccounts()) :
+        hasCaps ? link('上限',() => editGemini()) : null;
       const gemini = el('div','line source-row',span('vendor',logo('gemini'),'Gemini CLI'),
-        caps, toggle('Gemini CLI',enabled,enabled => post('gemini',{enabled})));
+        manage, toggle('Gemini CLI',enabled,enabled => post('gemini',{enabled})));
       editor.replaceChildren(heading('Magpie 来源',add),inset(...rows),
         caption('服务器本机'),inset(gemini));
     }
@@ -223,9 +234,39 @@ export function settings(request, reset, sync, snapshot) {
       savebar(cancel,() => submit('source')));
     $('settings-body').scrollTop = 0;
   }
-  function editGeminiCaps() {
+  function saveAccount({id,enabled,plan,caps}, fromSwitch = false) {
+    const limits = {'5h':caps['5h'] ?? null,'7d':caps['7d'] ?? null};
+    post('geminiAccount',{id,enabled,plan,caps:limits},{id,fromSwitch});
+  }
+  function geminiAccounts(restore) {
     message('');
-    const caps = config.geminiCaps;
+    let target;
+    const rows = config.geminiAccounts.map(account => {
+      const {id,name,plan,caps,state} = account;
+      const identity = el('div','identity',el('strong','',name),geminiState(state));
+      const edit = link('编辑',() => editGemini(account));
+      edit.setAttribute('aria-label',`编辑 ${name}`);
+      const control = toggle(name,accountEnabled(account),enabled => saveAccount({id,enabled,plan,caps},true));
+      if (id === restore?.id) target = restore.fromSwitch ? control : edit;
+      const summary = el('div','muted gemini-summary',geminiPlans[plan],
+        span('',`5 小时上限 ${caps['5h'] ?? 100}%`),span('',`每周上限 ${caps['7d'] ?? 100}%`));
+      return el('div','source-row',el('div','line',identity,edit,control),summary);
+    });
+    const title = heading('Gemini 账号',link('返回来源',cancel));
+    title.classList.add('gemini-title');
+    const note = (config.geminiEnabled ?? config.refresh.geminiEnabled) ?
+      '新账号默认关闭，开启后由服务器采集。' : 'Gemini CLI 总开关已关闭，服务器暂停采集。';
+    editor.replaceChildren(title,el('p','muted gemini-note',rows.length ? note : '未发现 Gemini 账号'));
+    if (rows.length) editor.append(inset(...rows));
+    $('settings-body').scrollTop = 0;
+    if (target) {
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:'center'});
+    }
+  }
+  function editGemini(account) {
+    message('');
+    const caps = account ? account.caps : config.geminiCaps;
     function capInput(name, value) {
       return input(name, value == null ? '' : String(value), {
         inputMode:'decimal', placeholder:'100',
@@ -233,6 +274,16 @@ export function settings(request, reset, sync, snapshot) {
     }
     const short = capInput('5 小时额度（%）', caps['5h']);
     const weekly = capInput('每周额度（%）', caps['7d']);
+    const fields = inset(field('5 小时额度（%）',short),field('每周额度（%）',weekly));
+    fields.classList.add('gemini-fields');
+    let enabled, plan;
+    if (account) {
+      enabled = toggle('启用账号',accountEnabled(account));
+      plan = el('select');
+      for (const [id,label] of Object.entries(geminiPlans)) plan.add(new Option(label,id));
+      plan.value = account.plan;
+      fields.prepend(field('启用账号',enabled),field('套餐',plan));
+    }
     function percent(node, name) {
       const text = node.value.trim();
       if (!text) return null;
@@ -249,11 +300,19 @@ export function settings(request, reset, sync, snapshot) {
       if (shortCap === undefined) return;
       const weeklyCap = percent(weekly, '每周额度');
       if (weeklyCap === undefined) return;
-      post('geminiCaps', {geminiCaps:{'5h':shortCap, '7d':weeklyCap}});
+      const caps = {'5h':shortCap,'7d':weeklyCap};
+      if (!account) return post('geminiCaps',{geminiCaps:caps});
+      saveAccount({id:account.id,enabled:enabled.checked,plan:plan.value,caps});
     }
-    editor.replaceChildren(heading('Gemini 上限'),
-      inset(field('5 小时额度（%）', short), field('每周额度（%）', weekly)),
-      savebar(cancel, save));
+    editor.replaceChildren(heading(account ? account.name : 'Gemini 上限'));
+    if (account) {
+      const state = geminiState(account.state);
+      state.classList.add('gemini-note');
+      editor.append(state);
+    }
+    editor.append(fields);
+    if (account) editor.append(el('p','muted','两项上限分别设置，留空按 100%。'));
+    editor.append(savebar(account ? () => geminiAccounts({id:account.id}) : cancel,save));
     $('settings-body').scrollTop = 0;
   }
   function refresh() {

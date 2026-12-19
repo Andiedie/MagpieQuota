@@ -241,7 +241,7 @@ import Foundation
         expect(applied.perspective != prefs.perspective && applied.server == prefs.server && writes.count == count + 1,
                "changing the view keeps the server and does not write shared settings")
     }
-    @MainActor static func manageGeminiCaps(_ prefs: Preferences, _ snapshot: Snapshot) async throws {
+    @MainActor static func manageGemini(_ prefs: Preferences, _ snapshot: Snapshot) async throws {
         let shared = #"""
             {"revision":"c-1","geminiEnabled":true,"refresh":{"staleMinutes":30},
              "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,
@@ -249,6 +249,7 @@ import Foundation
              "geminiCaps":{"5h":null,"7d":null}}
             """#
         var writes = [JSON](), shortCap: Double?, weeklyCap: Double?
+        var accounts: [JSON]?
         let editor = SettingsWindow(prefs: prefs, snapshot: snapshot, apply: { _ in }, discover: {},
             manage: { link, data in
                 expect(link == prefs.server, "Gemini caps use the active server")
@@ -259,6 +260,10 @@ import Foundation
                         let caps = dictionary(change["geminiCaps"])
                         shortCap = caps["5h"] is NSNull ? nil : (caps["5h"] as? NSNumber)?.doubleValue
                         weeklyCap = caps["7d"] is NSNull ? nil : (caps["7d"] as? NSNumber)?.doubleValue
+                    } else if change["action"] as? String == "geminiAccount",
+                              let index = accounts?.firstIndex(where: { $0["id"] as? String == change["id"] as? String }) {
+                        for key in ["enabled", "plan", "caps"] { accounts?[index][key] = change[key] }
+                        accounts?[index]["state"] = change["enabled"] as? Bool == true ? "pending" : "disabled"
                     }
                 }
                 var reply = try JSONSerialization.jsonObject(with: Data(shared.utf8)) as! JSON
@@ -266,6 +271,7 @@ import Foundation
                 let shortValue: Any = shortCap.map { $0 as Any } ?? NSNull()
                 let weeklyValue: Any = weeklyCap.map { $0 as Any } ?? NSNull()
                 reply["geminiCaps"] = ["5h": shortValue, "7d": weeklyValue] as JSON
+                reply["geminiAccounts"] = accounts
                 return try JSONDecoder().decode(SharedSettings.self, from: JSONSerialization.data(withJSONObject: reply))
             })
         defer { editor.cancelPairing(); editor.close() }
@@ -280,7 +286,7 @@ import Foundation
             return field!
         }
         func tap(_ label: String) {
-            let action = controls(NSButton.self).first { $0.title == label && $0.isEnabled }
+            let action = controls(NSButton.self).first { ($0.title == label || $0.toolTip == label) && $0.isEnabled }
             expect(action != nil, "available action " + label)
             action!.performClick(nil)
         }
@@ -346,6 +352,114 @@ import Foundation
         expect(writes.count == 3 && writes.last!["revision"] as? String == "c-3"
                && thirdCaps["5h"] is NSNull && thirdCaps["7d"] is NSNull,
                "clearing both window caps is allowed")
+
+        accounts = []
+        tap("重新载入")
+        try await waitFor("Gemini CLI")
+        expect(!controls(NSButton.self).contains { $0.title == "上限" } && labels().contains { $0.contains("暂未发现账号") },
+               "an empty account list still replaces legacy Gemini caps")
+        let profile = String(repeating: "research-", count: 10) + "east"
+        let name = "agys / " + profile, id = "agys:" + profile
+        let states = ["ready", "pending", "missing", "empty", "unsafe", "auth", "unavailable", "duplicate", "disabled", "future", "changed"]
+        accounts = states.enumerated().map { index, state in
+            let native = index == 0, last = state == "changed"
+            return ["id": native ? "native" : last ? id : "agys:demo-\(index)",
+                    "name": native ? "原生 agy" : last ? name : "agys / demo-\(index)",
+                    "plan": native ? "pro" : last ? "ultra-5x" : "unknown", "state": state,
+                    "enabled": index < 2, "caps": ["5h": NSNull(), "7d": 62.5] as JSON]
+        }
+        tap("重新载入")
+        try await waitFor("Gemini CLI")
+        expect(labels().contains("原生 agy") && labels().contains(name) && !labels().contains(id)
+               && !controls(NSButton.self).contains { $0.title == "上限" }
+               && controls(NSSwitch.self).contains { $0.accessibilityLabel() == "Gemini CLI" && $0.state == .on },
+               "profile names come from settings, not IDs; master switch remains")
+        for text in ["就绪", "等待采集", "未找到配置", "配置为空", "配置不安全", "需要登录", "暂不可用", "账号重复", "已关闭", "状态未知", "账号已变化，请重新开启"] {
+            expect(labels().contains(text), "localized account state: " + text)
+        }
+        let title = controls(NSTextField.self).first { $0.stringValue == name }!
+        let scroll = controls(OverlayScroll.self).first!
+        title.scrollToVisible(title.bounds)
+        expect(scroll.documentVisibleRect.minY > 0 && title.visibleRect.contains(title.bounds),
+               "last profile reachable by vertical scrolling")
+        expect(title.lineBreakMode == .byTruncatingMiddle && title.toolTip == name,
+               "a long profile name keeps its ends and full tooltip")
+        func toggle(_ label: String) -> NSSwitch {
+            let item = controls(NSSwitch.self).first { $0.accessibilityLabel() == label }
+            expect(item != nil, "account switch: " + label)
+            return item!
+        }
+        let change = toggle(name)
+        expect(change.state == .off && toggle("原生 agy").state == .on && writes.count == 3,
+               "changed profiles remain off until explicitly re-enabled")
+        change.scrollToVisible(change.bounds)
+        change.state = .on
+        NSApp.sendAction(change.action!, to: change.target, from: change)
+        try await waitFor("已保存")
+        let sent = writes.last!, caps = dictionary(sent["caps"])
+        expect(writes.count == 4 && sent.count == 6 && sent["action"] as? String == "geminiAccount"
+               && sent["revision"] as? String == "c-4" && sent["id"] as? String == id
+               && sent["enabled"] as? Bool == true && sent["plan"] as? String == "ultra-5x"
+               && caps.count == 2 && caps["5h"] is NSNull && caps["7d"] as? Double == 62.5,
+               "re-enabling sends just that row with original plan and both caps")
+        let confirmed = toggle(name)
+        expect(confirmed.state == .on && confirmed.visibleRect.contains(confirmed.bounds)
+               && !labels().contains("账号已变化，请重新开启"), "show the acknowledged row without losing scroll position")
+
+        tap("编辑 " + name)
+        let hour = input("5 小时上限（%）"), week = input("每周上限（%）")
+        let menu = controls(NSPopUpButton.self).first { $0.accessibilityLabel() == "套餐" }
+        expect(menu?.itemTitles == ["未知", "Pro", "Ultra", "Ultra 5×", "Ultra 20×"] && menu?.title == "Ultra 5×"
+               && hour.stringValue.isEmpty && hour.placeholderString == "100" && week.stringValue == "62.5"
+               && labels().contains("原生 agy") && !toggle("Gemini CLI").isEnabled,
+               "edit just one profile in the list with plan and independent caps")
+        let save = controls(CommitButton.self).first!
+        expect(save.visibleRect.contains(save.bounds) && hour.visibleRect.contains(hour.bounds)
+               && menu!.visibleRect.contains(menu!.bounds), "expanding the last row reveals its entire form")
+        hour.stringValue = "100.01"
+        tap("保存")
+        expect(writes.count == 4 && labels().contains { $0.contains("0.01") }, "validate new caps before sending")
+        hour.stringValue = " 80.25 "
+        week.stringValue = ""
+        menu!.selectItem(withTitle: "Ultra 20×")
+        editor.update(prefs, snapshot, busy: true)
+        expect(input("5 小时上限（%）") === hour, "snapshot sync leaves the profile draft untouched")
+        tap("保存")
+        try await waitFor("已保存")
+        let edit = writes.last!, newCaps = dictionary(edit["caps"])
+        expect(writes.count == 5 && edit.count == 6 && edit["action"] as? String == "geminiAccount"
+               && edit["revision"] as? String == "c-5" && edit["id"] as? String == id
+               && edit["enabled"] as? Bool == true && edit["plan"] as? String == "ultra-20x"
+               && newCaps.count == 2 && newCaps["5h"] as? Double == 80.25 && newCaps["7d"] is NSNull,
+               "the edited profile uses the latest revision, selected tier and explicit null")
+        tap("编辑 " + name)
+        expect(input("5 小时上限（%）").stringValue == "80.25" && input("每周上限（%）").stringValue == ""
+               && controls(NSPopUpButton.self).first?.title == "Ultra 20×", "reload server-acknowledged row values")
+        let draft = toggle(name)
+        draft.state = .off
+        tap("取消")
+        expect(writes.count == 5 && toggle(name).state == .on, "cancel discards the row draft")
+        tap("编辑 " + name)
+        toggle(name).state = .off
+        input("5 小时上限（%）").stringValue = ""
+        accounts!.reverse()
+        tap("保存")
+        try await waitFor("已保存")
+        let reset = dictionary(writes.last!["caps"])
+        expect(writes.count == 6 && writes.last!["enabled"] as? Bool == false && reset["5h"] is NSNull
+               && reset["7d"] is NSNull && toggle(name).state == .off && toggle("原生 agy").state == .on,
+               "disable one profile and clear both overrides without touching siblings")
+        let moved = toggle(name)
+        expect(moved.visibleRect.contains(moved.bounds), "keep the saved account visible when the reply changes its rank")
+
+        accounts = Array(accounts!.reversed().prefix(3))
+        tap("重新载入")
+        try await waitFor("Gemini CLI")
+        let card = toggle("Gemini CLI").superview!
+        expect(card.visibleRect.contains(card.bounds), "three Gemini profiles and a gateway fit without clipping")
+        tap("编辑 agys / demo-1")
+        let expanded = toggle("Gemini CLI").superview!
+        expect(expanded.frame.height + 36 <= scroll.contentSize.height, "expanded list leaves room for its heading")
     }
     @MainActor static func main() async throws {
         var calls = [URLRequest]()
@@ -469,7 +583,7 @@ import Foundation
         expect(actions.contains { $0.title == "同步读数" } && !actions.contains { $0.toolTip?.hasPrefix("刷新 ") == true },
                "one read-only sync action without account or provider refreshes")
         try await manageSettings(current, remote)
-        try await manageGeminiCaps(current, remote)
+        try await manageGemini(current, remote)
         settings.server = nil
         expect(try JSONDecoder().decode(Preferences.self, from: legacy) == settings, "local preferences preserved")
         var store = [String: String]()

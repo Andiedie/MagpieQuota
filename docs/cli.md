@@ -18,7 +18,7 @@ quotapace --all --json
 
 进度条填充表示已用，`│` 是匀速位置，`┆` 是低于原始额度的上限。单个账号的进度条用原始额度作刻度。上限 80%、原始已用 48% 时，有效额度已用 60%。红色表示消耗偏快，绿色表示有富余。`≈` 表示估算，`—` 表示缺少读数。重置变化按额度池的百分点计算，假设期间没有新增消耗。Fable 独立预测，实际可用量同时受通用周额度限制。全局日历只列通用周额度。
 
-上限来自各来源自己的设置：Claude 和 Codex 读 Magpie 的账号上限；服务器上的 Gemini CLI 在 QuotaPace 的「设置 → 来源 → Gemini CLI → 上限」分别设置 5 小时和每周百分比，两项互相独立，留空按 100% 计算。在 Magpie 手动停用的账号不会出现在查询结果、汇总或预测中；系统自动临时停用仍照常显示。
+上限来自各来源自己的设置：Claude 和 Codex 读 Magpie 的账号上限；服务器上的 Gemini CLI 在 QuotaPace 的「设置 → 来源 → Gemini CLI」按账号分别设置 5 小时和每周百分比，两项互相独立，留空按 100% 计算。在 Magpie 手动停用的账号不会出现在查询结果、汇总或预测中；系统自动临时停用仍照常显示。
 
 - `--used` 或 `--remaining` 只改变这次的文字输出。剩余视角下，重置恢复 10 个百分点显示 `+10%`，已用视角下显示 `-10%`。
 - `--hide-email` 将邮箱、代号和账号标识替换成供应商内的编号，也适用于 JSON、重置卡和日历。编号可能随账号排序变化。向别人分享前建议打开此选项。
@@ -55,6 +55,8 @@ quotapace calendar --json --hide-email | jq '.events[] | {at, provider, recovery
 - 有消耗但没有重置时间时，`missing_reset_time` 只影响该窗口的配速和预测。重置后等待新的实测值时显示 `estimated`，并保留估算标记。
 - `stale` 可能仅表示读数已超过自动刷新间隔。查看 `refresh_failed`、`source_unavailable`、`login_required` 和 `no_enabled_accounts` 区分刷新失败、来源不可用、需要登录和没有启用账号的情况。不要仅凭 `stale` 触发登录或重试。
 - 账号都在 Magpie 手动停用时，供应商 `status` 为 `missing`，`issues` 包含 `no_enabled_accounts`（没有启用的账号），`accountCount` 为 0。
+
+在支持 [agys](../Server/README.md#gemini-profiles) 的采集服务器上，`quotapace gemini --json` 仍读取同一个 Gemini 额度池。`accounts` 仅包含已启用且去重后的账号。`gemini_partial` 表示部分入口缺少可计入的读数；`refresh_failed` 表示刷新未成功，可能包含上次实测值。请在来源设置中检查登录和启用状态。CLI 不读取 OAuth 文件。
 
 ## 数据来源与安装
 

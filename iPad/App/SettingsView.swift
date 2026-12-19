@@ -189,18 +189,18 @@ private struct SaveRow: View {
     }
 }
 
-private struct SourceSettings: View {
+struct SourceSettings: View {
     let settings: ServerSettings
     @EnvironmentObject private var model: Dashboard
     @EnvironmentObject private var editor: SettingsController
     @State private var edit: ServerSettings.Source?
-    @State private var capsEditing = false
+    @State private var geminiDraft: ServerSettings.GeminiDraft?
 
     var body: some View {
         if let edit {
             SourceEditor(source: edit) { self.edit = nil }
-        } else if capsEditing && settings.geminiCaps != nil {
-            GeminiCapsEditor(settings: settings) { capsEditing = false }
+        } else if let geminiDraft {
+            GeminiEditor(draft: geminiDraft) { self.geminiDraft = nil }
         } else {
             VStack(alignment: .leading, spacing: 22) {
                 HStack {
@@ -234,55 +234,97 @@ private struct SourceSettings: View {
                         }.font(.subheadline)
                     }.settingsCard()
                 }
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Gemini CLI").font(.headline)
-                        Text("由服务器独立采集").font(.subheadline).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Gemini CLI").font(.headline)
+                            if settings.geminiAccounts == nil {
+                                Text("由服务器独立采集").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if let caps = settings.geminiCaps {
+                            Button("上限") { geminiDraft = .init(legacy: caps) }
+                        }
+                        Toggle("", isOn: Binding(get: { settings.geminiEnabled }, set: { enabled in
+                            Task { await editor.apply(.gemini(enabled), model: model) }
+                        })).labelsHidden().accessibilityLabel("Gemini CLI")
                     }
-                    Spacer()
-                    if settings.geminiCaps != nil {
-                        Button("上限") { capsEditing = true }
+                    if let rows = settings.geminiAccounts {
+                        if rows.isEmpty {
+                            Text("暂未发现账号").font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            Text(settings.geminiEnabled ? "新账号默认关闭，开启后由服务器采集。" : "总开关已关闭，服务器暂停采集。")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            ForEach(rows) { row in
+                                Divider()
+                                geminiRow(row)
+                            }
+                        }
                     }
-                    Toggle("", isOn: Binding(get: { settings.geminiEnabled }, set: { enabled in
-                        Task { await editor.apply(.gemini(enabled), model: model) }
-                    })).labelsHidden().accessibilityLabel("Gemini CLI")
                 }.settingsCard()
             }
         }
     }
+
+    private func geminiRow(_ row: ServerSettings.GeminiAccount) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Text(verbatim: row.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("编辑") { geminiDraft = .init(row) }
+                    .fixedSize().frame(minHeight: 44).accessibilityLabel("编辑 \(row.name)")
+                Toggle(row.name, isOn: Binding(get: { row.isOn }, set: { enabled in
+                    var draft = row
+                    draft.enabled = enabled
+                    Task { await editor.apply(.geminiAccount(draft), model: model) }
+                })).labelsHidden()
+            }
+            Text(row.stateLabel).foregroundStyle(row.state == "changed" ? Color.orange : .secondary)
+            Text(row.summary).foregroundStyle(.secondary).monospacedDigit()
+        }.font(.subheadline)
+    }
 }
 
-private struct GeminiCapsEditor: View {
-    let settings: ServerSettings
+struct GeminiEditor: View {
+    @State var draft: ServerSettings.GeminiDraft
     let dismiss: () -> Void
-    @State private var short: String
-    @State private var weekly: String
     @State private var invalid = false
     @EnvironmentObject private var editor: SettingsController
     @EnvironmentObject private var model: Dashboard
 
-    init(settings: ServerSettings, dismiss: @escaping () -> Void) {
-        self.settings = settings
-        self.dismiss = dismiss
-        _short = State(initialValue: ServerSettings.capText(settings.geminiCaps?.short))
-        _weekly = State(initialValue: ServerSettings.capText(settings.geminiCaps?.weekly))
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Text("Gemini 上限").font(.title2.bold())
+            if let row = Binding($draft.row) {
+                Text(verbatim: row.wrappedValue.name).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle("开启账号", isOn: row.enabled)
+                    if row.wrappedValue.state == "changed" {
+                        Text(row.wrappedValue.stateLabel).font(.footnote).foregroundStyle(.orange)
+                    }
+                    Divider()
+                    LabeledContent("套餐") {
+                        Picker("套餐", selection: row.plan) {
+                            ForEach(ServerSettings.GeminiPlan.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }.pickerStyle(.menu).labelsHidden()
+                    }
+                }.settingsCard()
+            } else {
+                Text("Gemini 上限").font(.title2.bold())
+            }
             VStack(alignment: .leading, spacing: 14) {
                 LabeledContent("5 小时额度（%）") {
-                    TextField("100", text: $short).textFieldStyle(.roundedBorder)
+                    TextField("100", text: $draft.short).textFieldStyle(.roundedBorder).frame(width: 96)
                         .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        .accessibilityLabel("5 小时额度（%）").onChange(of: short) { _, _ in invalid = false }
+                        .accessibilityLabel("5 小时额度（%）").onChange(of: draft.short) { _, _ in invalid = false }
                 }
                 Divider()
                 LabeledContent("每周额度（%）") {
-                    TextField("100", text: $weekly).textFieldStyle(.roundedBorder)
+                    TextField("100", text: $draft.weekly).textFieldStyle(.roundedBorder).frame(width: 96)
                         .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        .accessibilityLabel("每周额度（%）").onChange(of: weekly) { _, _ in invalid = false }
+                        .accessibilityLabel("每周额度（%）").onChange(of: draft.weekly) { _, _ in invalid = false }
                 }
+                Text("两项上限分别设置，留空按 100% 计算。").font(.footnote).foregroundStyle(.secondary)
             }.settingsCard()
             if invalid {
                 Text("额度上限需为 0.01 到 100 之间的百分比，最多两位小数。")
@@ -294,10 +336,9 @@ private struct GeminiCapsEditor: View {
 
     private func save() {
         do {
-            let shortCap = try ServerSettings.parseCap(short)
-            let weeklyCap = try ServerSettings.parseCap(weekly)
+            let action = try draft.action()
             Task {
-                if await editor.apply(.geminiCaps(shortCap, weeklyCap), model: model) { dismiss() }
+                if await editor.apply(action, model: model) { dismiss() }
             }
         } catch {
             invalid = true

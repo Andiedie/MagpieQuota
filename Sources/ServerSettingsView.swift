@@ -85,12 +85,12 @@ final class ServerSettingsView: NSView {
         list.text(error.localizedDescription, 0, 46, width, 14, .medium, muted, .center)
         list.button(200, 84, 146, "重新载入", "arrow.clockwise", blue: true) { [weak self] in self?.load() }
     }
-    private func submit(_ data: Data?, message: String = "已保存到服务器", test: Bool = false) {
+    private func enabled(_ view: NSView) -> [NSControl] {
+        if let c = view as? NSControl { return c.isEnabled ? [c] : [] }
+        return view.subviews.flatMap(enabled)
+    }
+    private func submit(_ data: Data?, message: String = "已保存到服务器", test: Bool = false, reveal: String? = nil) {
         guard task == nil else { return }
-        func enabled(_ view: NSView) -> [NSControl] {
-            if let c = view as? NSControl { return c.isEnabled ? [c] : [] }
-            return view.subviews.flatMap(enabled)
-        }
         let controls = enabled(list)
         for c in controls { c.isEnabled = false }
         tabs?.isEnabled = false
@@ -108,7 +108,7 @@ final class ServerSettingsView: NSView {
                 let next = try await request(link, data)
                 guard let self, !Task.isCancelled else { return }
                 self.state = next
-                if !test { self.render() }
+                if !test { self.render(reveal: reveal) }
                 self.notify(message)
             } catch {
                 guard let self, !Task.isCancelled else { return }
@@ -131,11 +131,24 @@ final class ServerSettingsView: NSView {
             }
         }
     }
-    private func render() {
+    private func render(editing: SharedSettings.GeminiAccount? = nil, reveal: String? = nil) {
+        let offset = scroll.contentView.bounds.minY
         clear()
         guard let state else { return }
         switch page {
-        case 0: sources(state)
+        case 0:
+            let row = sources(state, editing: editing?.id, reveal: reveal)
+            if state.geminiAccounts != nil {
+                let limit = max(0, list.frame.height - scroll.contentSize.height)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: min(offset, limit)))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            if let editing, let row {
+                // Don't let another source write replace an unfinished inline draft.
+                for c in enabled(list) where c is NSButton || c is NSSwitch { c.isEnabled = false }
+                editGemini(row, editing)
+            }
+            if let row { row.scrollToVisible(row.bounds) }
         case 1: refreshPolicy(state)
         default: break
         }
@@ -165,14 +178,16 @@ final class ServerSettingsView: NSView {
         return field
     }
     private func heading(_ title: String) { list.text(title, 0, 11, 310, 15, .semibold) }
-    private func saveBar(_ y: CGFloat, save: @escaping () -> Void) {
-        list.text("保存后对所有已连接设备生效", 0, y + 7, 262, 12, .regular, muted)
-        list.button(408, y, 62, "取消", h: 30) { [weak self] in self?.render() }.keyEquivalent = "\u{1b}"
-        let button = CommitButton(frame: NSRect(x: 477, y: y, width: 69, height: 32), save: save)
-        list.addSubview(button)
-        list.frame.size.height = max(list.frame.height, y + 40)
+    private func saveBar(_ y: CGFloat, in row: NSView? = nil, save: @escaping () -> Void) {
+        let parent = row ?? list, inset: CGFloat = row == nil ? 0 : 14
+        let hint = row == nil ? "保存后对所有已连接设备生效" : "上限留空按 100% 计算，保存后对所有设备生效"
+        parent.text(hint, inset, y + 7, 355, 12, .regular, muted)
+        parent.button(408 - inset, y, 62, "取消", h: 30) { [weak self] in self?.render() }.keyEquivalent = "\u{1b}"
+        let button = CommitButton(frame: NSRect(x: 477 - inset, y: y, width: 69, height: 32), save: save)
+        parent.addSubview(button)
+        if row == nil { list.frame.size.height = max(list.frame.height, y + 40) }
     }
-    private func sources(_ state: SharedSettings) {
+    private func sources(_ state: SharedSettings, editing: String?, reveal: String?) -> Surface? {
         heading("Magpie 来源")
         list.button(337, 6, 92, "重新载入", "arrow.clockwise", blue: true) { [weak self] in self?.load() }
         list.button(435, 6, 111, "添加来源", "plus", blue: true) { [weak self] in
@@ -201,21 +216,39 @@ final class ServerSettingsView: NSView {
         }
         list.text("独立采集", 0, y + 4, 230, 12, .medium, muted)
         y += 30
-        let cli = card(y, 76)
-        cli.logo("gemini", 14, 26, 22)
-        cli.text("Gemini CLI", 48, 17, 230, 15, .semibold)
-        cli.text("服务器本机", 48, 40, 223, 12, .regular, muted)
-        if state.geminiCaps != nil {
+        let accounts = state.geminiAccounts
+        let inset: CGFloat = accounts == nil ? 17 : 10
+        let cli = card(y, 42 + 2 * inset)
+        var focusedRow: Surface?
+        cli.logo("gemini", 14, inset + 9, 22)
+        cli.text("Gemini CLI", 48, inset, 230, 15, .semibold)
+        let summary = accounts.map { $0.isEmpty ? " · 暂未发现账号" : " · 已开启 \($0.filter(\.enabled).count)/\($0.count) 个账号" }
+        cli.text("服务器本机" + (summary ?? ""), 48, inset + 23, 340, 12, .regular, muted)
+        cli.addSubview(SwitchView(493, inset + 8, "Gemini CLI", state.geminiEnabled) { [weak self] enabled in
+            self?.save(["action": "gemini", "enabled": enabled])
+        })
+        if let accounts {
+            for account in accounts {
+                let open = account.id == editing
+                let row = Surface(frame: NSRect(x: 0, y: cli.frame.height, width: width, height: open ? 208 : 54))
+                cli.frame.size.height += row.frame.height
+                cli.addSubview(row)
+                row.line(0, 14)
+                let title = row.text(account.name, 14, 7, 260, 14, .medium)
+                title.lineBreakMode = .byTruncatingMiddle
+                row.text(account.stateLabel, 282, 8, 146, 12, .medium,
+                         account.state == "changed" ? .systemOrange : muted, .right)
+                if open || account.id == reveal { focusedRow = row }
+                if !open { geminiRow(row, account) }
+            }
+        } else if state.geminiCaps != nil {
             cli.button(408, 22, 62, "上限", nil, "Gemini 上限", blue: true, h: 28, size: 12) {
                 [weak self] in
                 guard let self, let current = self.state else { return }
                 self.editGeminiCaps(current)
             }
         }
-        cli.addSubview(SwitchView(493, 25, "Gemini CLI", state.geminiEnabled) { [weak self] enabled in
-            self?.save(["action": "gemini", "enabled": enabled])
-        })
-        y += 92
+        y += cli.frame.height + 16
         list.text("共享设置", 0, y, 230, 12, .medium, muted)
         let info = card(y + 25, 86)
         info.text("保存到", 14, 13, 94)
@@ -223,6 +256,49 @@ final class ServerSettingsView: NSView {
         info.line(43, 14)
         info.text("生效范围", 14, 57, 98)
         info.text("所有已连接设备", 114, 57, 418, 12, .regular, muted, .right)
+        return focusedRow
+    }
+    private let plans = [("unknown", "未知"), ("pro", "Pro"), ("ultra", "Ultra"),
+                         ("ultra-5x", "Ultra 5×"), ("ultra-20x", "Ultra 20×")]
+    private func geminiRow(_ row: Surface, _ account: SharedSettings.GeminiAccount) {
+        let plan = plans.first { $0.0 == account.plan }?.1 ?? "未知"
+        let short = capText(account.caps.short ?? 100), weekly = capText(account.caps.weekly ?? 100)
+        row.text("\(plan) · 5 小时上限 \(short)% · 每周上限 \(weekly)%", 14, 29, 414, 12, .regular, muted)
+        row.button(437, 14, 48, "编辑", nil, "编辑 " + account.name, blue: true) { [weak self] in
+            self?.render(editing: account)
+        }
+        row.addSubview(SwitchView(493, 14, account.name, account.enabled) { [weak self] enabled in
+            var draft = account
+            draft.enabled = enabled
+            self?.save(draft.change)
+        })
+    }
+    private func editGemini(_ row: Surface, _ account: SharedSettings.GeminiAccount) {
+        let toggle = NSSwitch(frame: NSRect(x: 493, y: 8, width: 40, height: 25))
+        toggle.setAccessibilityLabel(account.name)
+        toggle.state = account.enabled ? .on : .off
+        row.addSubview(toggle)
+        row.text("套餐", 14, 50, 165, 13, .medium)
+        let plan = NSPopUpButton(frame: NSRect(x: 194, y: 42, width: 340, height: 30), pullsDown: false)
+        plan.setAccessibilityLabel("套餐")
+        for (key, label) in plans {
+            plan.addItem(withTitle: label)
+            plan.lastItem?.representedObject = key
+            if key == account.plan { plan.selectItem(withTitle: label) }
+        }
+        row.addSubview(plan)
+        let short = field(row, 74, "5 小时上限（%）", capText(account.caps.short), hint: "100")
+        let weekly = field(row, 114, "每周上限（%）", capText(account.caps.weekly), hint: "100")
+        saveBar(165, in: row) { [weak self] in
+            guard let self, let selected = plan.selectedItem?.representedObject as? String else { return }
+            do {
+                var draft = account
+                draft.enabled = toggle.state == .on
+                draft.plan = selected
+                draft.caps = try .init(shortText: short.stringValue, weeklyText: weekly.stringValue)
+                self.save(draft.change)
+            } catch { self.notify(error.localizedDescription, error: true) }
+        }
     }
     private func capText(_ value: Double?) -> String {
         guard let value else { return "" }
@@ -342,8 +418,26 @@ final class ServerSettingsView: NSView {
         guard let state else { return }
         var change = values
         change["revision"] = state.revision
-        do { submit(try JSONSerialization.data(withJSONObject: change)) }
+        do { submit(try JSONSerialization.data(withJSONObject: change), reveal: values["id"] as? String) }
         catch { notify("请检查服务器设置。", error: true) }
+    }
+}
+
+private extension SharedSettings.GeminiAccount {
+    var stateLabel: String {
+        switch state {
+        case "ready": return "就绪"
+        case "pending": return "等待采集"
+        case "missing": return "未找到配置"
+        case "empty": return "配置为空"
+        case "unsafe": return "配置不安全"
+        case "auth": return "需要登录"
+        case "unavailable": return "暂不可用"
+        case "duplicate": return "账号重复"
+        case "changed": return "账号已变化，请重新开启"
+        case "disabled": return "已关闭"
+        default: return "状态未知"
+        }
     }
 }
 

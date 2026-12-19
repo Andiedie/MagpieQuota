@@ -37,6 +37,43 @@ final class ContractTests: XCTestCase {
 }
 #endif
 struct Checks {
+    private static func checkGeminiLabels() throws {
+        let plans = ServerSettings.GeminiPlan.allCases
+        precondition(plans.map(\.rawValue) == ["unknown", "pro", "ultra", "ultra-5x", "ultra-20x"])
+        precondition(plans.map(\.title) == ["套餐未知", "Pro", "Ultra", "Ultra 5×", "Ultra 20×"])
+        let labels = ["ready": "就绪", "pending": "等待采集", "missing": "未找到配置", "empty": "配置为空",
+                      "unsafe": "配置不安全", "auth": "需要登录", "unavailable": "暂不可用", "duplicate": "账号重复",
+                      "changed": "账号已变化，请重新开启", "disabled": "已关闭", "future": "状态未知"]
+        for (state, label) in labels {
+            let data = Data(#"{"id":"native","name":"原生 agy","enabled":true,"plan":"ultra-20x","caps":{"5h":null,"7d":42.5},"state":"\#(state)"}"#.utf8)
+            let row = try Wire.decode(ServerSettings.GeminiAccount.self, data)
+            precondition(row.stateLabel == label && row.isOn == (state != "changed"))
+            precondition(row.summary == "Ultra 20× · 5 小时 100% · 每周 42.5%")
+        }
+        print("PASS Gemini state fallback, reconfirmation and plan / cap summaries")
+    }
+
+    private static func checkGeminiDraft() throws {
+        let changed = ServerSettings.GeminiAccount(id: "agys:Lab", name: "agys / Lab", state: "changed",
+                                                   enabled: true, plan: .ultra, caps: .init(weekly: 67.25))
+        var draft = ServerSettings.GeminiDraft(changed)
+        precondition(draft.short.isEmpty && draft.weekly == "67.25" && draft.row?.plan == .ultra)
+        draft.weekly = " "
+        draft.short = "55.5"
+        guard case .geminiAccount(let cleared) = try draft.action() else { preconditionFailure() }
+        precondition(!cleared.enabled && cleared.caps == .init(short: 55.5))
+        draft.row?.enabled = true
+        draft.row?.plan = .ultra20x
+        guard case .geminiAccount(let edited) = try draft.action() else { preconditionFailure() }
+        precondition(edited.id == changed.id && edited.enabled && edited.plan == .ultra20x)
+        precondition(changed.caps == .init(weekly: 67.25) && changed.plan == .ultra)
+        draft.weekly = "100.1"
+        precondition((try? draft.action()) == nil)
+        let legacy = ServerSettings.GeminiDraft(legacy: .init(short: 25))
+        guard case .geminiCaps(25, nil) = try legacy.action() else { preconditionFailure() }
+        print("PASS Gemini edits are independent, validate caps and require explicit re-enabling")
+    }
+
     private static func checkPoolIssues(at now: Date) throws {
         func pool(_ code: String, _ message: String, _ status: String = "stale", window: String? = nil) throws -> Pool {
             let scope = window.map { #", "window":"\#($0)""# } ?? ""
@@ -445,6 +482,69 @@ struct Checks {
         let legacyConfig = try Wire.decode(ServerSettings.self, Data(#"{"revision":"old","sources":[],"refresh":{"geminiEnabled":false,"staleMinutes":45}}"#.utf8))
         precondition(!legacyConfig.geminiEnabled && legacyConfig.staleMinutes == 45)
         precondition(legacyConfig.geminiCaps == nil)
+        try checkGeminiLabels()
+        try checkGeminiDraft()
+        precondition(settings.geminiAccounts == nil && legacyConfig.geminiAccounts == nil)
+        let multi = Data(#"""
+        {"revision":"g1","sources":[],"refresh":{"staleMinutes":30},"geminiEnabled":true,
+         "geminiCaps":{"5h":90,"7d":85},"geminiAccounts":[
+            {"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":65,"7d":null},"state":"ready"},
+            {"id":"agys:Lab","name":"agys / Lab","enabled":false,"plan":"unknown","caps":{"5h":null,"7d":42.5},"state":"changed"}]}
+        """#.utf8)
+        let gemini = try await Repository(store: store, client: Client { request in
+            precondition(request.httpMethod == "GET" && request.url?.path == "/prefix/v1/settings")
+            return (multi, 200)
+        }).settings(session: replacement)
+        guard let rows = gemini.geminiAccounts else { preconditionFailure("Gemini accounts missing") }
+        precondition(gemini.geminiEnabled && gemini.geminiCaps == nil)
+        precondition(rows.map(\.id) == ["native", "agys:Lab"] && rows.map(\.name) == ["原生 agy", "agys / Lab"])
+        precondition(rows[0].enabled && rows[0].plan == .pro && rows[0].caps == .init(short: 65))
+        precondition(!rows[1].enabled && rows[1].plan == .unknown && rows[1].caps == .init(weekly: 42.5))
+        precondition(rows[1].state == "changed")
+        let noRows = try Wire.decode(ServerSettings.self, Data(#"{"revision":"none","sources":[],"refresh":{},"geminiEnabled":false,"geminiAccounts":[],"geminiCaps":{"7d":70}}"#.utf8))
+        precondition(noRows.geminiAccounts?.isEmpty == true && noRows.geminiCaps == nil)
+        print("PASS optional Gemini accounts, explicit empty list and no legacy cap inheritance")
+        var draft = rows[1]
+        draft.enabled = true
+        draft.plan = .ultra5x
+        draft.caps = .init()
+        let writerGemini = Repository(store: store, client: Client { request in
+            precondition(request.httpMethod == "POST" && request.url?.path == "/prefix/v1/settings")
+            let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            precondition(Set(json.keys) == ["action", "revision", "id", "enabled", "plan", "caps"])
+            precondition(json["action"] as? String == "geminiAccount" && json["revision"] as? String == "g1")
+            precondition(json["id"] as? String == "agys:Lab" && json["enabled"] as? Bool == true)
+            precondition(json["plan"] as? String == "ultra-5x")
+            let caps = json["caps"] as! [String: Any]
+            precondition(Set(caps.keys) == ["5h", "7d"] && caps["5h"] is NSNull && caps["7d"] is NSNull)
+            return (Data(#"""
+            {"revision":"g2","sources":[],"refresh":{},"geminiEnabled":true,"geminiAccounts":[
+                {"id":"agys:Lab","name":"agys / Lab","enabled":true,"plan":"ultra-5x","caps":{"5h":null,"7d":null},"state":"pending"},
+                {"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":65,"7d":null},"state":"ready"}]}
+            """#.utf8), 200)
+        })
+        let reloaded = try await writerGemini.settings(session: replacement, change: gemini.change(.geminiAccount(draft)))
+        precondition(reloaded.revision == "g2" && reloaded.geminiAccounts?.last == rows[0])
+        precondition(reloaded.geminiAccounts?.first?.state == "pending" && reloaded.geminiAccounts?.first?.plan == .ultra5x)
+        for row in rows {
+            let data = try reloaded.change(.geminiAccount(row)).body()
+            let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+            precondition(json["id"] as? String == row.id && json["enabled"] as? Bool == row.enabled)
+            precondition(json["revision"] as? String == "g2" && json["plan"] as? String == row.plan.rawValue)
+            let caps = json["caps"] as! [String: Any]
+            precondition((caps["5h"] as? Double) == row.caps.short && (caps["5h"] is NSNull) == (row.caps.short == nil))
+            precondition((caps["7d"] as? Double) == row.caps.weekly && (caps["7d"] is NSNull) == (row.caps.weekly == nil))
+        }
+        precondition((try? noRows.change(.geminiAccount(draft)).body()) == nil)
+        precondition((try? settings.change(.geminiAccount(draft)).body()) == nil)
+        precondition((try? gemini.change(.geminiCaps(30, nil)).body()) == nil)
+        for bad in [0, -1, 0.001, 100.01, Double.nan, Double.infinity] {
+            draft.caps = .init(short: bad)
+            precondition((try? gemini.change(.geminiAccount(draft)).body()) == nil)
+            draft.caps = .init(weekly: bad)
+            precondition((try? gemini.change(.geminiAccount(draft)).body()) == nil)
+        }
+        print("PASS single Gemini row write, explicit nullable caps, identity and revision after reorder")
         let defaults = try Wire.decode(ServerSettings.self, Data(#"{"revision":"new","sources":[],"geminiEnabled":false,"refresh":{"geminiEnabled":true}}"#.utf8))
         precondition(!defaults.geminiEnabled && defaults.staleMinutes == 30)
         for (status, expected) in [(403, ServiceError.readOnly), (404, .unsupported), (409, .conflict),

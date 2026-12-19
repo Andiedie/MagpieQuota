@@ -197,12 +197,17 @@ import AppKit
         let shared = #"""
             {"revision":"demo","geminiEnabled":true,"refresh":{"staleMinutes":30},
              "geminiCaps":{"5h":null,"7d":60},
+             "geminiAccounts":[
+                {"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":null,"7d":60},"state":"ready"},
+                {"id":"agys:studio","name":"agys / studio","enabled":true,"plan":"ultra-5x","caps":{"5h":80,"7d":null},"state":"pending"},
+                {"id":"agys:research","name":"agys / research","enabled":false,"plan":"unknown","caps":{"5h":null,"7d":null},"state":"changed"}],
              "sources":[{"id":"local","name":"本机 Magpie","url":"http://127.0.0.1:3425","enabled":true,
                          "prefix":"","providers":["claude","codex"],"hasKey":false}]}
             """#
+        var payload = Data(shared.utf8)
         let settings = SettingsWindow(prefs: server, snapshot: remote, apply: { _ in }, discover: {},
             login: LoginItem(status: { .notRegistered }, set: { _ in }, openSettings: {}),
-            manage: { _, _ in try JSONDecoder().decode(SharedSettings.self, from: Data(shared.utf8)) })
+            manage: { _, _ in try JSONDecoder().decode(SharedSettings.self, from: payload) })
         func hasSource(_ view: NSView) -> Bool {
             (view as? NSTextField)?.stringValue == "本机 Magpie" || view.subviews.contains(where: hasSource)
         }
@@ -214,7 +219,39 @@ import AppKit
             let surface = settings.window!.contentView!
             settings.window!.contentView = nil
             try save(surface, "server-settings-\(tab)")
+            if tab == 0 {
+                func children(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(children) }
+                func focusGemini() {
+                    let toggles = children(surface).compactMap { $0 as? NSSwitch }
+                    let card = toggles.first { $0.accessibilityLabel() == "Gemini CLI" }!.superview!
+                    if children(card).contains(where: { $0 is CommitButton }) {
+                        let scroll = card.enclosingScrollView!
+                        scroll.contentView.scroll(to: NSPoint(x: 0, y: card.frame.minY - 34))
+                        scroll.reflectScrolledClipView(scroll.contentView)
+                    }
+                    precondition(card.visibleRect.contains(card.bounds))
+                    precondition(toggles.first { $0.accessibilityLabel() == "agys / research" }?.state == .off)
+                }
+                focusGemini()
+                let actions = buttons(in: surface)
+                precondition(!actions.contains { $0.title == "上限" })
+                app.appearance = NSAppearance(named: .darkAqua)
+                try save(surface, "server-gemini-accounts")
+                app.appearance = NSAppearance(named: .aqua)
+                actions.first { $0.toolTip == "编辑 agys / studio" }!.performClick(nil)
+                focusGemini()
+                let form = children(surface)
+                precondition(form.compactMap { $0 as? NSPopUpButton }.first?.title == "Ultra 5×")
+                precondition(form.compactMap { $0 as? NSTextField }.filter(\.isEditable).map(\.stringValue) == ["80", ""])
+                try save(surface, "server-gemini-account-edit")
+                app.appearance = NSAppearance(named: .darkAqua)
+                try save(surface, "server-gemini-account-edit-dark")
+                app.appearance = NSAppearance(named: .aqua)
+            }
         }
+        var legacy = try JSONSerialization.jsonObject(with: payload) as! JSON
+        legacy.removeValue(forKey: "geminiAccounts")
+        payload = try JSONSerialization.data(withJSONObject: legacy)
         settings.render(0)
         func buttons(in view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap { buttons(in: $0) }
@@ -225,12 +262,10 @@ import AppKit
         {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
-        if let caps = buttons(in: settings.window!.contentView!).first(where: { $0.title == "上限" }) {
-            caps.performClick(nil)
-            let pane = settings.window!.contentView!
-            settings.window!.contentView = nil
-            try save(pane, "server-gemini-caps")
-        }
+        let pane = settings.window!.contentView!
+        buttons(in: pane).first { $0.title == "上限" }!.performClick(nil)
+        settings.window!.contentView = nil
+        try save(pane, "server-gemini-caps")
         for dark in [false, true] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let strip = Surface(frame: NSRect(x: 0, y: 0, width: 350, height: 112))

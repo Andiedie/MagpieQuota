@@ -150,8 +150,8 @@ class SurfaceTests(unittest.TestCase):
 
     def test_matching_version_across_targets(self):
         project = source("QuotaPace.xcodeproj/project.pbxproj")
-        self.assertEqual(project.count("MARKETING_VERSION = 1.0.6;"), 6)
-        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 7;"), 6)
+        self.assertEqual(project.count("MARKETING_VERSION = 1.1.0;"), 6)
+        self.assertEqual(project.count("CURRENT_PROJECT_VERSION = 8;"), 6)
 
     def test_offline_about_uses_installed_version(self):
         settings = source("App/SettingsView.swift")
@@ -308,15 +308,29 @@ class SurfaceTests(unittest.TestCase):
         settings = source("App/SettingsView.swift")
         sources = settings.split("struct SourceSettings:")[1].split("struct SourceEditor:")[0]
         self.assertEqual(sources.count('Button("上限")'), 1)
-        self.assertIn("if settings.geminiCaps != nil", sources)
+        self.assertIn("if let caps = settings.geminiCaps", sources)
+        self.assertIn(".init(legacy: caps)", sources)
         self.assertIn('Text("Gemini 上限")', sources)
         for label in ["5 小时额度（%）", "每周额度（%）"]:
             self.assertIn(label, sources)
         self.assertEqual(sources.count('TextField("100"'), 2)
         self.assertNotIn("账号上限", sources)
         self.assertNotIn("沿用账号上限", sources)
-        self.assertIn(".geminiCaps(", sources)
+        self.assertIn("try draft.action()", sources)
+        self.assertIn(".geminiCaps(", source("Shared/Settings.swift"))
         self.assertIn(".accessibilityLabel(\"Gemini CLI\")", sources)
+
+    def test_gemini_rows_and_editor_use_the_shared_settings_flow(self):
+        settings = source("App/SettingsView.swift")
+        sources = settings.split("struct SourceSettings:")[1].split("struct SourceEditor:")[0]
+        self.assertRegex(settings, r"ScrollView \{\s*Group \{\s*switch page \{\s*case .sources: SourceSettings")
+        for item in ["if let rows = settings.geminiAccounts", "ForEach(rows)", "Text(verbatim: row.name)",
+                     "row.stateLabel", "row.summary", "row.isOn", ".geminiAccount(", "暂未发现账号",
+                     "新账号默认关闭", "暂停采集", 'Toggle("开启账号"', 'Picker("套餐"', "GeminiPlan.allCases",
+                     "留空按 100%", "SaveRow(", "editor.apply("]:
+            self.assertIn(item, sources)
+        self.assertIn('LabeledContent("套餐")', sources)
+        self.assertNotRegex(sources, r"Text\((verbatim: )?row\.id|@AppStorage")
 
     def test_connect_only_when_disconnected(self):
         app = source("App/QuotaPaceApp.swift")

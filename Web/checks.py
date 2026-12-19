@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT.parent))
 sys.path.insert(0, str(ROOT.parent / "Server"))
 import preferences
 from service import Handler, LocalServer, Store, save
+from Web.tests.gemini import check_gemini_accounts
 from Web.tests.issues import check_issues
 from Web.tests.wallet import check_wallet, refresh, replay
 
@@ -65,6 +66,13 @@ class Site(Handler, SimpleHTTPRequestHandler):
         # successful, authenticated data responses on this local test server.
         if code == 200 and self.path == "/web/data":
             body = getattr(self.server.store, "fixture_response", body)
+        store = self.server.store
+        if code == 200 and self.path == "/web/settings" and hasattr(store, "fixture_gemini"):
+            accounts = store.fixture_gemini
+            if accounts is None:
+                body.pop("geminiAccounts", None)  # Older servers only support geminiCaps.
+            else:
+                body["geminiAccounts"] = accounts
         return super().send_json(code, body, cookie=cookie)
 
     def do_GET(self):
@@ -299,6 +307,9 @@ def check_refresh(page, store, engine, out):
 
 
 def check_gemini_caps(page, store, engine, out):
+    store.fixture_gemini = None
+    page.get_by_role("button", name="关闭设置").click()
+    page.get_by_role("button", name="设置", exact=True).click()
     status = page.locator("#settings-message")
     page.get_by_role("button", name="上限", exact=True).click()
     expect(page.locator("#editor h2")).to_have_text("Gemini 上限")
@@ -374,6 +385,7 @@ def check_gemini_caps(page, store, engine, out):
     expect(weekly).to_have_value("")
     page.get_by_role("button", name="取消", exact=True).click()
     expect(page.locator("#editor h2")).to_have_text("Magpie 来源")
+    del store.fixture_gemini
 
 
 def check_offline(page, store):
@@ -411,7 +423,7 @@ def check_about(page, container, out=None):
     button.click()
     dialog = page.get_by_role("dialog", name="关于 QuotaPace")
     expect(dialog).to_be_visible()
-    expect(dialog).to_contain_text("Web 版 1.6.4")
+    expect(dialog).to_contain_text("Web 版 1.7.0")
     assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
     if out:
         capture(page, out / f"{page.context.browser.browser_type.name}-about.png")
@@ -1197,7 +1209,7 @@ def check(engine, url, store, out, cert, secret):
             w for w in source["details"]["claude"]["accounts"][0]["windows"] if w["period"] == "7d"
         )
         expect(page.locator(".entry").first.locator('[data-period="7d"] .amount').first).to_have_text(
-            f'{int(week["rawUsedPct"] + 0.5)}%'
+            f"{int(week['rawUsedPct'] + 0.5)}%"
         )
         raw_expected = min(100, week["capPct"]) * min(100, max(0, week["expectedUsedPct"])) / 100
         raw_delta = min(100, max(0, week["rawUsedPct"])) - raw_expected
@@ -1284,6 +1296,7 @@ def check(engine, url, store, out, cert, secret):
         check_sources(page, store, engine.name, out)
         check_refresh(page, store, engine.name, out)
         check_gemini_caps(page, store, engine.name, out)
+        check_gemini_accounts(page, store, out, capture)
         page.locator('[data-tab="device"]').click()
         expect(page.locator('#options [data-mode="left"]')).to_have_attribute("aria-pressed", "true")
         if out:
@@ -1414,7 +1427,7 @@ def check(engine, url, store, out, cert, secret):
             cdp = context.new_cdp_session(page)
             assert not cdp.send("Page.getAppManifest")["errors"]
             assert not cdp.send("Page.getInstallabilityErrors")["installabilityErrors"]
-            assert page.evaluate("caches.keys()") == ["quotapace-ui-17"]
+            assert page.evaluate("caches.keys()") == ["quotapace-ui-18"]
             cached = page.evaluate(
                 "async () => (await (await caches.open((await caches.keys())[0])).keys()).map(r=>new URL(r.url).pathname)"
             )
@@ -1435,8 +1448,9 @@ def check(engine, url, store, out, cert, secret):
             engine.name,
             "branding, login, split view, email privacy, relative times, Fable, signed resets, "
             "wallet ownership, expiry, reordering, permissions, window and account issues, empty forecasts, "
-            "refresh, conflicts, local perspective, read-only, CSP, keyboard navigation, long titles, "
-            "responsive widths, offline recovery, logout confirmation and device change passed",
+            "Gemini accounts and legacy caps, refresh, conflicts, local perspective, read-only, CSP, "
+            "keyboard navigation, long titles, responsive widths, offline recovery, logout confirmation "
+            "and device change passed",
         )
     finally:
         browser.close()
@@ -1456,6 +1470,8 @@ def main():
     tls.load_cert_chain(args.cert, args.key)
     with (
         tempfile.TemporaryDirectory() as tmp,
+        patch("service.RULES", Path(tmp) / "rules.json"),  # Never load a developer's settings.
+        patch("service.discover", return_value=None),
         BrowserServer(("127.0.0.1", 0), Site) as api,
         sync_playwright() as p,
     ):

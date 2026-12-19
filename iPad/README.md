@@ -1,10 +1,10 @@
 # QuotaPace · iPadOS
 
-1.0.6（构建 7）使用 SwiftUI、WidgetKit 和 App Intents，最低支持 iPadOS 17。打开 `QuotaPace.xcodeproj`，选择共享方案 `QuotaPace`。工程不依赖第三方包。
+1.1.0（构建 8）使用 SwiftUI、WidgetKit 和 App Intents，最低支持 iPadOS 17。打开 `QuotaPace.xcodeproj`，选择共享方案 `QuotaPace`。工程不依赖第三方包。
 
 ## 安装与签名
 
-也可以从 [v1.6.4 release](https://github.com/Andiedie/QuotaPace/releases/tag/v1.6.4) 下载 `QuotaPace-iPad-SideStore-1.0.6.ipa`（SideStore 导入包，临时签名），由 SideStore 使用个人团队重新签名。下面的步骤说明从源码在 Xcode 中构建和签名。
+也可以在 [发布页](https://github.com/Andiedie/QuotaPace/releases) 查找对应版本的 `QuotaPace-iPad-SideStore-1.1.0.ipa`（SideStore 导入包，临时签名），由 SideStore 使用个人团队重新签名。下面的步骤说明从源码在 Xcode 中构建和签名。
 
 1. 在 Xcode 中为 `QuotaPace` 和 `QuotaPaceWidget` 选择同一开发团队。工程没有写入团队标识。应用标识为 `fun.ssoo.quotapace`，扩展标识为 `fun.ssoo.quotapace.widget`。
 2. 在两个目标的 Signing & Capabilities 中核对 App Groups 和 Keychain Sharing。两者使用相同的 `Shared/QuotaPace.entitlements`，共享容器为 `group.fun.ssoo.quotapace`，钥匙串访问组为 `$(AppIdentifierPrefix)fun.ssoo.quotapace.shared`。描述文件需要覆盖对应权限。如自行更换标识，请同时修改两个 Info.plist 的 `SharedKeychainGroup`、共享权限文件和 `Shared/Storage.swift` 的容器标识。
@@ -31,13 +31,15 @@
 
 轻点右上角齿轮，在「本机显示」的「关于」中查看 QuotaPace 版本和构建号。未连接或离线时也可查看。
 
-- 「来源」管理 Magpie 网关和 Gemini CLI 开关。Gemini CLI 同一行的「上限」可分别设置 5 小时额度和每周额度的百分比上限；两项都可留空，留空按 100% 计算，互不覆盖，保存后只按已存实测数据重算。「自动刷新」只设置「账号状态超过 30 分钟时刷新」，默认 30 分钟，可输入 1 至 1440 的整数。两项设置在连接到同一服务器的设备间共享。应用通过设备凭证读取 `GET /v1/settings`，使用当前版本提交 `POST /v1/settings`。来源检测不会保存改动。服务器拒绝并发修改时，应用重新载入设置并提示重新编辑。
+- 「来源」管理 Magpie 网关和 Gemini CLI 总开关。支持多账号的服务器会在总开关下列出「原生 agy」和「agys / 名称」。新账号默认关闭，仅当总开关和账号开关都开启时，服务器才会采集。看到「账号已变化」时，请核对账号后重新开启。
+- 轻点 Gemini 账号旁的「编辑」，可修改套餐、5 小时额度和每周额度的上限。两个上限各自留空按 100% 计算，不继承其他账号或旧设置。旧服务器不返回 `geminiAccounts` 时，保留原有的 Gemini CLI 开关和服务器支持的「上限」入口。
+- 「自动刷新」只设置「账号状态超过 30 分钟时刷新」，默认 30 分钟，可输入 1 至 1440 的整数。来源和刷新设置在连接到同一服务器的设备间共享。应用通过设备凭证读取 `GET /v1/settings`，使用当前版本提交 `POST /v1/settings`。来源检测不会保存改动。服务器拒绝并发修改时，应用重新载入设置并提示重新编辑。
 - 服务器需要支持设置接口，连接需要 `manage` 权限。旧服务器或只读连接仍可查看已授权的额度和调整本机显示。已有连接和 `perspective` 视角偏好可直接沿用。
-- 打开「设置」默认进入「本机显示」，窄屏可用顶部分段栏切换设置页。下滑弹窗或轻点关闭图标即可返回原页面。编辑来源、Gemini 上限和刷新阈值时，使用「保存」或「取消」。进入「来源」或「自动刷新」时才读取共享设置。
+- 打开「设置」默认进入「本机显示」，窄屏可用顶部分段栏切换设置页。下滑弹窗或轻点关闭图标即可返回原页面。编辑来源、Gemini 账号和刷新阈值时，使用「保存」或「取消」。进入「来源」或「自动刷新」时才读取共享设置。
 - 在「本机显示」→「额度视角」切换「已用」或「剩余」。概览、侧栏和明细在百分比前标明当前视角。视角、账号数和外观只保存在此设备。桌面小组件保留各自的供应商和视角选择。
 - 在「设置」→「本机显示」中轻点「删除服务器」并确认，可清除这台 iPad 的连接和缓存，返回连接页。取消会保留原连接和数据。删除不影响服务器和其他设备，也会保留本机显示偏好。
 - 获得明细权限后，账号行默认显示邮箱，缺少邮箱时显示服务器提供的账号标签。在概览或明细顶部轻点眼睛即可隐藏邮箱，再点带斜杠的眼睛即可恢复。隐藏时按各供应商的原始顺序显示「账号 1」「账号 2」等，Fable 沿用 Claude 的编号。切换页面、分屏或同步时保留当前选择，退出应用后重新启动会恢复显示。
-- 账号、套餐和倍率由 Magpie 管理。小组件只读取汇总，不显示邮箱和积分。
+- Claude 和 Codex 的账号、套餐和倍率由 Magpie 管理。小组件只读取汇总，不显示邮箱和积分。
 
 ## 数据边界
 
@@ -63,6 +65,6 @@ xcodebuild -jobs 1 -project QuotaPace.xcodeproj -scheme QuotaPace -configuration
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-`Tests/Checks.swift` 用固定时间检查独立权限、零值及缺项隐藏、有效卡计数、过期边界和两种 Fable 预测响应。`Tests/RenderTests.swift` 保持汇总不变，交换两个合成账号的完整钱包，并验证重排、到期、隐藏邮箱、两种视角、横竖屏滚动和 320 点分屏大字号。可将测试进程的 `QUOTAPACE_TEST_IMAGES` 指向其可写的临时目录，导出 `claude-*.png`、`wallet-*.png`、`mounted-*.png` 和组件渲染图。
+`Tests/Checks.swift` 检查 Gemini 新旧设置、单账号提交和两个上限的显式空值，并用固定时间检查独立权限、零值及缺项隐藏、有效卡计数、过期边界和两种 Fable 预测响应。`Tests/RenderTests.swift` 检查 Gemini 长列表滚动和编辑表单，另保持汇总不变，交换两个合成账号的完整钱包，验证重排、到期、隐藏邮箱、两种视角、横竖屏滚动和 320 点分屏大字号。可将测试进程的 `QUOTAPACE_TEST_IMAGES` 指向其可写的临时目录，导出 `gemini-*.png`、`claude-*.png`、`wallet-*.png`、`mounted-*.png` 和组件渲染图。
 
 在 Xcode 选择独立 iPad 模拟器，按 ⌘U 执行契约与视图渲染测试。联调时检查首次连接、Token 被拒绝、已有连接恢复、断网、权限变更、旋转与窄分屏，并从每种尺寸的桌面组件逐行验证跳转和刷新。模拟器构建无法验证真机签名和系统调度。

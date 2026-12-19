@@ -16,9 +16,12 @@
 - 在「设置 → 本机显示 → 额度视角」选择「已用」或「剩余」。Mac 连接服务器后，这一页叫「本机」，使用本地来源时叫「菜单栏」。每台设备各自保存选择。小组件可单独选择视角。
 - 更换服务器时，在当前设备的显示设置里点「删除服务器」并确认。取消会保留原连接。删除只移除当前设备或浏览器的连接，其他设备和服务器数据不受影响。Mac 会恢复原来的本机来源。
 
-有管理权限的连接可以在「来源」管理 Magpie 网关，在「自动刷新」设置所有设备共用的刷新时间。Claude、Codex 的账号及额度上限、倍率由 Magpie 管理；Gemini CLI 的 5 小时和每周百分比上限在「来源 → Gemini CLI → 上限」设置，两项互相独立，留空按 100% 计算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。只读连接也可以更改本机显示。
+有管理权限的连接可以在「来源」管理 Magpie 网关，在「自动刷新」设置所有设备共用的刷新时间。Claude、Codex 的账号及额度上限、倍率由 Magpie 管理；Gemini CLI 的 5 小时和每周百分比上限在「来源 → Gemini CLI」按账号设置，两项互相独立，留空按 100% 计算。在 Magpie 手动停用的账号会从列表、汇总、积分和预测中隐藏，系统自动临时停用仍照常显示。只读连接也可以更改本机显示。
 
-<img src="images/gemini-caps.png" width="420" alt="Gemini 上限页，分别设置 5 小时额度和每周额度的百分比上限">
+采集服务器可选安装 [agys](https://github.com/Andiedie/agys/releases/latest)。登录后等待一次采集，再打开 Gemini CLI 的账号管理页。新发现的 Profile 默认关闭。选好套餐并启用后，原生账号与各 Profile 在同一 Gemini 列表中显示；同一邮箱只汇总一次。修改上限不会刷新实测时间。更换登录身份后需重新启用。[服务器配置](../Server/README.md#gemini-profiles)
+
+<img src="images/gemini-accounts.png" width="420" alt="原生账号与 agys Profile 的开关和采集状态">
+<img src="images/gemini-caps.png" width="420" alt="为单个 agys Profile 选择套餐，分别设置 5 小时和每周上限">
 
 ## Mac 本地模式的来源设置
 

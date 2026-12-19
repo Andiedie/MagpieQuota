@@ -6,10 +6,12 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.google.gson.JsonObject;
@@ -31,7 +33,10 @@ final class SettingsPanel {
     int section;
     private Settings data;
     private Settings.Source original;
-    private boolean editing, capsEditing, pending;
+    private enum Editor { NONE, SOURCE, CAPS, ACCOUNTS, ACCOUNT }
+    private Editor editor = Editor.NONE;
+    private Settings.GeminiAccount account;
+    private boolean pending;
     private TextView status;
     private LinearLayout tabs;
     private String message = "";
@@ -72,8 +77,8 @@ final class SettingsPanel {
     private void page(int index) {
         if (pending && data != null) return;
         section = index;
-        editing = false;
-        capsEditing = false;
+        editor = Editor.NONE;
+        account = null;
         original = null;
         if (data != null) message = "";
         draw();
@@ -98,11 +103,14 @@ final class SettingsPanel {
             return;
         }
         if (section == SOURCES) {
-            if (editing) sourceForm();
-            else if (capsEditing) geminiCapsForm();
-            else sources();
+            switch (editor) {
+                case SOURCE -> sourceForm();
+                case CAPS, ACCOUNT -> geminiForm();
+                case ACCOUNTS -> geminiAccounts();
+                case NONE -> sources();
+            }
         } else refresh();
-        if (!editing) {
+        if (editor != Editor.SOURCE) {
             a.gap(a.body, 8);
             a.note(a.body, "更改将同步到连接此服务器的所有设备。");
         }
@@ -152,22 +160,32 @@ final class SettingsPanel {
             if (result.status == 403 || result.status == 404) data = null;
             if (section == DEVICE) return;
             // Testing must leave all unsaved inputs intact, including a just-entered replacement key.
-            if (result.status != 409 && (editing || capsEditing) && data != null && (test || error)) {
+            if (result.status != 409 && editor != Editor.NONE && data != null && (test || error)) {
                 showStatus(message, error);
                 a.scroll.smoothScrollTo(0, 0);
                 return;
             }
             if (error && result.status != 409 && section != SOURCES && data != null) { alert(message); return; }
-            editing = false;
-            capsEditing = false;
-            original = null;
-            draw();
+            closeEditor();
         });
     }
 
+    private void closeEditor() {
+        boolean returnToList = editor == Editor.ACCOUNT && data != null && data.geminiAccounts != null;
+        editor = returnToList ? Editor.ACCOUNTS : Editor.NONE;
+        original = null;
+        draw();
+        account = null;
+    }
+
     boolean cancelEdit() {
-        if (!editing && !capsEditing) return false;
-        if (!pending) leave(() -> page(SOURCES));
+        if (editor == Editor.NONE) return false;
+        if (!pending) leave(() -> {
+            message = "";
+            error = false;
+            closeEditor();
+            a.reveal(a.scroll, 0);
+        });
         return true;
     }
     private LinearLayout title(String label) {
@@ -241,22 +259,16 @@ final class SettingsPanel {
         if (!enabled) chip.setAlpha(.65f);
         a.gap(parent, 6);
     }
-    private void edit(Settings.Source source) {
-        original = source;
-        editing = true;
-        capsEditing = false;
+    private void open(Editor next) {
+        editor = next;
         message = "";
+        error = false;
         draw();
         a.reveal(a.scroll, 18);
     }
-    private void editGeminiCaps() {
-        if (data.geminiCaps == null) return;
-        original = null;
-        editing = false;
-        capsEditing = true;
-        message = "";
-        draw();
-        a.reveal(a.scroll, 18);
+    private void edit(Settings.Source source) {
+        original = source;
+        open(Editor.SOURCE);
     }
     private void sources() {
         LinearLayout header = title("Magpie 来源");
@@ -283,26 +295,91 @@ final class SettingsPanel {
         LinearLayout group = a.card();
         LinearLayout top = a.box(group, true);
         a.stretch(a.strong(top, "Gemini CLI", 16, a.TEXT));
-        if (data.geminiCaps != null) a.button(top, "上限", () -> editGeminiCaps());
+        if (data.geminiAccounts != null) a.button(top, "管理账号", () -> open(Editor.ACCOUNTS));
+        else if (data.geminiCaps != null) a.button(top, "上限", () -> open(Editor.CAPS));
         Switch enabled = toggle(top, "Gemini CLI", data.geminiEnabled);
         enabled.setOnCheckedChangeListener((v, checked) -> submit(() -> data.gemini(checked)));
         a.note(group, "服务器本机");
         LinearLayout line = a.box(group, true);
         chip(line, "gemini", data.geminiEnabled);
     }
-    private void geminiCapsForm() {
-        title("Gemini 上限");
+    private static String limit(Double value) {
+        return value == null ? "100%" : Settings.capText(value) + "%";
+    }
+    private void geminiAccounts() {
+        a.button(title("Gemini 账号"), "返回来源", this::cancelEdit);
+        if (data.geminiAccounts.isEmpty()) {
+            a.note(a.body, "服务器暂未发现 Gemini 账号。");
+            return;
+        }
+        a.note(a.body, data.geminiEnabled ? "新发现的账号默认关闭，开启后由服务器采集。"
+                : "Gemini CLI 已关闭。请在来源中打开总开关后再采集。");
+        for (Settings.GeminiAccount item : data.geminiAccounts) {
+            a.rule(a.body);
+            LinearLayout row = a.box(a.body, true);
+            a.rowAction(row, 8, () -> {
+                account = item;
+                open(Editor.ACCOUNT);
+            });
+            LinearLayout info = a.box(row, false);
+            a.stretch(info);
+            a.strong(info, item.name, 16, a.TEXT);
+            String state = item.stateLabel();
+            if (!"disabled".equals(item.state)) state = (item.enabled ? "已开启" : "已关闭") + " · " + state;
+            a.text(info, state, 13, "changed".equals(item.state) ? a.RED : a.MUTED);
+            a.note(info, item.plan + " · 5 小时 " + limit(item.caps.fiveHour) + " · 每周 " + limit(item.caps.weekly));
+            a.chevron(row, false, false);
+            if (account != null && item.id.equals(account.id) && !error) {
+                // The server may reorder rows. Bring the edited ID back into view after layout.
+                row.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                    if (ob == ot) v.requestRectangleOnScreen(new android.graphics.Rect(0, 0, r - l, b - t), true);
+                });
+            }
+        }
+    }
+    private void geminiForm() {
+        Settings.GeminiAccount item = account;
+        title(item == null ? "Gemini 上限" : item.name);
         LinearLayout form = a.card();
-        String initialShort = Settings.capText(data.geminiCaps.fiveHour);
-        String initialWeek = Settings.capText(data.geminiCaps.weekly);
+        if (item == null) {
+            capFields(form, data.geminiCaps, () -> false, data::geminiCaps);
+            return;
+        }
+        boolean confirm = "changed".equals(item.state);
+        a.text(form, item.stateLabel(), 14, confirm ? a.RED : a.MUTED);
+        boolean initial = item.enabled && !confirm;
+        Switch active = toggle(row(form, "启用账号"), "启用账号", initial);
+        a.rule(form);
+        Spinner plan = new Spinner(a);
+        plan.setContentDescription("套餐");
+        plan.setMinimumHeight(a.dp(48));
+        plan.setSaveEnabled(false);
+        var adapter = new ArrayAdapter<>(a, android.R.layout.simple_spinner_item, Settings.GeminiPlan.values());
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        plan.setAdapter(adapter);
+        plan.setSelection(item.plan.ordinal());
+        row(form, "套餐").addView(plan, Screen.WRAP, Screen.WRAP);
+        a.rule(form);
+        capFields(form, item.caps, () -> active.isChecked() != initial || plan.getSelectedItem() != item.plan,
+                (shortCap, weekCap) -> data.geminiAccount(item, active.isChecked(),
+                        (Settings.GeminiPlan) plan.getSelectedItem(), shortCap, weekCap));
+    }
+    private void capFields(LinearLayout form, Settings.GeminiCaps caps, java.util.function.BooleanSupplier otherChanges,
+                           java.util.function.BiFunction<String, String, JsonObject> command) {
+        String initialShort = Settings.capText(caps.fiveHour);
+        String initialWeek = Settings.capText(caps.weekly);
         int type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL;
         EditText shortCap = field(form, "5 小时额度（%）", initialShort, "100", type);
         EditText weekCap = field(form, "每周额度（%）", initialWeek, "100", type);
-        changed = () -> !value(shortCap).equals(initialShort) || !value(weekCap).equals(initialWeek);
+        shortCap.setInputType(type);
+        weekCap.setInputType(type);
+        a.note(form, "两项上限分别设置，留空按 100% 计算。");
+        changed = () -> otherChanges.getAsBoolean() || !value(shortCap).equals(initialShort)
+                || !value(weekCap).equals(initialWeek);
         saveBar(this::cancelEdit, () -> {
             boolean shortOk = capFieldValid(shortCap), weekOk = capFieldValid(weekCap);
             if (!shortOk || !weekOk) return;
-            submit(() -> data.geminiCaps(value(shortCap), value(weekCap)));
+            submit(() -> command.apply(value(shortCap), value(weekCap)));
         });
     }
     private boolean capFieldValid(EditText field) {

@@ -191,6 +191,92 @@ private actor TestService {
         }
     }
 
+    private var geminiSettings: Data {
+        let names = (1...14).map { "Demo-\($0)" } + ["very-long-synthetic-name-for-the-last-row"]
+        let siblings = names.map { name in
+            #"{"id":"agys:\#(name)","name":"agys / \#(name)","enabled":false,"plan":"ultra-5x","caps":{"5h":null,"7d":42.5},"state":"changed"}"#
+        }.joined(separator: ",")
+        return Data(#"""
+        {"revision":"v1","sources":[],"refresh":{},"geminiEnabled":true,"geminiCaps":{"7d":55},"geminiAccounts":[
+          {"id":"native","name":"原生 agy","enabled":true,"plan":"pro","caps":{"5h":60,"7d":null},"state":"ready"},
+          \#(siblings)]}
+        """#.utf8)
+    }
+
+    func testGeminiConflictReloadsSettings() async throws {
+        let store = try temporaryStore()
+        let session = Session(id: UUID(), base: try Endpoint.base("https://example.invalid"), serviceId: "test",
+                              token: "fixture", scopes: ["summary", "manage"])
+        try store.replace(with: session)
+        let data = geminiSettings
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { request in
+            XCTAssertEqual(request.url?.path, "/v1/settings")
+            return (data, request.httpMethod == "POST" ? 409 : 200)
+        }))
+        let editor = SettingsController()
+        await editor.load(model)
+        let config = try XCTUnwrap(editor.value)
+        let last = try XCTUnwrap(config.geminiAccounts?.last)
+        var draft = last
+        draft.enabled = true
+        let saved = await editor.apply(.geminiAccount(draft), model: model)
+        XCTAssertFalse(saved)
+        XCTAssertTrue(editor.notice?.contains("重新载入") == true)
+        XCTAssertEqual(editor.value?.geminiAccounts?.last, last)
+    }
+
+    func testGeminiSourcesScrollAndEdit() throws {
+        let store = try temporaryStore()
+        let model = Dashboard(store: store, repo: Repository(store: store, client: Client { _ in
+            XCTFail("Rendering must not save settings")
+            throw ServiceError.unavailable
+        }))
+        let editor = SettingsController()
+        let config = try Wire.decode(ServerSettings.self, geminiSettings)
+        let rows = try XCTUnwrap(config.geminiAccounts)
+        let last = try XCTUnwrap(rows.last)
+        func controls<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {
+            let here = (view as? T).map { [$0] } ?? []
+            return here + view.subviews.flatMap { controls(type, in: $0) }
+        }
+        for width: CGFloat in [320, 710] {
+            let host = UIHostingController(rootView: ScrollView {
+                SourceSettings(settings: config).padding(18)
+            }.environmentObject(editor).environmentObject(model))
+            host.overrideUserInterfaceStyle = width < 600 ? .dark : .light
+            let window = mount(host, width: width, height: 640)
+            defer { window.isHidden = true }
+            let scroll = try XCTUnwrap(controls(UIScrollView.self, in: host.view).max { $0.contentSize.height < $1.contentSize.height })
+            XCTAssertLessThanOrEqual(scroll.contentSize.width, width + 1)
+            let bottom = scroll.contentSize.height - scroll.bounds.height
+            XCTAssertGreaterThan(bottom, 640)
+            let switches = controls(UISwitch.self, in: host.view)
+            XCTAssertEqual(switches.count, rows.count + 1)
+            XCTAssertEqual(switches.filter(\.isOn).count, 2)
+            try capture(host.view, name: "gemini-\(Int(width))")
+            scroll.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            host.view.layoutIfNeeded()
+            let tail = try XCTUnwrap(switches.last)
+            XCTAssertTrue(host.view.bounds.contains(tail.convert(tail.bounds, to: host.view)))
+            XCTAssertFalse(tail.isOn)
+            try capture(host.view, name: "gemini-scrolled-\(Int(width))")
+            let form = UIHostingController(rootView: GeminiEditor(draft: .init(last), dismiss: {})
+                .padding(18).environmentObject(editor).environmentObject(model))
+            let formWindow = mount(form, width: width, height: 640)
+            defer { formWindow.isHidden = true }
+            let fields = controls(UITextField.self, in: form.view)
+            XCTAssertEqual(fields.map { $0.text ?? "" }, ["", "42.5"])
+            let leftEdges = fields.map { $0.convert($0.bounds, to: form.view).minX }
+            XCTAssertEqual(try XCTUnwrap(leftEdges.first), try XCTUnwrap(leftEdges.last), accuracy: 1)
+            XCTAssertEqual(controls(UISwitch.self, in: form.view).map(\.isOn), [false])
+            for field in fields {
+                XCTAssertTrue(form.view.bounds.contains(field.convert(field.bounds, to: form.view)))
+                XCTAssertGreaterThan(field.bounds.width, 45)
+            }
+            try capture(form.view, name: "gemini-editor-\(Int(width))")
+        }
+    }
+
     func testDeviceSettingsRestoresAndChangesPerspective() throws {
         let store = try temporaryStore()
         let session = Session(id: UUID(), base: try Endpoint.base("https://example.invalid/team"),

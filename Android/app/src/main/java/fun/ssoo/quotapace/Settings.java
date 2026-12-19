@@ -1,11 +1,13 @@
 package fun.ssoo.quotapace;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
+import java.util.HashSet;
 import java.util.List;
 
 /** One response for the active settings screen. Never part of Store or saved activity state. */
@@ -14,7 +16,62 @@ final class Settings {
     List<Source> sources;
     Boolean geminiEnabled;
     GeminiCaps geminiCaps;
+    List<GeminiAccount> geminiAccounts; // null: legacy caps editor; []: no accounts discovered.
     Refresh refresh;
+
+    enum GeminiPlan {
+        @SerializedName("unknown") UNKNOWN("未知"),
+        @SerializedName("pro") PRO("Pro"),
+        @SerializedName("ultra") ULTRA("Ultra"),
+        @SerializedName("ultra-5x") ULTRA_5X("Ultra 5×"),
+        @SerializedName("ultra-20x") ULTRA_20X("Ultra 20×");
+
+        private final String label;
+        GeminiPlan(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
+    static final class GeminiAccount {
+        String id, name, state;
+        GeminiPlan plan;
+        boolean enabled;
+        GeminiCaps caps;
+
+        String stateLabel() {
+            return switch (state) {
+                case "ready" -> "就绪";
+                case "pending" -> "等待采集";
+                case "missing" -> "未找到账号";
+                case "empty" -> "账号为空";
+                case "unsafe" -> "配置不安全";
+                case "auth" -> "登录失效";
+                case "unavailable" -> "暂不可用";
+                case "duplicate" -> "账号重复";
+                case "changed" -> "账号已变化，请确认后重新开启";
+                case "disabled" -> "已关闭";
+                default -> "状态未知";
+            };
+        }
+
+        // Gson coerces strings to booleans/numbers and treats an absent cap as null.
+        // Don't let a partial account response turn into an unintended change on save.
+        static GeminiAccount decode(JsonObject row) {
+            for (String key : new String[]{"id", "name", "state", "plan"})
+                if (!row.getAsJsonPrimitive(key).isString()) throw new IllegalArgumentException();
+            if (!row.getAsJsonPrimitive("enabled").isBoolean()) throw new IllegalArgumentException();
+            for (String key : new String[]{"5h", "7d"}) {
+                JsonElement cap = row.getAsJsonObject("caps").get(key);
+                if (cap == null || !cap.isJsonNull() && !cap.getAsJsonPrimitive().isNumber())
+                    throw new IllegalArgumentException();
+            }
+            GeminiAccount account = Quota.JSON.fromJson(row, GeminiAccount.class);
+            if (!(account.id.equals("native") || account.id.matches("agys:.+"))
+                    || account.name.trim().isEmpty() || account.plan == null
+                    || !validCap(account.caps.fiveHour) || !validCap(account.caps.weekly))
+                throw new IllegalArgumentException();
+            return account;
+        }
+    }
 
     static final class GeminiCaps {
         @SerializedName("5h") Double fiveHour;
@@ -51,7 +108,11 @@ final class Settings {
             if (s.geminiEnabled == null) s.geminiEnabled = s.refresh.geminiEnabled;
             if (s.geminiEnabled == null) throw new IllegalArgumentException();
             validateMinutes(s.refresh.staleMinutes);
-            if (s.geminiCaps != null) {
+            if (s.geminiAccounts != null) {
+                HashSet<String> ids = new HashSet<>();
+                for (GeminiAccount account : s.geminiAccounts)
+                    if (account == null || !ids.add(account.id)) throw new IllegalArgumentException();
+            } else if (s.geminiCaps != null) {
                 if (!validCap(s.geminiCaps.fiveHour) || !validCap(s.geminiCaps.weekly))
                     throw new IllegalArgumentException();
             }
@@ -132,14 +193,28 @@ final class Settings {
         else target.addProperty(name, value);
     }
 
-    JsonObject geminiCaps(String fiveHour, String weekly) {
-        Double shortCap = parseCap(fiveHour), weekCap = parseCap(weekly);
-        if (!validCap(shortCap) || !validCap(weekCap)) throw new IllegalArgumentException();
+    private static JsonObject caps(String fiveHour, String weekly) {
         JsonObject caps = new JsonObject();
-        addCap(caps, "5h", shortCap);
-        addCap(caps, "7d", weekCap);
+        addCap(caps, "5h", parseCap(fiveHour));
+        addCap(caps, "7d", parseCap(weekly));
+        return caps;
+    }
+
+    JsonObject geminiCaps(String fiveHour, String weekly) {
+        if (geminiAccounts != null) throw new IllegalArgumentException();
         JsonObject cmd = command("geminiCaps");
-        cmd.add("geminiCaps", caps);
+        cmd.add("geminiCaps", caps(fiveHour, weekly));
+        return cmd;
+    }
+
+    JsonObject geminiAccount(GeminiAccount account, boolean enabled, GeminiPlan plan, String fiveHour, String weekly) {
+        if (geminiAccounts == null || !geminiAccounts.contains(account) || plan == null)
+            throw new IllegalArgumentException();
+        JsonObject cmd = command("geminiAccount");
+        cmd.addProperty("id", account.id);
+        cmd.addProperty("enabled", enabled);
+        cmd.add("plan", Quota.JSON.toJsonTree(plan));
+        cmd.add("caps", caps(fiveHour, weekly));
         return cmd;
     }
 
